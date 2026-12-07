@@ -1,0 +1,360 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/legacy.dart';
+import '../../../../core/network/api_result.dart';
+import '../../data/datasources/mentor_remote_data_source.dart';
+import '../../data/dtos/mentor_dtos.dart';
+import '../../domain/repositories/mentor_repository.dart';
+
+/// 11-language selector options (FR-J3-2).
+const List<({String code, String label})> kMentorLanguages = [
+  (code: 'en', label: 'English'),
+  (code: 'hi', label: 'Hindi'),
+  (code: 'hinglish', label: 'Hinglish'),
+  (code: 'mr', label: 'Marathi'),
+  (code: 'ta', label: 'Tamil'),
+  (code: 'te', label: 'Telugu'),
+  (code: 'pa', label: 'Punjabi'),
+  (code: 'bn', label: 'Bengali'),
+  (code: 'gu', label: 'Gujarati'),
+  (code: 'kn', label: 'Kannada'),
+  (code: 'ml', label: 'Malayalam'),
+];
+
+/// Ordered SSE stages (FR-J6-3 / NFR-4).
+const List<String> kSseStages = ['analyzing', 'reasoning', 'solution'];
+
+@immutable
+class MentorChatMessage {
+  const MentorChatMessage({
+    required this.role,
+    required this.text,
+    this.meta,
+  });
+
+  final String role; // user | assistant
+  final String text;
+  final String? meta;
+}
+
+/// State for the Hermes mentor screen (task.md 11.3).
+@immutable
+class MentorState {
+  const MentorState({
+    this.topics = const [],
+    this.isLoadingTopics = true,
+    this.topicsError,
+    this.progress,
+    this.isLoadingProgress = true,
+    this.progressError,
+    this.selectedTopicId,
+    this.language = 'en',
+    this.messages = const [],
+    this.chatLoading = false,
+    this.chatError,
+    this.sessionId,
+    this.turnsUsed = 0,
+    this.dailyCap = 50,
+    // SSE doubt solver
+    this.ssePrompt = '',
+    this.sseStageReached,
+    this.sseBuffer = '',
+    this.sseStreaming = false,
+    this.sseError,
+    // Mastery quiz
+    this.quizScorePct = 85,
+    this.quizSubmitting = false,
+    this.quizResult,
+    this.quizError,
+  });
+
+  final List<MentorTopicDto> topics;
+  final bool isLoadingTopics;
+  final String? topicsError;
+  final MentorProgressDto? progress;
+  final bool isLoadingProgress;
+  final String? progressError;
+
+  final String? selectedTopicId;
+  final String language;
+  final List<MentorChatMessage> messages;
+  final bool chatLoading;
+  final String? chatError;
+  final String? sessionId;
+  final int turnsUsed;
+  final int dailyCap;
+
+  final String ssePrompt;
+  final String? sseStageReached;
+  final String sseBuffer;
+  final bool sseStreaming;
+  final String? sseError;
+
+  final double quizScorePct;
+  final bool quizSubmitting;
+  final MentorQuizResultDto? quizResult;
+  final String? quizError;
+
+  MentorTopicDto? get selectedTopic {
+    for (final t in topics) {
+      if (t.microTopicId == selectedTopicId) return t;
+    }
+    return null;
+  }
+
+  bool get conceptWallActive =>
+      selectedTopic?.conceptWallLocked == true ||
+      (progress?.lockedTopics.isNotEmpty ?? false);
+
+  int get turnsRemaining => dailyCap - turnsUsed;
+
+  MentorState copyWith({
+    List<MentorTopicDto>? topics,
+    bool? isLoadingTopics,
+    String? Function()? topicsError,
+    MentorProgressDto? Function()? progress,
+    bool? isLoadingProgress,
+    String? Function()? progressError,
+    String? Function()? selectedTopicId,
+    String? language,
+    List<MentorChatMessage>? messages,
+    bool? chatLoading,
+    String? Function()? chatError,
+    String? Function()? sessionId,
+    int? turnsUsed,
+    int? dailyCap,
+    String? ssePrompt,
+    String? Function()? sseStageReached,
+    String? sseBuffer,
+    bool? sseStreaming,
+    String? Function()? sseError,
+    double? quizScorePct,
+    bool? quizSubmitting,
+    MentorQuizResultDto? Function()? quizResult,
+    String? Function()? quizError,
+  }) {
+    return MentorState(
+      topics: topics ?? this.topics,
+      isLoadingTopics: isLoadingTopics ?? this.isLoadingTopics,
+      topicsError: topicsError != null ? topicsError() : this.topicsError,
+      progress: progress != null ? progress() : this.progress,
+      isLoadingProgress: isLoadingProgress ?? this.isLoadingProgress,
+      progressError: progressError != null ? progressError() : this.progressError,
+      selectedTopicId:
+          selectedTopicId != null ? selectedTopicId() : this.selectedTopicId,
+      language: language ?? this.language,
+      messages: messages ?? this.messages,
+      chatLoading: chatLoading ?? this.chatLoading,
+      chatError: chatError != null ? chatError() : this.chatError,
+      sessionId: sessionId != null ? sessionId() : this.sessionId,
+      turnsUsed: turnsUsed ?? this.turnsUsed,
+      dailyCap: dailyCap ?? this.dailyCap,
+      ssePrompt: ssePrompt ?? this.ssePrompt,
+      sseStageReached: sseStageReached != null
+          ? sseStageReached()
+          : this.sseStageReached,
+      sseBuffer: sseBuffer ?? this.sseBuffer,
+      sseStreaming: sseStreaming ?? this.sseStreaming,
+      sseError: sseError != null ? sseError() : this.sseError,
+      quizScorePct: quizScorePct ?? this.quizScorePct,
+      quizSubmitting: quizSubmitting ?? this.quizSubmitting,
+      quizResult: quizResult != null ? quizResult() : this.quizResult,
+      quizError: quizError != null ? quizError() : this.quizError,
+    );
+  }
+}
+
+/// Controller for the Hermes 1-to-1 Socratic mentor screen (task.md 11.3).
+class MentorController extends StateNotifier<MentorState> {
+  MentorController({
+    required MentorRepository repository,
+    required MentorRemoteDataSource remoteDataSource,
+  })  : _repository = repository,
+        _remote = remoteDataSource,
+        super(const MentorState()) {
+    loadTopics();
+    loadProgress();
+  }
+
+  final MentorRepository _repository;
+  final MentorRemoteDataSource _remote;
+  StreamSubscription<DoubtSseChunkDto>? _sseSubscription;
+
+  // ── Topic tree ──────────────────────────────────────────────────────────
+
+  Future<void> loadTopics({String? exam}) async {
+    state = state.copyWith(isLoadingTopics: true, topicsError: () => null);
+    final result = await _repository.getTopics(exam: exam);
+    switch (result) {
+      case ApiSuccess(:final data):
+        state = state.copyWith(
+          isLoadingTopics: false,
+          topics: data,
+          selectedTopicId: () =>
+              state.selectedTopicId ??
+              (data.isNotEmpty ? data.first.microTopicId : null),
+          topicsError: () => null,
+        );
+      case ApiFailure(:final error):
+        state = state.copyWith(
+          isLoadingTopics: false,
+          topicsError: () => error.message,
+        );
+    }
+  }
+
+  Future<void> loadProgress() async {
+    final result = await _repository.getProgress();
+    switch (result) {
+      case ApiSuccess(:final data):
+        state = state.copyWith(
+          isLoadingProgress: false,
+          progress: () => data,
+          progressError: () => null,
+        );
+      case ApiFailure(:final error):
+        state = state.copyWith(
+          isLoadingProgress: false,
+          progressError: () => error.message,
+        );
+    }
+  }
+
+  void selectTopic(String microTopicId) =>
+      state = state.copyWith(selectedTopicId: () => microTopicId);
+
+  void onLanguageChanged(String language) =>
+      state = state.copyWith(language: language);
+
+  // ── Socratic chat ───────────────────────────────────────────────────────
+
+  Future<void> sendMessage(String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || state.chatLoading) return;
+
+    state = state.copyWith(
+      messages: [
+        ...state.messages,
+        MentorChatMessage(role: 'user', text: trimmed),
+      ],
+      chatLoading: true,
+      chatError: () => null,
+    );
+
+    final result = await _repository.sendChat(MentorChatRequest(
+      message: trimmed,
+      microTopicId: state.selectedTopic?.microTopicId,
+      language: state.language,
+      sessionId: state.sessionId,
+    ));
+
+    switch (result) {
+      case ApiSuccess(:final data):
+        state = state.copyWith(
+          chatLoading: false,
+          sessionId: () => data.sessionId.isEmpty ? state.sessionId : data.sessionId,
+          turnsUsed: state.turnsUsed + 1,
+          messages: [
+            ...state.messages,
+            MentorChatMessage(
+              role: 'assistant',
+              text: data.answer,
+              meta:
+                  '${state.selectedTopic?.name ?? 'General'} • ${data.language.toUpperCase()}',
+            ),
+          ],
+        );
+      case ApiFailure(:final error):
+        state = state.copyWith(
+          chatLoading: false,
+          chatError: () => error.message,
+        );
+    }
+  }
+
+  // ── SSE doubt solver (task.md 11.7) ─────────────────────────────────────
+
+  void onSsePromptChanged(String value) =>
+      state = state.copyWith(ssePrompt: value);
+
+  Future<void> runDoubtSolver() async {
+    if (state.ssePrompt.trim().isEmpty || state.sseStreaming) return;
+    await _sseSubscription?.cancel();
+    state = state.copyWith(
+      sseStageReached: () => '',
+      sseBuffer: '',
+      sseStreaming: true,
+      sseError: () => null,
+    );
+
+    final stream = _remote.streamDoubtSolution(
+      query: state.ssePrompt.trim(),
+      subject: state.selectedTopic?.subject ?? 'Physics',
+      language: state.language,
+    );
+
+    _sseSubscription = stream.listen(
+      (chunk) {
+        state = state.copyWith(
+          sseStageReached: () => chunk.stage.isEmpty
+              ? state.sseStageReached
+              : chunk.stage,
+          sseBuffer: state.sseBuffer + chunk.delta,
+        );
+      },
+      onError: (Object err) {
+        state = state.copyWith(
+          sseStreaming: false,
+          sseError: () => err.toString(),
+        );
+      },
+      onDone: () {
+        state = state.copyWith(sseStreaming: false);
+      },
+      cancelOnError: true,
+    );
+  }
+
+  void stopDoubtSolver() {
+    _sseSubscription?.cancel();
+    _sseSubscription = null;
+    state = state.copyWith(sseStreaming: false);
+  }
+
+  // ── Mastery quiz (task.md 11.6) ─────────────────────────────────────────
+
+  void onQuizScoreChanged(double scorePct) =>
+      state = state.copyWith(quizScorePct: scorePct);
+
+  Future<void> submitQuiz() async {
+    final topic = state.selectedTopic;
+    if (topic == null || state.quizSubmitting) return;
+    state = state.copyWith(quizSubmitting: true, quizError: () => null);
+    final result = await _repository.submitQuizAttempt(MentorQuizAttemptRequest(
+      microTopicId: topic.microTopicId,
+      scorePct: state.quizScorePct,
+      totalQuestions: 5,
+    ));
+    switch (result) {
+      case ApiSuccess(:final data):
+        state = state.copyWith(
+          quizSubmitting: false,
+          quizResult: () => data,
+        );
+        // Refresh the topic tree so the new state renders immediately.
+        await loadTopics();
+      case ApiFailure(:final error):
+        state = state.copyWith(
+          quizSubmitting: false,
+          quizError: () => error.message,
+        );
+    }
+  }
+
+  @override
+  void dispose() {
+    _sseSubscription?.cancel();
+    super.dispose();
+  }
+}

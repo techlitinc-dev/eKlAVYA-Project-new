@@ -1,0 +1,744 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
+import 'package:go_router/go_router.dart';
+import '../../../../core/design_system/components/glass_button.dart';
+import '../../../../core/design_system/components/glass_card.dart';
+import '../../../../core/design_system/components/glass_dialog.dart';
+import '../../../../core/design_system/components/skeleton_loader.dart';
+import '../../../../core/design_system/components/status_pill.dart';
+import '../../../../core/design_system/glass_background.dart';
+import '../../../../core/design_system/tokens/colors.dart';
+import '../../../../core/design_system/tokens/design_tokens.dart';
+import '../../../../core/network/api_result.dart';
+import '../../../../core/session/session_manager.dart';
+import '../../../../core/session/session_providers.dart';
+import '../../../../core/session/session_scope.dart';
+import '../../../../router/routes.dart';
+import '../../../auth/data/dto/auth_dtos.dart';
+import '../../../auth/domain/repositories/session_repository.dart';
+import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../data/dto/parent_dtos.dart';
+import '../../domain/repositories/onboarding_repository.dart';
+import '../../domain/repositories/parent_repository.dart';
+import '../providers/parent_providers.dart';
+
+/// State for the parent settings page per text.md §7.9.
+class ParentSettingsUiState {
+  const ParentSettingsUiState({
+    this.loading = true,
+    this.displayName,
+    this.email,
+    this.phone,
+    this.parentId,
+    this.childId,
+    this.missedDaysAlert = true,
+    this.dailySummary = false,
+    this.testCompletion = true,
+    this.scheduleMilestones = true,
+    this.weeklyReport = true,
+    this.lowPerformanceAlert = true,
+    this.achievementNotifications = true,
+    this.emailNotifications = true,
+    this.pushNotifications = false,
+    this.savingSettings = false,
+    this.settingsError,
+    this.isLoggingOut = false,
+    this.error,
+  });
+
+  final bool loading;
+  final String? displayName;
+  final String? email;
+  final String? phone;
+  final String? parentId;
+  final String? childId;
+
+  // 9 notification toggles matching backend NotificationSettings
+  final bool missedDaysAlert;
+  final bool dailySummary;
+  final bool testCompletion;
+  final bool scheduleMilestones;
+  final bool weeklyReport;
+  final bool lowPerformanceAlert;
+  final bool achievementNotifications;
+  final bool emailNotifications;
+  final bool pushNotifications;
+
+  final bool savingSettings;
+  final String? settingsError;
+  final bool isLoggingOut;
+  final String? error;
+
+  ParentSettingsUiState copyWith({
+    bool? loading,
+    String? Function()? displayName,
+    String? Function()? email,
+    String? Function()? phone,
+    String? Function()? parentId,
+    String? Function()? childId,
+    bool? missedDaysAlert,
+    bool? dailySummary,
+    bool? testCompletion,
+    bool? scheduleMilestones,
+    bool? weeklyReport,
+    bool? lowPerformanceAlert,
+    bool? achievementNotifications,
+    bool? emailNotifications,
+    bool? pushNotifications,
+    bool? savingSettings,
+    String? Function()? settingsError,
+    bool? isLoggingOut,
+    String? Function()? error,
+  }) {
+    return ParentSettingsUiState(
+      loading: loading ?? this.loading,
+      displayName: displayName != null ? displayName() : this.displayName,
+      email: email != null ? email() : this.email,
+      phone: phone != null ? phone() : this.phone,
+      parentId: parentId != null ? parentId() : this.parentId,
+      childId: childId != null ? childId() : this.childId,
+      missedDaysAlert: missedDaysAlert ?? this.missedDaysAlert,
+      dailySummary: dailySummary ?? this.dailySummary,
+      testCompletion: testCompletion ?? this.testCompletion,
+      scheduleMilestones: scheduleMilestones ?? this.scheduleMilestones,
+      weeklyReport: weeklyReport ?? this.weeklyReport,
+      lowPerformanceAlert: lowPerformanceAlert ?? this.lowPerformanceAlert,
+      achievementNotifications:
+          achievementNotifications ?? this.achievementNotifications,
+      emailNotifications: emailNotifications ?? this.emailNotifications,
+      pushNotifications: pushNotifications ?? this.pushNotifications,
+      savingSettings: savingSettings ?? this.savingSettings,
+      settingsError: settingsError != null ? settingsError() : this.settingsError,
+      isLoggingOut: isLoggingOut ?? this.isLoggingOut,
+      error: error != null ? error() : this.error,
+    );
+  }
+}
+
+/// Controller managing ParentSettings state, profile restoration, and notification toggles.
+class ParentSettingsController extends StateNotifier<ParentSettingsUiState> {
+  ParentSettingsController({
+    required SessionRepository sessionRepo,
+    required ParentRepository parentRepo,
+    required OnboardingRepository onboardingRepo,
+    required SessionManager sessionManager,
+  })  : _sessionRepo = sessionRepo,
+        _parentRepo = parentRepo,
+        _onboardingRepo = onboardingRepo,
+        _sessionManager = sessionManager,
+        super(const ParentSettingsUiState()) {
+    loadSettings();
+  }
+
+  final SessionRepository _sessionRepo;
+  final ParentRepository _parentRepo;
+  final OnboardingRepository _onboardingRepo;
+  final SessionManager _sessionManager;
+
+  Future<void> loadSettings() async {
+    state = state.copyWith(loading: true, error: () => null, settingsError: () => null);
+
+    final session = _sessionManager.currentSession;
+    final parentId = session?.actorId;
+
+    if (parentId == null || parentId.isEmpty) {
+      state = state.copyWith(
+        loading: false,
+        error: () => 'Parent session not found. Please log in again.',
+      );
+      return;
+    }
+
+    state = state.copyWith(parentId: () => parentId);
+
+    // Fetch parent profile via /api/auth/me
+    String? displayName;
+    String? email;
+    String? phone;
+
+    final profileResult = await _sessionRepo.restoreProfile(Role.parent);
+    if (profileResult is ApiSuccess<dynamic>) {
+      final p = profileResult.data;
+      if (p is ParentProfileResponse) {
+        displayName = p.name;
+        email = p.effectiveEmail;
+        phone = p.effectivePhone;
+      }
+    }
+
+    // Resolve child ID for weekly reports link
+    String? resolvedChildId;
+    final childResult = await _onboardingRepo.getChild(parentId);
+    if (childResult is ApiSuccess<ChildProfileResponse>) {
+      resolvedChildId = childResult.data.childId ?? childResult.data.studentId;
+    }
+
+    // Fetch notification settings
+    final settingsResult = await _parentRepo.getNotificationSettings(parentId);
+    if (settingsResult is ApiSuccess<NotificationSettings>) {
+      final s = settingsResult.data;
+      state = state.copyWith(
+        loading: false,
+        displayName: () => displayName ?? session?.displayName,
+        email: () => email,
+        phone: () => phone,
+        childId: () => resolvedChildId,
+        missedDaysAlert: s.missedDaysAlert,
+        dailySummary: s.dailySummary,
+        testCompletion: s.testCompletion,
+        scheduleMilestones: s.scheduleMilestones,
+        weeklyReport: s.weeklyReport,
+        lowPerformanceAlert: s.lowPerformanceAlert,
+        achievementNotifications: s.achievementNotifications,
+        emailNotifications: s.emailNotifications,
+        pushNotifications: s.pushNotifications,
+      );
+    } else if (settingsResult is ApiFailure<NotificationSettings>) {
+      // Backend may return 404/defaults or error
+      state = state.copyWith(
+        loading: false,
+        displayName: () => displayName ?? session?.displayName,
+        email: () => email,
+        phone: () => phone,
+        childId: () => resolvedChildId,
+        error: () => settingsResult.error.message,
+      );
+    } else {
+      state = state.copyWith(
+        loading: false,
+        displayName: () => displayName ?? session?.displayName,
+        email: () => email,
+        phone: () => phone,
+        childId: () => resolvedChildId,
+      );
+    }
+  }
+
+  Future<void> toggleSetting(String key, bool newValue) async {
+    final parentId = state.parentId;
+    if (parentId == null) return;
+
+    // Save old state for rollback on error
+    final oldMissedDays = state.missedDaysAlert;
+    final oldDailySummary = state.dailySummary;
+    final oldTestCompletion = state.testCompletion;
+    final oldScheduleMilestones = state.scheduleMilestones;
+    final oldWeeklyReport = state.weeklyReport;
+    final oldLowPerformance = state.lowPerformanceAlert;
+    final oldAchievement = state.achievementNotifications;
+    final oldEmail = state.emailNotifications;
+    final oldPush = state.pushNotifications;
+
+    // Optimistically update
+    state = state.copyWith(
+      savingSettings: true,
+      settingsError: () => null,
+      missedDaysAlert: key == 'missedDaysAlert' ? newValue : null,
+      dailySummary: key == 'dailySummary' ? newValue : null,
+      testCompletion: key == 'testCompletion' ? newValue : null,
+      scheduleMilestones: key == 'scheduleMilestones' ? newValue : null,
+      weeklyReport: key == 'weeklyReport' ? newValue : null,
+      lowPerformanceAlert: key == 'lowPerformanceAlert' ? newValue : null,
+      achievementNotifications: key == 'achievementNotifications' ? newValue : null,
+      emailNotifications: key == 'emailNotifications' ? newValue : null,
+      pushNotifications: key == 'pushNotifications' ? newValue : null,
+    );
+
+    final req = NotificationSettings(
+      parentId: parentId,
+      missedDaysAlert: state.missedDaysAlert,
+      dailySummary: state.dailySummary,
+      testCompletion: state.testCompletion,
+      scheduleMilestones: state.scheduleMilestones,
+      weeklyReport: state.weeklyReport,
+      lowPerformanceAlert: state.lowPerformanceAlert,
+      achievementNotifications: state.achievementNotifications,
+      emailNotifications: state.emailNotifications,
+      pushNotifications: state.pushNotifications,
+    );
+
+    final result = await _parentRepo.updateNotificationSettings(req);
+
+    if (result is ApiSuccess<NotificationSettings>) {
+      state = state.copyWith(savingSettings: false);
+    } else if (result is ApiFailure<NotificationSettings>) {
+      // Revert optimistic update
+      state = state.copyWith(
+        savingSettings: false,
+        settingsError: () => result.error.message,
+        missedDaysAlert: oldMissedDays,
+        dailySummary: oldDailySummary,
+        testCompletion: oldTestCompletion,
+        scheduleMilestones: oldScheduleMilestones,
+        weeklyReport: oldWeeklyReport,
+        lowPerformanceAlert: oldLowPerformance,
+        achievementNotifications: oldAchievement,
+        emailNotifications: oldEmail,
+        pushNotifications: oldPush,
+      );
+    }
+  }
+
+  Future<void> logout() async {
+    state = state.copyWith(isLoggingOut: true);
+    await _sessionRepo.logout(Role.parent);
+    state = state.copyWith(isLoggingOut: false);
+  }
+}
+
+final parentSettingsControllerProvider =
+    StateNotifierProvider<ParentSettingsController, ParentSettingsUiState>((ref) {
+  final sessionRepo = ref.watch(sessionRepositoryProvider);
+  final parentRepo = ref.watch(parentRepositoryProvider);
+  final onboardingRepo = ref.watch(onboardingRepositoryProvider);
+  final sessionManager = ref.watch(sessionManagerProvider);
+
+  return ParentSettingsController(
+    sessionRepo: sessionRepo,
+    parentRepo: parentRepo,
+    onboardingRepo: onboardingRepo,
+    sessionManager: sessionManager,
+  );
+});
+
+/// Parent Settings Page specified in Phase 05 text.md §7.9.
+class ParentSettingsPage extends ConsumerWidget {
+  const ParentSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(parentSettingsControllerProvider);
+    final controller = ref.read(parentSettingsControllerProvider.notifier);
+
+    // Listen for toggle errors to show toast
+    ref.listen<ParentSettingsUiState>(parentSettingsControllerProvider, (prev, next) {
+      if (next.settingsError != null && next.settingsError != prev?.settingsError) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(next.settingsError!),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    });
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Parent Settings'),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Refresh',
+            onPressed: state.loading ? null : controller.loadSettings,
+          ),
+        ],
+      ),
+      body: GlassBackground(
+        child: SafeArea(
+          child: state.loading
+              ? const Padding(
+                  padding: EdgeInsets.all(DesignTokens.spacing16),
+                  child: Column(
+                    children: [
+                      SkeletonLoader(height: 140, borderRadius: 16),
+                      SizedBox(height: DesignTokens.spacing16),
+                      SkeletonLoader(height: 280, borderRadius: 16),
+                      SizedBox(height: DesignTokens.spacing16),
+                      SkeletonLoader(height: 120, borderRadius: 16),
+                    ],
+                  ),
+                )
+              : RefreshIndicator(
+                  onRefresh: controller.loadSettings,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(DesignTokens.spacing16),
+                    children: [
+                      // Profile Card
+                      _ProfileCard(
+                        displayName: state.displayName,
+                        email: state.email,
+                        phone: state.phone,
+                      ),
+                      const SizedBox(height: DesignTokens.spacing20),
+
+                      // Notification Preferences
+                      _NotificationPreferencesCard(
+                        state: state,
+                        onToggle: controller.toggleSetting,
+                      ),
+                      const SizedBox(height: DesignTokens.spacing20),
+
+                      // Navigation Actions
+                      _QuickActionsCard(
+                        childId: state.childId,
+                      ),
+                      const SizedBox(height: DesignTokens.spacing24),
+
+                      // Logout Button
+                      GlassButton(
+                        label: 'Log Out',
+                        kind: GlassButtonKind.danger,
+                        icon: Icons.logout_rounded,
+                        isLoading: state.isLoggingOut,
+                        isFullWidth: true,
+                        onPressed: state.isLoggingOut
+                            ? null
+                            : () => _confirmLogout(context, controller),
+                      ),
+                      const SizedBox(height: DesignTokens.spacing24),
+                    ],
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmLogout(
+    BuildContext context,
+    ParentSettingsController controller,
+  ) async {
+    final confirmed = await showGlassDialog<bool>(
+      context: context,
+      title: 'Log Out',
+      content: 'Are you sure you want to log out of your parent account?',
+      confirmLabel: 'Log Out',
+      isDestructive: true,
+      dismissLabel: 'Cancel',
+      onConfirm: () => Navigator.of(context).pop(true),
+      onDismiss: () => Navigator.of(context).pop(false),
+    );
+
+    if (confirmed == true && context.mounted) {
+      await controller.logout();
+      if (context.mounted) {
+        context.go(AppRoutes.parentLogin);
+      }
+    }
+  }
+}
+
+class _ProfileCard extends StatelessWidget {
+  const _ProfileCard({
+    this.displayName,
+    this.email,
+    this.phone,
+  });
+
+  final String? displayName;
+  final String? email;
+  final String? phone;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = displayName ?? 'Parent Account';
+
+    return GlassCard(
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 30,
+            backgroundColor: EklavyaColors.primary.withAlpha(0x33),
+            child: Text(
+              name.isNotEmpty ? name[0].toUpperCase() : 'P',
+              style: const TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.bold,
+                color: EklavyaColors.primary,
+              ),
+            ),
+          ),
+          const SizedBox(width: DesignTokens.spacing16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        name,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const StatusPill(
+                      status: EklavyaStatus.info,
+                      label: 'Parent',
+                    ),
+                  ],
+                ),
+                if (email != null && email!.isNotEmpty) ...[
+                  const SizedBox(height: DesignTokens.spacing4),
+                  Row(
+                    children: [
+                      const Icon(Icons.email_outlined, size: 14, color: Colors.white60),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          email!,
+                          style: const TextStyle(color: Colors.white70, fontSize: 13),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (phone != null && phone!.isNotEmpty) ...[
+                  const SizedBox(height: DesignTokens.spacing4),
+                  Row(
+                    children: [
+                      const Icon(Icons.phone_outlined, size: 14, color: Colors.white60),
+                      const SizedBox(width: 6),
+                      Text(
+                        phone!,
+                        style: const TextStyle(color: Colors.white70, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NotificationPreferencesCard extends StatelessWidget {
+  const _NotificationPreferencesCard({
+    required this.state,
+    required this.onToggle,
+  });
+
+  final ParentSettingsUiState state;
+  final void Function(String key, bool value) onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.notifications_active_outlined, color: EklavyaColors.primary),
+              const SizedBox(width: DesignTokens.spacing8),
+              const Text(
+                'Notification Preferences',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+              if (state.savingSettings) ...[
+                const Spacer(),
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: DesignTokens.spacing4),
+          const Text(
+            'Configure real-time alerts and report deliveries.',
+            style: TextStyle(fontSize: 12, color: Colors.white54),
+          ),
+          const Divider(color: Colors.white12, height: 24),
+          _ToggleItem(
+            label: 'Missed Study Days Alert',
+            subtitle: 'Notify when child misses a scheduled study session',
+            value: state.missedDaysAlert,
+            onChanged: (v) => onToggle('missedDaysAlert', v),
+          ),
+          _ToggleItem(
+            label: 'Daily Summary',
+            subtitle: 'Receive daily overview of study activity',
+            value: state.dailySummary,
+            onChanged: (v) => onToggle('dailySummary', v),
+          ),
+          _ToggleItem(
+            label: 'Test Completion',
+            subtitle: 'Immediate alert when child finishes a test',
+            value: state.testCompletion,
+            onChanged: (v) => onToggle('testCompletion', v),
+          ),
+          _ToggleItem(
+            label: 'Schedule Milestones',
+            subtitle: 'Alerts when study targets and milestones are met',
+            value: state.scheduleMilestones,
+            onChanged: (v) => onToggle('scheduleMilestones', v),
+          ),
+          _ToggleItem(
+            label: 'Weekly Report Alert',
+            subtitle: 'Notification when new weekly report is generated',
+            value: state.weeklyReport,
+            onChanged: (v) => onToggle('weeklyReport', v),
+          ),
+          _ToggleItem(
+            label: 'Low Performance Alert',
+            subtitle: 'Notify when test score or topic accuracy is low',
+            value: state.lowPerformanceAlert,
+            onChanged: (v) => onToggle('lowPerformanceAlert', v),
+          ),
+          _ToggleItem(
+            label: 'Achievement Notifications',
+            subtitle: 'Badges, streaks, and milestone achievements',
+            value: state.achievementNotifications,
+            onChanged: (v) => onToggle('achievementNotifications', v),
+          ),
+          const Divider(color: Colors.white12, height: 16),
+          _ToggleItem(
+            label: 'Email Notifications',
+            subtitle: 'Send alerts to your registered email address',
+            value: state.emailNotifications,
+            onChanged: (v) => onToggle('emailNotifications', v),
+          ),
+          _ToggleItem(
+            label: 'Push Notifications',
+            subtitle: 'Send device push notifications',
+            value: state.pushNotifications,
+            onChanged: (v) => onToggle('pushNotifications', v),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ToggleItem extends StatelessWidget {
+  const _ToggleItem({
+    required this.label,
+    required this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: DesignTokens.spacing4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Colors.white54,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Switch.adaptive(
+            value: value,
+            activeTrackColor: EklavyaColors.primary,
+            onChanged: onChanged,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickActionsCard extends StatelessWidget {
+  const _QuickActionsCard({this.childId});
+
+  final String? childId;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Quick Actions',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: DesignTokens.spacing12),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: EklavyaColors.secondary.withAlpha(0x33),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Icon(Icons.bar_chart_rounded, color: EklavyaColors.secondary),
+            ),
+            title: const Text('Weekly Progress Report', style: TextStyle(color: Colors.white)),
+            subtitle: const Text(
+              'View detailed weekly performance and subject breakdowns',
+              style: TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+            onTap: () {
+              if (childId != null && childId!.isNotEmpty) {
+                context.push(AppRoutes.parentReportsPath(childId!));
+              } else {
+                context.push(AppRoutes.parentReports);
+              }
+            },
+          ),
+          const Divider(color: Colors.white12, height: 16),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.blueAccent.withAlpha(0x33),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Icon(Icons.swap_horiz_rounded, color: Colors.blueAccent),
+            ),
+            title: const Text('Switch to Child Mode', style: TextStyle(color: Colors.white)),
+            subtitle: const Text(
+              'Switch to child student login (isolated sessions)',
+              style: TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+            onTap: () {
+              context.push(AppRoutes.loginChild);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}

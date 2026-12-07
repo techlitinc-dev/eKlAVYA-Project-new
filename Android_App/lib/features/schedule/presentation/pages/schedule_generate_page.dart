@@ -1,0 +1,508 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../../core/design_system/components/empty_state.dart';
+import '../../../../core/design_system/components/error_state.dart';
+import '../../../../core/design_system/components/glass_button.dart';
+import '../../../../core/design_system/components/glass_card.dart';
+import '../../../../core/design_system/components/glass_progress.dart';
+import '../../../../core/design_system/components/status_pill.dart';
+import '../../../../core/design_system/glass_background.dart';
+import '../../../../core/design_system/tokens/colors.dart';
+import '../../../../core/design_system/tokens/spacing.dart';
+import '../../../../core/design_system/tokens/typography.dart';
+import '../../../../router/routes.dart';
+import '../controllers/schedule_generate_controller.dart';
+
+/// Screen for parent to generate a personalized study plan from real assessment data
+/// (Phase 11 text.md §5.1).
+class ScheduleGeneratePage extends ConsumerWidget {
+  const ScheduleGeneratePage({
+    super.key,
+    required this.childId,
+    this.initialAnalyticsId,
+  });
+
+  final String childId;
+  final String? initialAnalyticsId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(scheduleGenerateControllerProvider(childId));
+    final controller = ref.read(scheduleGenerateControllerProvider(childId).notifier);
+
+    // Auto-navigate to viewer on successful generation
+    ref.listen<ScheduleGenerateState>(
+      scheduleGenerateControllerProvider(childId),
+      (previous, next) {
+        if (next.generatedSchedule != null && previous?.generatedSchedule == null) {
+          try {
+            context.pushReplacement(AppRoutes.parentSchedulePath(childId));
+          } catch (_) {
+            // No GoRouter in context (e.g. standalone test harness)
+          }
+        }
+      },
+    );
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Generate Study Plan'),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+      ),
+      body: GlassBackground(
+        child: SafeArea(
+          child: Stack(
+            children: [
+              _buildContent(context, state, controller),
+              if (state.showExistingScheduleDialog)
+                _buildExistingScheduleDialog(context, state, controller),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildContent(
+    BuildContext context,
+    ScheduleGenerateState state,
+    ScheduleGenerateController controller,
+  ) {
+    if (state.isLoadingPrefetch) {
+      return Center(
+        child: Semantics(
+          label: 'Loading assessment history',
+          child: const CircularProgressIndicator(),
+        ),
+      );
+    }
+
+    if (state.prefetchError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(EklavyaSpacing.space4),
+          child: ErrorState(
+            message: state.prefetchError!,
+            onRetry: controller.loadPrefetchData,
+          ),
+        ),
+      );
+    }
+
+    if (state.isBackendUnavailable) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(EklavyaSpacing.space4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const StatusPill(
+                status: EklavyaStatus.failed,
+                label: 'BACKEND UNAVAILABLE',
+              ),
+              const SizedBox(height: EklavyaSpacing.space3),
+              const Text(
+                'Schedule unavailable — backend change pending',
+                style: EklavyaTypography.h2,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: EklavyaSpacing.space2),
+              Text(
+                state.generationError ??
+                    'The study schedule could not be created because required collections are not yet available on the backend.',
+                style: EklavyaTypography.body.copyWith(
+                  color: EklavyaColors.textSecondary,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: EklavyaSpacing.space4),
+              GlassButton(
+                label: 'Retry',
+                onPressed: () => controller.submitForm(bypassExistingCheck: true),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (state.isGenerating) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(EklavyaSpacing.space6),
+          child: GlassCard(
+            child: Semantics(
+              liveRegion: true,
+              label: "Building your child's study plan — this can take up to a minute",
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const GlassProgress(),
+                  const SizedBox(height: EklavyaSpacing.space4),
+                  const Text(
+                    "Building your child's study plan...",
+                    style: EklavyaTypography.h2,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: EklavyaSpacing.space2),
+                  Text(
+                    'This can take up to a minute as our AI calculates optimal topic pacing and priority milestones.',
+                    style: EklavyaTypography.caption.copyWith(
+                      color: EklavyaColors.textSecondary,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(EklavyaSpacing.space4),
+      children: [
+        const Text(
+          'Personalized Study Plan',
+          style: EklavyaTypography.h1,
+        ),
+        const SizedBox(height: EklavyaSpacing.space1),
+        Text(
+          'Configure real assessment baseline, exam date, and daily study capacity to generate an adaptive AI study schedule.',
+          style: EklavyaTypography.caption.copyWith(
+            color: EklavyaColors.textSecondary,
+          ),
+        ),
+        const SizedBox(height: EklavyaSpacing.space4),
+
+        // 1. Baseline Assessment Picker
+        _buildAssessmentPicker(context, state, controller),
+        const SizedBox(height: EklavyaSpacing.space4),
+
+        // 2. Exam Date Selection
+        _buildExamDatePicker(context, state, controller),
+        const SizedBox(height: EklavyaSpacing.space4),
+
+        // 3. Daily Study Hours Stepper (2-8 hrs)
+        _buildStudyHoursStepper(context, state, controller),
+        const SizedBox(height: EklavyaSpacing.space4),
+
+        // General error banner if generation failed with 500 / timeout
+        if (state.generationError != null) ...[
+          ErrorState(
+            message: state.generationError!,
+            onRetry: () => controller.submitForm(bypassExistingCheck: true),
+          ),
+          const SizedBox(height: EklavyaSpacing.space4),
+        ],
+
+        // 4. Generate Button
+        GlassButton(
+          label: 'Generate Study Plan',
+          onPressed: controller.submitForm,
+        ),
+        const SizedBox(height: EklavyaSpacing.space6),
+      ],
+    );
+  }
+
+  Widget _buildAssessmentPicker(
+    BuildContext context,
+    ScheduleGenerateState state,
+    ScheduleGenerateController controller,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text('1. Baseline Assessment', style: EklavyaTypography.h2),
+            if (state.selectedAnalytics != null)
+              StatusPill(
+                status: EklavyaStatus.completed,
+                label: state.selectedAnalytics!.overview.examType,
+              ),
+          ],
+        ),
+        const SizedBox(height: EklavyaSpacing.space2),
+        if (state.analyticsList.isEmpty)
+          const EmptyState(
+            title: 'No Assessments',
+            message: 'No completed assessments found. Complete a diagnostic test first.',
+          )
+        else ...[
+          for (final report in state.analyticsList) ...[
+            GestureDetector(
+              onTap: () => controller.selectAnalytics(report),
+              child: GlassCard(
+                borderColor: state.selectedAnalytics?.analyticsId == report.analyticsId
+                    ? EklavyaColors.primaryVariant
+                    : EklavyaColors.glassBorder,
+                child: Row(
+                  children: [
+                    Icon(
+                      state.selectedAnalytics?.analyticsId == report.analyticsId
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked,
+                      color: state.selectedAnalytics?.analyticsId == report.analyticsId
+                          ? EklavyaColors.primaryVariant
+                          : EklavyaColors.textDisabled,
+                    ),
+                    const SizedBox(width: EklavyaSpacing.space3),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            report.overview.examType,
+                            style: EklavyaTypography.body.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(
+                            'Accuracy: ${report.overview.accuracy.toStringAsFixed(1)}% • ${report.overview.totalQuestions} Questions',
+                            style: EklavyaTypography.caption.copyWith(
+                              color: EklavyaColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: EklavyaSpacing.space2),
+          ],
+        ],
+        if (state.isDerivationNoted) ...[
+          const SizedBox(height: EklavyaSpacing.space1),
+          Text(
+            'Note: Assessment combo mapped to JEE_MAIN for study schedule generation.',
+            style: EklavyaTypography.caption.copyWith(
+              color: EklavyaColors.warning,
+            ),
+          ),
+        ],
+        if (state.fieldErrors.containsKey('analytics_id'))
+          Padding(
+            padding: const EdgeInsets.only(top: EklavyaSpacing.space1),
+            child: Text(
+              state.fieldErrors['analytics_id']!,
+              style: EklavyaTypography.caption.copyWith(
+                color: EklavyaColors.error,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildExamDatePicker(
+    BuildContext context,
+    ScheduleGenerateState state,
+    ScheduleGenerateController controller,
+  ) {
+    final now = DateTime.now();
+    final dateText = state.examDate != null
+        ? '${state.examDate!.year}-${state.examDate!.month.toString().padLeft(2, '0')}-${state.examDate!.day.toString().padLeft(2, '0')}'
+        : 'Select Target Exam Date';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('2. Target Exam Date', style: EklavyaTypography.h2),
+        const SizedBox(height: EklavyaSpacing.space2),
+        GestureDetector(
+          onTap: () async {
+            final picked = await showDatePicker(
+              context: context,
+              initialDate: state.examDate ?? now.add(const Duration(days: 60)),
+              firstDate: now.add(const Duration(days: 1)),
+              lastDate: now.add(const Duration(days: 365 * 3)),
+            );
+            if (picked != null) {
+              controller.setExamDate(picked);
+            }
+          },
+          child: GlassCard(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.calendar_month, color: EklavyaColors.primaryVariant),
+                    const SizedBox(width: EklavyaSpacing.space3),
+                    Text(
+                      dateText,
+                      style: EklavyaTypography.body.copyWith(
+                        color: state.examDate != null
+                            ? EklavyaColors.textPrimary
+                            : EklavyaColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+                const Icon(Icons.arrow_forward_ios, size: 16, color: EklavyaColors.textSecondary),
+              ],
+            ),
+          ),
+        ),
+        if (state.fieldErrors.containsKey('exam_date'))
+          Padding(
+            padding: const EdgeInsets.only(top: EklavyaSpacing.space1),
+            child: Text(
+              state.fieldErrors['exam_date']!,
+              style: EklavyaTypography.caption.copyWith(
+                color: EklavyaColors.error,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildStudyHoursStepper(
+    BuildContext context,
+    ScheduleGenerateState state,
+    ScheduleGenerateController controller,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('3. Daily Study Hours', style: EklavyaTypography.h2),
+        const SizedBox(height: EklavyaSpacing.space1),
+        Text(
+          'Target realistic daily hours between 2.0 and 8.0 hours.',
+          style: EklavyaTypography.caption.copyWith(
+            color: EklavyaColors.textSecondary,
+          ),
+        ),
+        const SizedBox(height: EklavyaSpacing.space2),
+        GlassCard(
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Semantics(
+                    button: true,
+                    label: 'Decrease daily study hours',
+                    child: SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: IconButton(
+                        icon: const Icon(Icons.remove_circle_outline),
+                        color: state.dailyStudyHours > 2.0
+                            ? EklavyaColors.primaryVariant
+                            : EklavyaColors.textDisabled,
+                        onPressed: state.dailyStudyHours > 2.0
+                            ? controller.decrementHours
+                            : null,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${state.dailyStudyHours.toStringAsFixed(1)} hrs / day',
+                    style: EklavyaTypography.h2,
+                  ),
+                  Semantics(
+                    button: true,
+                    label: 'Increase daily study hours',
+                    child: SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: IconButton(
+                        icon: const Icon(Icons.add_circle_outline),
+                        color: state.dailyStudyHours < 8.0
+                            ? EklavyaColors.primaryVariant
+                            : EklavyaColors.textDisabled,
+                        onPressed: state.dailyStudyHours < 8.0
+                            ? controller.incrementHours
+                            : null,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: EklavyaSpacing.space1),
+              Text(
+                '≈ ${(state.dailyStudyHours * 7).toStringAsFixed(1)} hours/week',
+                style: EklavyaTypography.caption.copyWith(
+                  color: EklavyaColors.secondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (state.fieldErrors.containsKey('daily_study_hours'))
+          Padding(
+            padding: const EdgeInsets.only(top: EklavyaSpacing.space1),
+            child: Text(
+              state.fieldErrors['daily_study_hours']!,
+              style: EklavyaTypography.caption.copyWith(
+                color: EklavyaColors.error,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildExistingScheduleDialog(
+    BuildContext context,
+    ScheduleGenerateState state,
+    ScheduleGenerateController controller,
+  ) {
+    return Container(
+      color: Colors.black54,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(EklavyaSpacing.space4),
+      child: GlassCard(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Active Study Plan Exists',
+              style: EklavyaTypography.h2,
+            ),
+            const SizedBox(height: EklavyaSpacing.space2),
+            Text(
+              'An active study plan already exists for this student. You can view the existing plan, or generate a new one anyway.',
+              style: EklavyaTypography.body.copyWith(
+                color: EklavyaColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: EklavyaSpacing.space4),
+            Row(
+              children: [
+                Expanded(
+                  child: GlassButton(
+                    label: 'View Existing',
+                    onPressed: () {
+                      controller.dismissExistingDialog();
+                      context.push(AppRoutes.parentSchedulePath(childId));
+                    },
+                  ),
+                ),
+                const SizedBox(width: EklavyaSpacing.space2),
+                Expanded(
+                  child: GlassButton(
+                    label: 'Generate Anyway',
+                    onPressed: () => controller.submitForm(bypassExistingCheck: true),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

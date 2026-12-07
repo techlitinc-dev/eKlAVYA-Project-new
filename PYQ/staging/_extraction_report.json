@@ -1,0 +1,198 @@
+{
+  "years": {
+    "2020": {
+      "paper_1": {
+        "total": 54,
+        "bySubject": {
+          "Mathematics": 18,
+          "Physics": 18,
+          "Chemistry": 18
+        },
+        "byType": {
+          "UNKNOWN": 54
+        },
+        "withOfficialKey": 0,
+        "needsReview": 54
+      },
+      "paper_2": {
+        "total": 54,
+        "bySubject": {
+          "Mathematics": 18,
+          "Physics": 18,
+          "Chemistry": 18
+        },
+        "byType": {
+          "UNKNOWN": 54
+        },
+        "withOfficialKey": 0,
+        "needsReview": 54
+      }
+    },
+    "2021": {
+      "paper_1": {
+        "total": 57,
+        "bySubject": {
+          "Mathematics": 19,
+          "Physics": 19,
+          "Chemistry": 19
+        },
+        "byType": {
+          "UNKNOWN": 39,
+          "NAT": 18
+        },
+        "withOfficialKey": 0,
+        "needsReview": 57
+      },
+      "paper_2": {
+        "total": 57,
+        "bySubject": {
+          "Mathematics": 19,
+          "Physics": 19,
+          "Chemistry": 19
+        },
+        "byType": {
+          "UNKNOWN": 39,
+          "NAT": 18
+        },
+        "withOfficialKey": 0,
+        "needsReview": 57
+      }
+    },
+    "2022": {
+      "paper_1": {
+        "total": 46,
+        "bySubject": {
+          "null": 17,
+          "Physics": 13,
+          "Chemistry": 16
+        },
+        "byType": {
+          "NAT": 25,
+          "MATCHING": 8,
+          "UNKNOWN": 13
+        },
+        "withOfficialKey": 0,
+        "needsReview": 46
+      },
+      "paper_2": {
+        "total": 48,
+        "bySubject": {
+          "Mathematics": 17,
+          "Physics": 14,
+          "Chemistry": 17
+        },
+        "byType": {
+          "UNKNOWN": 40,
+          "MCQ": 8
+        },
+        "withOfficialKey": 0,
+        "needsReview": 48
+      }
+    },
+    "2023": {
+      "paper_1": {
+        "total": 51,
+        "bySubject": {
+          "Mathematics": 17,
+          "Physics": 17,
+          "Chemistry": 17
+        },
+        "byType": {
+          "UNKNOWN": 34,
+          "MCQ_MULTIPLE": 3,
+          "MCQ": 4,
+          "NAT": 6,
+          "MATCHING": 4
+        },
+        "withOfficialKey": 0,
+        "needsReview": 51
+      },
+      "paper_2": {
+        "total": 51,
+        "bySubject": {
+          "Mathematics": 17,
+          "Physics": 17,
+          "Chemistry": 17
+        },
+        "byType": {
+          "UNKNOWN": 26,
+          "NAT": 18,
+          "MCQ": 4,
+          "MCQ_MULTIPLE": 3
+        },
+        "withOfficialKey": 0,
+        "needsReview": 51
+      }
+    },
+    "2024": {
+      "paper_1": {
+        "total": 51,
+        "bySubject": {
+          "Mathematics": 17,
+          "Physics": 17,
+          "Chemistry": 17
+        },
+        "byType": {
+          "MCQ": 12,
+          "MCQ_MULTIPLE": 9,
+          "NAT": 18,
+          "MATCHING": 12
+        },
+        "withOfficialKey": 0,
+        "needsReview": 51
+      },
+      "paper_2": {
+        "total": 51,
+        "bySubject": {
+          "Mathematics": 17,
+          "Physics": 17,
+          "Chemistry": 17
+        },
+        "byType": {
+          "MCQ": 8,
+          "MCQ_MULTIPLE": 6,
+          "NAT": 24,
+          "UNKNOWN": 13
+        },
+        "withOfficialKey": 0,
+        "needsReview": 51
+      }
+    },
+    "2025": {
+      "paper_1": {
+        "total": 48,
+        "bySubject": {
+          "Mathematics": 16,
+          "Physics": 16,
+          "Chemistry": 16
+        },
+        "byType": {
+          "MCQ": 12,
+          "MCQ_MULTIPLE": 9,
+          "NAT": 18,
+          "MATCHING": 9
+        },
+        "withOfficialKey": 39,
+        "needsReview": 14
+      },
+      "paper_2": {
+        "total": 48,
+        "bySubject": {
+          "Mathematics": 16,
+          "Physics": 16,
+          "Chemistry": 16
+        },
+        "byType": {
+          "MCQ": 12,
+          "MCQ_MULTIPLE": 12,
+          "NAT": 24
+        },
+        "withOfficialKey": 47,
+        "needsReview": 4,
+        "note": "uploaded after initial extraction; processed with patched extractor (Word Symbol bullets, inline Answer lines, MARKS TO ALL bonus handling)"
+      }
+    }
+  },
+  "duplicates": [],
+  "validation": {}
+}

@@ -1,0 +1,409 @@
+import React, { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import {
+  LayoutDashboard,
+  Bot,
+  BookOpen,
+  ClipboardCheck,
+  Sparkles,
+  Wrench,
+  Users,
+  FileBarChart,
+  CreditCard,
+  ShieldCheck,
+  Database,
+  Layers,
+  GraduationCap,
+  Settings,
+  LogOut,
+  Flame,
+  ChevronRight,
+  Menu,
+  X,
+  Inbox,
+  Brain,
+  CalendarDays,
+  Award,
+} from 'lucide-react';
+import { useAuth, UserRole, UserSession } from '../context/AuthContext';
+import { apiFetch } from '../lib/api';
+import { LogoutButton } from './LogoutButton';
+import { Navigate } from 'react-router-dom';
+
+// The seeded demo accounts — used only for the explicit demo experience.
+const DEMO_IDS = ['child_demo_aarav', 'parent_demo_eklavya', 'superadmin_root'];
+const isDemoSession = (s: UserSession | null | undefined): boolean =>
+  !!s && DEMO_IDS.includes((s.child_id || s.student_id || s.parent_id || s.admin_id || '') as string);
+
+export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const {
+    user,
+    loading,
+    selectedExam,
+    setSelectedExam,
+    switchDemoRole,
+    switchActiveRole,
+    parentSession,
+    childSession,
+    superadminSession,
+    logout,
+  } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [switching, setSwitching] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const activeRole: UserRole = location.pathname.startsWith('/superadmin')
+    ? 'superadmin'
+    : location.pathname.startsWith('/parent')
+    ? 'parent'
+    : user?.role || 'student';
+
+  // ── Route guard: every portal path requires a session of that role ──
+  const requiredRole: UserRole | null = location.pathname.startsWith('/superadmin')
+    ? 'superadmin'
+    : location.pathname.startsWith('/parent')
+    ? 'parent'
+    : location.pathname.startsWith('/student')
+    ? 'student'
+    : null;
+  const roleSession =
+    requiredRole === 'parent'
+      ? parentSession
+      : requiredRole === 'student'
+      ? childSession
+      : requiredRole === 'superadmin'
+      ? superadminSession
+      : null;
+  // A demo session must not satisfy the guard while a REAL account is the
+  // active identity (that would silently substitute the demo identity). An
+  // explicitly activated demo session (landing demo buttons, role switcher)
+  // IS the active identity, so the demo experience keeps working.
+  const activeIsRealAccount = !!user && !isDemoSession(user);
+  const usableRoleSession =
+    roleSession && !(isDemoSession(roleSession) && activeIsRealAccount) ? roleSession : null;
+
+  // Activate the path's role session when it differs from the active one, so
+  // the API token always matches the portal being viewed.
+  useEffect(() => {
+    if (!requiredRole || loading || !usableRoleSession) return;
+    if (user?.role !== requiredRole) {
+      switchActiveRole(requiredRole);
+    }
+  }, [requiredRole, usableRoleSession, user?.role, loading]);
+
+  // Real linked children for the Active Session card — the card renders only
+  // authenticated-session data, never placeholder identities. Requires an
+  // actual PARENT session: student sessions also carry a parent_id (their
+  // own parent's), and using it here sent parent requests with a student
+  // token (403s).
+  const [linkedChildren, setLinkedChildren] = useState<any[]>([]);
+  useEffect(() => {
+    if (activeRole !== 'parent' || user?.role !== 'parent' || !user?.parent_id || !user?.token) {
+      setLinkedChildren([]);
+      return;
+    }
+    let cancelled = false;
+    // Attach THIS session's own token explicitly — identity and credential
+    // can never diverge, regardless of any shared-token pointer state.
+    apiFetch(`/api/parent/children?parent_id=${encodeURIComponent(user.parent_id)}`, {
+      headers: { Authorization: `Bearer ${user.token}` },
+    })
+      .then((res) => {
+        if (!cancelled) setLinkedChildren(Array.isArray(res) ? res : []);
+      })
+      .catch(() => {
+        if (!cancelled) setLinkedChildren([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRole, user?.parent_id, user?.token]);
+
+  // Unauthenticated / wrong-role direct URL access -> the appropriate login.
+  if (requiredRole && !loading && !usableRoleSession) {
+    return <Navigate to={requiredRole === 'superadmin' ? '/superadmin/login' : '/login'} replace />;
+  }
+
+  // Fullscreen CBT Exam route hides the shell navigation for distraction-free mode
+  if (location.pathname.startsWith('/student/exam/')) {
+    return <div className="min-h-screen bg-slate-950 text-slate-100">{children}</div>;
+  }
+
+  const handleRoleSwitch = async (role: UserRole) => {
+    setSwitching(true);
+    const activeIsRealAccount = !!user && !isDemoSession(user);
+    try {
+      // Prefer the user's REAL session for that role. A demo session must not
+      // count as "the user's" session while a real account is signed in —
+      // activating it shows another student's dashboard (the demo child).
+      const existing =
+        role === 'parent' ? parentSession : role === 'student' ? childSession : superadminSession;
+      const usable = existing && !(activeIsRealAccount && isDemoSession(existing));
+      if (usable) {
+        switchActiveRole(role);
+        if (role === 'student') navigate('/student/dashboard');
+        else if (role === 'parent') navigate('/parent/dashboard');
+        else navigate('/superadmin/dashboard');
+      } else if (activeIsRealAccount) {
+        // A real account is signed in — never substitute a demo identity.
+        // The target portal requires that role's own credentials.
+        navigate(role === 'superadmin' ? '/superadmin/login' : '/login');
+      } else {
+        // Demo/absent context — preserve the 1-click demo experience, but
+        // only navigate when the demo session was actually established.
+        const demoSession = await switchDemoRole(role).catch((err) => {
+          console.warn(err);
+          return null;
+        });
+        if (demoSession) {
+          if (role === 'student') navigate('/student/dashboard');
+          else if (role === 'parent') navigate('/parent/dashboard');
+          else navigate('/superadmin/dashboard');
+        } else {
+          navigate(role === 'superadmin' ? '/superadmin/login' : '/login');
+        }
+      }
+    } catch {
+      // Session switch failed — never land on a protected dashboard without
+      // a valid session for it; send the user to that portal's login.
+      navigate(role === 'superadmin' ? '/superadmin/login' : '/login');
+    } finally {
+      setSwitching(false);
+    }
+  };
+
+  const studentNav = [
+    { to: '/student/dashboard', label: 'Home Hub', icon: LayoutDashboard, badge: 'Live' },
+    { to: '/student/results', label: 'My Results & Analytics', icon: Award, badge: 'AI' },
+    { to: '/student/schedule', label: 'Study Schedule', icon: CalendarDays, badge: 'Phase 11' },
+    { to: '/student/mentor', label: 'Hermes AI Mentor', icon: Bot, badge: 'Socratic' },
+    { to: '/student/pyq', label: 'PYQ & NCERT Bank', icon: BookOpen, badge: '20+ Yrs' },
+    { to: '/student/tests', label: 'CBT Tests & Homework', icon: ClipboardCheck },
+    { to: '/student/revision', label: 'Flashcards & Notebooks', icon: Sparkles },
+    { to: '/student/tools', label: 'Rank, Cutoffs & OMR', icon: Wrench },
+  ];
+
+  const parentChildId = user?.child_id || user?.studentId;
+
+  const parentNav = [
+    { to: '/parent/dashboard', label: 'Command Center', icon: LayoutDashboard, badge: '7-Day' },
+    { to: '/parent/results', label: 'Diagnostic Results', icon: Award, badge: 'AI' },
+    { to: parentChildId ? `/parent/schedule/${parentChildId}` : '/parent/schedule', label: 'Study Schedule', icon: CalendarDays, badge: 'AI' },
+    { to: '/parent/reports', label: 'Bilingual Reports', icon: FileBarChart },
+    { to: '/parent/assignments', label: 'Homework & Analytics', icon: ClipboardCheck },
+    { to: '/parent/billing', label: 'Subscription & Plans', icon: CreditCard },
+  ];
+
+  const superAdminNav = [
+    { to: '/superadmin/dashboard', label: 'Executive Overview', icon: ShieldCheck, badge: 'Root' },
+    { to: '/superadmin/users', label: 'Users & Concept Walls', icon: Users },
+    { to: '/superadmin/questions', label: 'PYQ Question CMS', icon: Database },
+    { to: '/superadmin/content', label: 'Flashcards & Cutoffs', icon: Layers },
+    { to: '/superadmin/assessments', label: 'Assessments', icon: ClipboardCheck },
+    { to: '/superadmin/ai-settings', label: 'Hermes AI & Audit Logs', icon: Settings },
+    { to: '/superadmin/monitoring/tests', label: 'Tests Monitoring', icon: FileBarChart, badge: 'Blocked' },
+    { to: '/superadmin/monitoring/submissions', label: 'Submissions', icon: Inbox, badge: 'Blocked' },
+    { to: '/superadmin/monitoring/ai-results', label: 'AI Results', icon: Brain, badge: 'Blocked' },
+    { to: '/superadmin/monitoring/schedules', label: 'Schedules', icon: CalendarDays, badge: 'Blocked' },
+  ];
+
+  const navItems =
+    activeRole === 'superadmin'
+      ? superAdminNav
+      : activeRole === 'parent'
+      ? parentNav
+      : studentNav;
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+      {/* Top Global Command Bar */}
+      <header className="sticky top-0 z-40 h-16 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => setMobileOpen(!mobileOpen)}
+            className="lg:hidden p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300"
+          >
+            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
+          <Link to="/" className="flex items-center gap-2.5 group">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-emerald-500 flex items-center justify-center shadow-lg shadow-sky-500/20">
+              <GraduationCap className="w-5 h-5 text-slate-950 stroke-[2.5]" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-extrabold tracking-tight text-lg text-white">
+                  eKlAVYA
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/30">
+                  Mentor AI
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 hidden sm:block">
+                JEE Main • JEE Advanced • NEET-UG Cognitive Platform
+              </p>
+            </div>
+          </Link>
+        </div>
+
+        {/* Center Exam Selector (for Student mode) */}
+        {activeRole === 'student' && (
+          <div className="hidden md:flex items-center bg-slate-900/90 border border-slate-800 rounded-xl p-1 gap-1">
+            {[
+              { id: 'jee_main', label: 'JEE Main 2026', accent: 'bg-sky-500 text-slate-950' },
+              { id: 'jee_advanced', label: 'JEE Advanced', accent: 'bg-indigo-500 text-white' },
+              { id: 'neet', label: 'NEET-UG (Medical)', accent: 'bg-emerald-500 text-slate-950' },
+              { id: 'mht_cet', label: 'MHT-CET', accent: 'bg-purple-500 text-white' },
+            ].map((ex) => (
+              <button
+                key={ex.id}
+                onClick={() => setSelectedExam(ex.id as any)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  selectedExam === ex.id
+                    ? `${ex.accent} shadow-sm`
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {ex.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Right: 1-Click Live Portal Switcher & User Profile */}
+        <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl p-1">
+            <span className="text-[11px] text-slate-400 px-2 hidden xl:inline">Portal:</span>
+            {(
+              [
+                { role: 'student', label: 'Student', color: 'bg-sky-500 text-slate-950' },
+                { role: 'parent', label: 'Parent', color: 'bg-emerald-500 text-slate-950' },
+                { role: 'superadmin', label: 'SuperAdmin', color: 'bg-amber-500 text-slate-950' },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.role}
+                disabled={switching}
+                onClick={() => handleRoleSwitch(item.role)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                  activeRole === item.role
+                    ? item.color
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <Link
+            to="/login"
+            className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-medium text-slate-300"
+            title="Switch Account / Onboarding Wizard"
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="truncate max-w-[120px]">{user?.name || 'Sign in'}</span>
+          </Link>
+        </div>
+      </header>
+
+      {/* Main Workspace with Left Sidebar */}
+      <div className="flex-1 flex">
+        {/* Sidebar */}
+        <aside
+          className={`${
+            mobileOpen ? 'fixed inset-y-0 left-0 z-50 w-64 bg-slate-950 pt-16' : 'hidden'
+          } lg:flex lg:w-64 lg:flex-col border-r border-slate-800/80 bg-slate-950/60 p-4 justify-between shrink-0`}
+        >
+          <div className="space-y-6">
+            <div className="px-3 py-2.5 rounded-xl bg-slate-900/80 border border-slate-800/90">
+              <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
+                <span className="uppercase tracking-wider font-bold text-[10px]">
+                  Active Session
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold text-[10px]">
+                  {activeRole.toUpperCase()}
+                </span>
+              </div>
+              <div className="font-bold text-sm text-white truncate">
+                {activeRole === 'superadmin'
+                  ? user?.name || 'SuperAdmin'
+                  : user?.name || 'Loading…'}
+              </div>
+              <div className="text-xs text-slate-400 truncate mt-0.5">
+                {activeRole === 'superadmin'
+                  ? user?.email || 'Root Access'
+                  : activeRole === 'parent'
+                  ? linkedChildren.length > 0
+                    ? `Child: ${linkedChildren[0].name}${
+                        linkedChildren[0].grade ? ` (Class ${linkedChildren[0].grade})` : ''
+                      }${linkedChildren.length > 1 ? ` +${linkedChildren.length - 1} more` : ''}`
+                    : user?.child_id || user?.studentId
+                    ? 'Loading child…'
+                    : 'No child linked'
+                  : `Target: ${selectedExam.replace('_', ' ').toUpperCase()}`}
+              </div>
+            </div>
+
+            <nav className="space-y-1">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const isActive =
+                  location.pathname === item.to ||
+                  (item.to !== '/' && location.pathname.startsWith(item.to));
+                return (
+                  <Link
+                    key={item.label}
+                    to={item.to}
+                    onClick={() => setMobileOpen(false)}
+                    className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                      isActive
+                        ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30 shadow-sm'
+                        : 'text-slate-400 hover:text-slate-100 hover:bg-slate-900/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Icon className={`w-4 h-4 ${isActive ? 'text-sky-400' : 'text-slate-400'}`} />
+                      <span>{item.label}</span>
+                    </div>
+                    {item.badge ? (
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          item.badge === 'Blocked'
+                            ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    ) : (
+                      isActive && <ChevronRight className="w-4 h-4 text-sky-400" />
+                    )}
+                  </Link>
+                );
+              })}
+            </nav>
+          </div>
+
+          <div className="pt-4 border-t border-slate-800/80">
+            <div className="flex gap-2">
+              <Link
+                to="/onboarding"
+                onClick={() => setMobileOpen(false)}
+                className="flex-1 text-center py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-300"
+              >
+                Onboarding
+              </Link>
+              <LogoutButton role={activeRole} className="flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-slate-900 hover:bg-rose-500/20 border border-slate-800 hover:border-rose-500/30 text-xs font-semibold text-slate-300 hover:text-rose-400 transition-colors cursor-pointer" />
+            </div>
+          </div>
+        </aside>
+
+        {/* Viewport Content */}
+        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 overflow-y-auto">{children}</main>
+      </div>
+    </div>
+  );
+};
+
+export default AppShell;

@@ -1,0 +1,148 @@
+import 'package:flutter/material.dart';
+import '../glass_surface.dart';
+import '../tokens/colors.dart';
+import '../tokens/shapes.dart';
+import '../tokens/spacing.dart';
+import '../tokens/typography.dart';
+import 'glass_button.dart';
+
+/// Modal dialog styled with glassmorphism surface.
+///
+/// Features:
+/// - Title and body message
+/// - Primary confirm action and optional dismiss action
+/// - Destructive variant (danger button styling)
+/// - 45% black scrim (`0x73000000`)
+/// - Large radius (`radiusL = 24`) and large/medium blur
+/// - Barrier dismissal disabled for critical confirmation dialogs
+class GlassDialog extends StatelessWidget {
+  const GlassDialog({
+    super.key,
+    required this.title,
+    required this.content,
+    required this.confirmLabel,
+    this.onConfirm,
+    this.dismissLabel,
+    this.onDismiss,
+    this.isDestructive = false,
+    this.child,
+    this.confirmEnabled = true,
+    this.confirmLoading = false,
+  });
+
+  final String title;
+  final String content;
+  final String confirmLabel;
+  final VoidCallback? onConfirm;
+  final String? dismissLabel;
+  final VoidCallback? onDismiss;
+  final bool isDestructive;
+  final Widget? child;
+  final bool confirmEnabled;
+  final bool confirmLoading;
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: EklavyaSpacing.space6,
+        vertical: EklavyaSpacing.space6,
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: GlassSurface(
+          blur: EklavyaShapes.blurMedium,
+          radius: EklavyaShapes.radiusL,
+          elevation: EklavyaShapes.elevationHigh,
+          padding: const EdgeInsets.all(EklavyaSpacing.space6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: EklavyaTypography.h2.copyWith(
+                    color: EklavyaColors.textPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: EklavyaSpacing.space3),
+              if (content.isNotEmpty)
+                Text(
+                  content,
+                  style: EklavyaTypography.body.copyWith(
+                    color: EklavyaColors.textSecondary,
+                  ),
+                ),
+              if (child != null) ...[
+                const SizedBox(height: EklavyaSpacing.space4),
+                child!,
+              ],
+              const SizedBox(height: EklavyaSpacing.space6),
+              Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: EklavyaSpacing.space3,
+                runSpacing: EklavyaSpacing.space2,
+                children: [
+                  if (dismissLabel != null)
+                    GlassButton(
+                      label: dismissLabel!,
+                      kind: GlassButtonKind.ghost,
+                      onPressed: onDismiss ?? () => Navigator.of(context).pop(false),
+                    ),
+                  GlassButton(
+                    label: confirmLabel,
+                    kind: isDestructive ? GlassButtonKind.danger : GlassButtonKind.primary,
+                    enabled: confirmEnabled,
+                    loading: confirmLoading,
+                    onPressed: onConfirm ?? () => Navigator.of(context).pop(true),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Helper function to show a [GlassDialog] with the standard 45% black scrim.
+Future<T?> showGlassDialog<T>({
+  required BuildContext context,
+  required String title,
+  required String content,
+  required String confirmLabel,
+  VoidCallback? onConfirm,
+  String? dismissLabel,
+  VoidCallback? onDismiss,
+  bool isDestructive = false,
+  bool barrierDismissible = false,
+  Widget? child,
+}) {
+  return showDialog<T>(
+    context: context,
+    barrierDismissible: barrierDismissible,
+    barrierColor: const Color(0x73000000), // 45% black scrim per text.md §4.5
+    builder: (ctx) => GlassDialog(
+      title: title,
+      content: content,
+      confirmLabel: confirmLabel,
+      onConfirm: onConfirm != null ? () {
+        onConfirm();
+      } : null,
+      dismissLabel: dismissLabel,
+      onDismiss: onDismiss != null ? () {
+        onDismiss();
+      } : null,
+      isDestructive: isDestructive,
+      child: child,
+    ),
+  );
+}
+

@@ -1,0 +1,187 @@
+{
+  "generatedFrom": "PYQ/jee advance/*.pdf (12 official papers)",
+  "stagingFiles": [
+    "PYQ/staging/jee_advanced_2020.json",
+    "PYQ/staging/jee_advanced_2021.json",
+    "PYQ/staging/jee_advanced_2022.json",
+    "PYQ/staging/jee_advanced_2023.json",
+    "PYQ/staging/jee_advanced_2024.json",
+    "PYQ/staging/jee_advanced_2025.json"
+  ],
+  "liveDatabaseTouched": true,
+  "awaitingApproval": false,
+  "totals": {
+    "questionsExtracted": 630,
+    "textLayerExtraction": 616,
+    "manualVisionTranscription": 14,
+    "withVerifiedOfficialAnswers": 95,
+    "officialBonusQuestions": 1,
+    "withoutAnswerKeys": 534,
+    "duplicates": 0,
+    "schemaInvalid": 0,
+    "chaptersAutoMapped": 202,
+    "chaptersUnmapped": 428
+  },
+  "byYear": {
+    "2020": {
+      "p1": 54,
+      "p2": 54,
+      "keys": 0,
+      "note": "headerless papers; subjects assigned by documented block order (annotated)"
+    },
+    "2021": {
+      "p1": 57,
+      "p2": 57,
+      "keys": 0
+    },
+    "2022": {
+      "p1": 54,
+      "p2": 54,
+      "keys": 0,
+      "note": "14 image-only questions recovered via manual vision transcription from rendered PDF pages"
+    },
+    "2023": {
+      "p1": 51,
+      "p2": 51,
+      "keys": 0,
+      "note": "complete"
+    },
+    "2024": {
+      "p1": 51,
+      "p2": 51,
+      "keys": 0,
+      "note": "complete"
+    },
+    "2025": {
+      "p1": 48,
+      "p2": 48,
+      "keys": 95,
+      "note": "P1: embedded official Final Answer Key (48/48 cross-validated). P2: embedded per-question official Answer lines (47/48 keyed, cross-validated 48/48 incl. Physics Q4 = official 'MARKS TO ALL' bonus question, contentType unverified, no single correct option by design)"
+    }
+  },
+  "officialKeyValidation": {
+    "source": "2025 Paper 1 embedded 'Final Answer Key' (48 entries)",
+    "crossValidation": "independent re-parse; 48/48 stored keys match; 0 mismatches",
+    "matchingTypeQuestions": "9 Section-3 matching questions (Q14-16 per subject) carry single-letter keys in the official key; attached as official MCQ-on-matching-list",
+    "marksSchemes": "parsed per section from the papers (+3/-1 single, +4/-2 multiple, +3/0 or +3/-1 NAT, +3/-1 matching)",
+    "p2CrossValidation": "2025 P2: independent re-parse found 48 answer entries; 47 keys + 1 MARKS TO ALL match stored data; 0 mismatches",
+    "p2BonusQuestion": "ja_2025_p2_physics_q4 \u2014 official paper awards full marks to all; kept correctOption=null, bonusQuestion=true, needsReview=official_marks_to_all"
+  },
+  "ocrReview": {
+    "statementOcrMathFlagged": "questions from 2020-2024 text layers with linearized fractions/superscripts carry needsReview=statement_ocr_math",
+    "policy": "no answer guessing; unverified questions keep correctOption=null, published=false, contentType=unverified (actual PYQs, NOT practice questions)"
+  },
+  "chapterMapping": {
+    "method": "conservative single-keyword auto-map, marked chapterMappingSource=auto_keyword; ambiguous/unmatched left null with needsChapterMapping=true",
+    "mapped": 202,
+    "unmapped": 428
+  },
+  "missingItems": [
+    "Official answer keys for 2020-2024 (papers are question-only; keys must come from official jeeadv.ac.in key PDFs)"
+  ],
+  "importReadiness": {
+    "imported": "2025 P1+P2 (96) \u2014 done 2025-12-04",
+    "holdForKeys": "534 questions from 2020-2024 (complete papers, awaiting official answer keys from jeeadv.ac.in)"
+  },
+  "imported": {
+    "date": "2025-12-04",
+    "scope": "2025 Paper 1 + Paper 2 (96 questions) into Backend/data/pyq_and_colleges.json",
+    "bankSize": "139 -> 235",
+    "published": {
+      "mcq": 23,
+      "nat_single_value": 19,
+      "total": 42
+    },
+    "heldUnpublished": {
+      "MCQ_MULTIPLE": 21,
+      "NAT_RANGE": 23,
+      "MATCHING": 9,
+      "official_bonus": 1,
+      "total": 54,
+      "reason": "practice engine grades single-correct MCQ + single-value NAT only; held items carry pendingEngineSupport/bonus annotations"
+    },
+    "backup": "Backend/data/pyq_and_colleges.json.bak-20251204-pre-jee-adv-2025",
+    "gradingVerified": "live attempts: MCQ correct +3 / wrong -1; NAT correct +4 / wrong 0 (student aarav@eklavya.ai)",
+    "fixedDuringImport": "derived chapterId slugs for 43 chapter-mapped records (null chapterId broke PYQQuestionItem validation)"
+  },
+  "postImportAudit": {
+    "date": "2025-12-04",
+    "trigger": "user-requested post-import audit",
+    "corrections": {
+      "matchingKeyFixes": {
+        "count": 7,
+        "questions": {
+          "ja_2025_p1_mathematics_q15": "A->B",
+          "ja_2025_p1_mathematics_q16": "C->A",
+          "ja_2025_p1_physics_q14": "A->C",
+          "ja_2025_p1_physics_q15": "B->A",
+          "ja_2025_p1_physics_q16": "B->C",
+          "ja_2025_p1_chemistry_q14": "C->A",
+          "ja_2025_p1_chemistry_q16": "A->B"
+        },
+        "evidence": "per-question 'Answer:' lines in official 'Final Answer Key Paper 1' (2025_1_English.pdf)",
+        "scope": "live bank + staging; all 7 are unpublished MATCHING questions \u2014 zero student-facing impact",
+        "auditTrail": "each corrected record carries an auditTrail entry"
+      }
+    },
+    "verifiedClean": [
+      "all 96 imported questions re-checked against official P1+P2 PDFs after correction: 0 mismatches",
+      "42 published questions: keys + marking schemes (sec1 +3/-1, sec2 +4/-2, sec3 NAT +4/0) all conform",
+      "54 unpublished remain stored, published=false, excluded from student listings",
+      "P1=48 / P2=48 counts confirmed",
+      "139 pre-existing records byte-identical to pre-import backup; ncert_modules and colleges unchanged"
+    ],
+    "findings": [
+      "coverage 95 vs 96: ja_2025_p2_physics_q4 is official bonus (MARKS TO ALL), contentType=unverified by design",
+      "practice-attempt endpoint does not check published flag \u2014 unpublished questions are attemptable by direct ID (hidden from listings only)",
+      "test_filter_pyq_by_nat_and_revision_zone failure is a stale expectation (asserts 1, bank legitimately has 3 jee_main NAT trap_zone memory_based questions from the original 135)",
+      "audit attempts on demo student aarav created 2 error-notebook entries (err_4901a39b, err_5807e294) \u2014 test data"
+    ],
+    "followUpImplemented": {
+      "date": "2025-12-04",
+      "changes": [
+        "published-guard: practice attempt now returns 404 for unpublished questions (cpyqb_ctg_service.submit_practice_attempt)",
+        "NAT grading: official multi-alternative keys supported \u2014 ranges '[a to b]', OR-ranges, discrete OR-values '0.5 OR 0.75' (evaluate_question_attempt)",
+        "23 range-key NAT questions published (ja_2025 published 42 -> 65); each carries auditTrail entry",
+        "stale test test_filter_pyq_by_nat_and_revision_zone updated to the 3 verified jee_main NAT trap_zone IDs",
+        "new tests: unpublished-attempt 404, range-key grading, discrete-OR grading"
+      ],
+      "verified": [
+        "offline sweep: all 65 published questions grade their own official key correct; all 42 NAT key formats parseable",
+        "live: range 0.75/0.8 in [0.7 to 0.8] correct +4, 0.9 wrong 0; OR-key 0.5 and 0.75 correct, 0.6 wrong",
+        "live: unpublished ja_2025_p1_physics_q14 attempt -> 404",
+        "pytest: 72/72 (hermes 47 + marks/sathee 25)"
+      ],
+      "stillHeld": {
+        "MCQ_MULTIPLE": 21,
+        "MATCHING": 9,
+        "bonus": 1,
+        "reason": "MCQ_MULTIPLE needs multi-select UI; MATCHING statements need combo-option re-extraction; bonus has no key by design"
+      }
+    },
+    "securityHardening": {
+      "date": "2025-12-04",
+      "scope": "unpublished questions enforced server-side across ALL student flows",
+      "endpointsProtected": [
+        "POST /solving-modes/practice/start (404)",
+        "POST /cpyqb/questions/{id}/report (404)",
+        "POST /notebook/question (404)",
+        "GET /notebook/{id}/questions (filtered)",
+        "GET /targets/daily-dose (published pool)",
+        "POST /targets/daily-dose/submit (unpublished skipped)",
+        "POST /assignment/teacher/create (published-only IDs)",
+        "GET /assignment/student/id/{code} (filtered)",
+        "POST /assignment/student/id/{code}/submit (filtered)",
+        "CTG step1/step2 counts (published-only)",
+        "CTG generate (verified already guarded)"
+      ],
+      "superAdminUnaffected": "admin endpoints read raw dataset; sees all 235 incl. held",
+      "tests": "8 new security tests; marks/sathee+hermes 80/80; frontend tsc+build+59/59",
+      "remainingVulnerabilities": [
+        "CRITICAL pre-existing: resolve_acting_user accepts ?student_id= query param with no auth (impersonation) and accepts invalid <64-char bearer tokens as raw user IDs \u2014 needs dedicated auth fix",
+        "assignment teacher/create has no role guard (any authenticated user can create assignments; content leak closed, role enforcement is a product decision)",
+        "202 pre-existing Mentor-AI test failures (notes/planner/mindmap/scan/speech/syllabus/simulated_call/permissions) \u2014 all 401 auth-fixture mismatches, unrelated to PYQ work"
+      ]
+    }
+  }
+}

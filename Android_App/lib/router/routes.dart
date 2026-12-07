@@ -1,0 +1,179 @@
+/// Route constant definitions matching Phase 02 & Phase 05 navigation contracts (text.md §6).
+abstract final class AppRoutes {
+  // Exact logical route names per text.md §6
+  static const String nameParentWelcome = 'parent_welcome';
+  static const String nameParentRegister = 'parent_register';
+  static const String nameParentVerifyEmail = 'parent_verify_email';
+  static const String nameParentVerifyPhone = 'parent_verify_phone';
+  static const String nameParentLogin = 'parent_login';
+  static const String nameParentForgotPassword = 'parent_forgot_password';
+  static const String nameParentDashboard = 'parent_dashboard';
+  static const String nameParentReports = 'parent_reports';
+  static const String nameParentGoals = 'parent_goals';
+  static const String nameParentSettings = 'parent_settings';
+  static const String nameParentResults = 'parent_results';
+  static const String nameChildLogin = 'child_login';
+  static const String nameChildDashboard = 'child_dashboard';
+  static const String nameChildTestInstructions = 'child_test_instructions';
+  static const String nameChildTestRunner = 'child_test_runner';
+  static const String nameChildSubmissionStatus = 'child_submission_status';
+  static const String nameChildResults = 'child_results';
+  static const String nameChildSchedule = 'child_schedule';
+  static const String nameChildMentor = 'child_mentor';
+  static const String nameChildPyq = 'child_pyq';
+  static const String nameChildCtgStep1 = 'child_ctg_step1';
+  static const String nameChildCtgStep2 = 'child_ctg_step2';
+  static const String nameChildCustomRunner = 'child_custom_runner';
+  static const String nameChildCustomReport = 'child_custom_report';
+  static const String nameChildHomeworkJoin = 'child_homework_join';
+  static const String nameChildAiHub = 'child_ai_hub';
+  static const String nameChildRevision = 'child_revision';
+  static const String nameChildRevisionNotebook = 'child_revision_notebook';
+  static const String nameChildTools = 'child_tools';
+  static const String nameChildProfileCreate = 'child_profile_create';
+  static const String nameChildProfileView = 'child_profile_view';
+  static const String nameChildProfileEdit = 'child_profile_edit';
+  static const String nameParentScheduleTest = 'parent_schedule_test';
+  static const String nameParentScheduleSuccess = 'parent_schedule_success';
+  static const String nameParentScheduledTracker = 'parent_scheduled_tracker';
+  static const String nameParentResultsDetail = 'parent_results_detail';
+  static const String nameChildAiProcessing = 'child_ai_processing';
+  static const String nameChildResultsDetail = 'child_results_detail';
+  static const String nameScheduleGenerate = 'schedule_generate';
+  static const String nameParentSchedule = 'parent_schedule';
+  static const String nameParentSubscription = 'parent_subscription';
+  static const String nameParentHomeworkBuilder = 'parent_homework_builder';
+  static const String nameParentClassroomAnalytics = 'parent_classroom_analytics';
+  static const String nameDayDetail = 'day_detail';
+  static const String nameScheduleHistory = 'schedule_history';
+  static const String nameOnboardingPreferences = 'onboarding_preferences';
+  static const String nameOnboardingExamSelect = 'onboarding_exam_select';
+
+  // Path constants
+  static const String parentWelcome = '/welcome';
+  static const String parentRegister = '/parent/register';
+  static const String parentVerifyEmail = '/parent/verify-email';
+  static const String parentVerifyPhone = '/parent/verify-phone';
+  static const String parentLogin = '/parent/login';
+  static const String parentForgotPassword = '/parent/forgot-password';
+  static const String parentDashboard = '/parent/dashboard';
+  static const String parentReports = '/parent/reports';
+  static const String parentGoals = '/parent/goals';
+  static const String parentSettings = '/parent/settings';
+  static const String parentResults = '/parent/results';
+  static const String parentScheduleTest = '/parent/schedule-test';
+  static const String parentScheduleSuccess = '/parent/schedule-success';
+  static const String parentScheduledTracker = '/parent/scheduled-tracker';
+  static const String parentChildProfile = '/parent/child-profile';
+  static const String parentChildProfileCreate = '/parent/child-profile/create';
+  static const String parentChildProfileEdit = '/parent/child-profile/edit';
+  static const String onboardingPreferences = '/parent/onboarding/preferences';
+  static const String onboardingExamSelect = '/parent/onboarding/exam-select';
+
+  /// Step 2 → 3 wizard link: child profile creation re-enters the wizard at
+  /// exam selection after a successful creation.
+  static const String parentChildProfileCreateWithNext =
+      '$parentChildProfileCreate?next=onboarding_exam';
+
+  // Legacy/alias auth paths for compatibility
+  static const String loginParent = '/auth/login-parent';
+  static const String registerParent = '/auth/register-parent';
+  static const String loginChild = '/auth/login-child';
+  static const String childLogin = '/auth/login-child';
+
+  // Child routes
+  static const String childDashboard = '/child/dashboard';
+  static const String childTestList = '/child/tests';
+  static const String childTestTaking = '/child/tests/:testId';
+  static const String childTestInstructions = '/child/tests/:testId/instructions';
+  static const String childTestRunner = '/child/tests/:testId/runner';
+  static const String childSubmissionStatus = '/child/tests/:testId/submission';
+  static const String childAiProcessing = '/child/analytics/processing/:testId';
+  static const String childResults = '/child/results/:testId';
+  static const String childResultsList = '/child/results';
+  static const String childResultsDetail = '/child/results/detail/:analyticsId';
+  static const String parentResultsDetail = '/parent/results/detail/:analyticsId';
+  static const String childSchedule = '/child/schedule';
+  static const String childMentor = '/child/mentor';
+  static const String childPyq = '/child/pyq';
+  static const String childCtgStep1 = '/child/tests/custom/step1';
+  static const String childCtgStep2 = '/child/tests/custom/step2';
+  static const String childCustomRunner = '/child/tests/custom/runner';
+  static const String childCustomReport = '/child/tests/custom/report';
+  static const String childHomeworkJoin = '/child/homework/join';
+  static const String childAiHub = '/child/ai-hub';
+  static const String childRevision = '/child/revision';
+  static const String childRevisionNotebook = '/child/revision/notebook';
+  static const String childTools = '/child/tools';
+  static const String scheduleGenerate = '/parent/schedule/generate/:childId';
+  static const String parentSchedule = '/parent/schedule/:childId';
+  static const String parentSubscription = '/parent/subscription';
+  static const String parentHomeworkBuilder = '/parent/homework-builder';
+  static const String parentClassroomAnalytics = '/parent/classroom-analytics';
+  static const String dayDetail = '/schedule/day/:dayNumber';
+  static const String scheduleHistory = '/parent/schedule/history/:childId';
+
+  /// Helper to construct parameterised test AI processing path.
+  static String childAiStatusPath(String testId) => '/child/analytics/processing/$testId';
+
+  /// Helper to construct parameterised child results detail path.
+  static String childResultsDetailPath(String analyticsId) => '/child/results/detail/$analyticsId';
+
+  /// Helper to construct parameterised parent results detail path.
+  static String parentResultsDetailPath(String analyticsId) => '/parent/results/detail/$analyticsId';
+
+  /// Helper to construct parameterised test instructions path.
+  static String childTestInstructionsPath(String testId) => '/child/tests/$testId/instructions';
+
+  /// Helper to construct parameterised test runner path.
+  static String childTestRunnerPath(String testId) => '/child/tests/$testId/runner';
+
+  /// Helper to construct parameterised test submission status path.
+  static String childSubmissionStatusPath(String testId) => '/child/tests/$testId/submission';
+
+  /// Helper to construct parameterised test taking path.
+  static String childTestTakingPath(String testId) => '/child/tests/$testId';
+
+  /// Helper to construct parameterised test results path.
+  static String childResultsPath(String testId) => '/child/results/$testId';
+
+  /// Helper to construct parent results path with analyticsId query parameter.
+  static String parentResultsPath([String? analyticsId]) =>
+      analyticsId != null ? '$parentResults?analyticsId=$analyticsId' : parentResults;
+
+  /// Helper to construct parent results path with child_id query parameter.
+  static String parentResultsChildPath(String childId) => '$parentResults?child_id=$childId';
+
+  /// Helper to construct parent reports path with child_id query parameter.
+  static String parentReportsPath(String childId) => '$parentReports?child_id=$childId';
+
+  /// Helper to construct parent schedule test path with optional child_id query parameter.
+  static String parentScheduleTestPath([String? childId]) =>
+      childId != null ? '$parentScheduleTest?child_id=$childId' : parentScheduleTest;
+
+  /// Helper to construct parent scheduled tracker path with optional child_id query parameter.
+  static String parentScheduledTrackerPath([String? childId]) =>
+      childId != null ? '$parentScheduledTracker?child_id=$childId' : parentScheduledTracker;
+
+  /// Helper to construct parent goals path with child_id query parameter.
+  static String parentGoalsPath(String childId) => '$parentGoals?child_id=$childId';
+
+  /// Helper to construct child schedule path with optional query parameter.
+  static String childSchedulePath([String? scheduleId]) =>
+      scheduleId != null ? '$childSchedule?scheduleId=$scheduleId' : childSchedule;
+
+  /// Helper to construct schedule generation path for a child.
+  static String scheduleGeneratePath(String childId) => '/parent/schedule/generate/$childId';
+
+  /// Helper to construct parent schedule viewer path for a child.
+  static String parentSchedulePath(String childId) => '/parent/schedule/$childId';
+
+  /// Helper to construct schedule day detail path.
+  static String dayDetailPath(int dayNumber) => '/schedule/day/$dayNumber';
+
+  /// Helper to construct schedule history path for a child.
+  static String scheduleHistoryPath(String childId) => '/parent/schedule/history/$childId';
+
+  /// Development-only design system catalog route (only available in debug mode).
+  static const String designSystem = '/design-system';
+}

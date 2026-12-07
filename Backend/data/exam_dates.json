@@ -1,0 +1,60 @@
+{
+  "JEE_MAIN": [
+    {
+      "date": "2026-01-15",
+      "session": "Session 1",
+      "last_date_to_apply": "2025-11-30"
+    },
+    {
+      "date": "2026-04-15",
+      "session": "Session 2",
+      "last_date_to_apply": "2026-02-15"
+    },
+    {
+      "date": "2027-01-15",
+      "session": "Session 1",
+      "last_date_to_apply": "2026-11-30"
+    },
+    {
+      "date": "2027-04-15",
+      "session": "Session 2",
+      "last_date_to_apply": "2027-02-15"
+    }
+  ],
+  "JEE_ADVANCED": [
+    {
+      "date": "2026-05-25",
+      "session": "Main Exam",
+      "last_date_to_apply": "2026-04-30"
+    },
+    {
+      "date": "2027-05-25",
+      "session": "Main Exam",
+      "last_date_to_apply": "2027-04-30"
+    }
+  ],
+  "NEET": [
+    {
+      "date": "2026-05-05",
+      "session": "Main Exam",
+      "last_date_to_apply": "2026-04-05"
+    },
+    {
+      "date": "2027-05-05",
+      "session": "Main Exam",
+      "last_date_to_apply": "2027-04-05"
+    }
+  ],
+  "MHT_CET": [
+    {
+      "date": "2027-05-10",
+      "session": "PCM Session",
+      "last_date_to_apply": "2027-03-31"
+    },
+    {
+      "date": "2027-05-15",
+      "session": "PCB Session",
+      "last_date_to_apply": "2027-03-31"
+    }
+  ]
+}
