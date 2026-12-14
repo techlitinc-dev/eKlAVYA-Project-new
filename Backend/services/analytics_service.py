@@ -48,7 +48,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from models.diagnostic_test_models import Question, DiagnosticTest
-from models.score_models import TestScore
+from models.score_models import TestScore, SubjectScore
 from models.performance_models import PerformanceAnalysis
 from utils.analytics_parser import AnalyticsInsights
 from services.score_calculator import ScoreCalculator
@@ -756,6 +756,140 @@ class AnalyticsService:
             logger.error(f"Failed to retrieve analytics: {str(e)}")
             raise AnalyticsServiceError(f"Analytics retrieval failed: {str(e)}")
     
+    def _backfill_reports_from_results(self, student_id: str) -> List[str]:
+        """
+        Create analytics reports for completed diagnostic tests that have
+        stored results but no analytics report — e.g. submissions from before
+        automatic analytics generation existed.
+
+        Only real stored data is used: legacy submissions did not persist
+        per-question answers, so the report is built from the recorded
+        section aggregates (scores, correct/incorrect counts). Topic-level
+        granularity is honestly absent rather than fabricated. The analytics
+        id is deterministic per test, making the backfill idempotent under
+        concurrent reads.
+
+        Args:
+            student_id: Student identifier to backfill for
+
+        Returns:
+            List of analytics_ids created (empty when nothing was missing)
+        """
+        created: List[str] = []
+        try:
+            if not self.db:
+                return created
+
+            tests_col = self.db.collection(self.tests_collection)
+            for doc in tests_col.stream():
+                try:
+                    data = doc.to_dict() or {}
+                    doc_sid = data.get("student_id") or data.get("child_id")
+                    if doc_sid != student_id:
+                        continue
+                    if data.get("status") != "completed":
+                        continue
+                    results = data.get("results")
+                    if not isinstance(results, dict) or not results:
+                        continue
+                    if data.get("analytics_id"):
+                        continue  # already processed (auto or manual)
+
+                    test_id = data.get("test_id") or doc.id
+                    analytics_id = f"analytics_{test_id}_{student_id}_results"
+
+                    # Section name -> subject via the persisted sections
+                    section_subjects: Dict[str, str] = {}
+                    for sec in data.get("sections") or []:
+                        sec_name = sec.get("section_name", "")
+                        qs = sec.get("questions") or []
+                        subj = None
+                        for q in qs:
+                            if q.get("subject"):
+                                subj = q["subject"]
+                                break
+                        if sec_name and subj:
+                            section_subjects[sec_name] = subj
+
+                    subject_scores: Dict[str, Any] = {}
+                    for sec_name, sec in (results.get("section_scores") or {}).items():
+                        subject = section_subjects.get(sec_name)
+                        if not subject and " - " in sec_name:
+                            subject = sec_name.split(" - ", 1)[1].strip()
+                        if not subject:
+                            subject = sec_name
+                        attempted = sec.get("correct", 0) + sec.get("incorrect", 0)
+                        max_marks = sec.get("total_marks", 0)
+                        marks = sec.get("score", 0)
+                        subject_scores[subject] = SubjectScore(
+                            subject=subject,
+                            total_questions=attempted + sec.get("unattempted", 0),
+                            attempted=attempted,
+                            correct=sec.get("correct", 0),
+                            incorrect=sec.get("incorrect", 0),
+                            partial=0,
+                            unattempted=sec.get("unattempted", 0),
+                            marks_obtained=marks,
+                            max_marks=max_marks,
+                            accuracy=round(marks / max_marks * 100, 2) if max_marks else 0.0,
+                            topic_scores={},
+                        )
+
+                    correct = results.get("correct_count", 0)
+                    incorrect = results.get("incorrect_count", 0)
+                    unattempted = results.get("unattempted_count", 0)
+                    total_marks = results.get("total_marks", 0)
+
+                    exam_type = str(data.get("exam_type") or "JEE_MAIN").upper()
+                    if exam_type not in ("JEE_MAIN", "JEE_ADVANCED", "JEE_COMBO", "NEET", "MHT_CET"):
+                        exam_type = "JEE_MAIN"
+
+                    test_score = TestScore(
+                        test_id=test_id,
+                        student_id=student_id,
+                        exam_type=exam_type,
+                        total_questions=correct + incorrect + unattempted,
+                        attempted=correct + incorrect,
+                        correct=correct,
+                        incorrect=incorrect,
+                        partial=0,
+                        unattempted=unattempted,
+                        total_marks_obtained=results.get("total_score", 0),
+                        total_max_marks=total_marks if total_marks > 0 else 1,
+                        percentage=results.get("percentage", 0.0),
+                        accuracy=round(correct / (correct + incorrect) * 100, 2) if (correct + incorrect) else 0.0,
+                        subject_scores=subject_scores,
+                        question_scores=[],
+                        submission_time=datetime.utcnow(),
+                        time_taken=results.get("time_taken"),
+                    )
+
+                    performance = self.performance_analyzer.analyze_performance(test_score)
+                    report = self.report_builder.build_report(
+                        score_result=test_score,
+                        performance_analysis=performance,
+                        ai_insights=None,
+                        test_metadata={"derived_from": "stored_results"},
+                    )
+
+                    report_dict = report.model_dump(mode="json")
+                    report_dict["analytics_id"] = analytics_id
+                    report_dict["derived_from"] = "stored_results"
+                    report_dict["created_at"] = firestore.SERVER_TIMESTAMP
+                    self.db.collection(self.analytics_collection).document(analytics_id).set(report_dict)
+
+                    # Link on the test doc so /status exposes it
+                    doc.reference.update({"analytics_id": analytics_id})
+
+                    logger.info(f"Backfilled analytics {analytics_id} from stored results")
+                    created.append(analytics_id)
+                except Exception as e:
+                    logger.warning(f"Backfill skipped for test doc {doc.id}: {e}")
+                    continue
+        except Exception as e:
+            logger.warning(f"Analytics backfill for {student_id} failed: {e}")
+        return created
+
     def get_student_analytics(
         self,
         student_id: str,
@@ -779,7 +913,11 @@ class AnalyticsService:
         try:
             if not self.db:
                 return []
-            
+
+            # Ensure completed diagnostics have an analytics report, including
+            # legacy submissions that predate automatic generation.
+            self._backfill_reports_from_results(student_id)
+
             # Query analytics for student
             try:
                 analytics_query = (

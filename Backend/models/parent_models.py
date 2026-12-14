@@ -115,6 +115,23 @@ class EmailScheduleRequest(BaseModel):
         description="Day of week for weekly reports (0=Monday, 6=Sunday)"
     )
     enabled: bool = Field(default=True, description="Whether email reports are enabled")
+    quiet_hours_start: Optional[int] = Field(
+        None,
+        ge=0,
+        le=23,
+        description="Quiet-hours start hour (0-23, local). No delivery attempts during quiet hours.",
+    )
+    quiet_hours_end: Optional[int] = Field(
+        None,
+        ge=0,
+        le=23,
+        description="Quiet-hours end hour (0-23, local).",
+    )
+
+    @field_validator("quiet_hours_start", "quiet_hours_end", mode="after")
+    @classmethod
+    def _validate_quiet_hours(cls, v: Optional[int]) -> Optional[int]:
+        return v
     
     model_config = ConfigDict(
         json_schema_extra={

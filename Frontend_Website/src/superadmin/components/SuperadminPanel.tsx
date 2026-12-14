@@ -12,29 +12,29 @@ import {
   Brain,
   CalendarDays,
 } from 'lucide-react';
+import { FEATURE_NAMES } from '../../lib/featureNames';
 import { SuperadminSecurityNotice } from './SuperadminSecurityNotice';
 
 interface NavItem {
   to: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  isBlocked?: boolean;
 }
 
 const GOVERNANCE_NAV_ITEMS: NavItem[] = [
-  { to: '/superadmin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/superadmin/users', label: 'Users & Subscriptions', icon: Users },
-  { to: '/superadmin/questions', label: 'PYQ CMS', icon: BookOpen },
-  { to: '/superadmin/content', label: 'Content (RFC & Colleges)', icon: Layers },
-  { to: '/superadmin/assessments', label: 'Assessments', icon: ClipboardCheck },
-  { to: '/superadmin/ai-settings', label: 'AI Settings', icon: Cpu },
+  { to: '/superadmin/dashboard', label: FEATURE_NAMES.adminDashboard, icon: LayoutDashboard },
+  { to: '/superadmin/users', label: FEATURE_NAMES.adminUsers, icon: Users },
+  { to: '/superadmin/questions', label: FEATURE_NAMES.adminQuestions, icon: BookOpen },
+  { to: '/superadmin/content', label: FEATURE_NAMES.adminContent, icon: Layers },
+  { to: '/superadmin/assessments', label: FEATURE_NAMES.adminAssessments, icon: ClipboardCheck },
+  { to: '/superadmin/ai-settings', label: FEATURE_NAMES.adminAiSettings, icon: Cpu },
 ];
 
 const MONITORING_NAV_ITEMS: NavItem[] = [
-  { to: '/superadmin/monitoring/tests', label: 'Tests', icon: FileBarChart, isBlocked: true },
-  { to: '/superadmin/monitoring/submissions', label: 'Submissions', icon: Inbox, isBlocked: true },
-  { to: '/superadmin/monitoring/ai-results', label: 'AI Results', icon: Brain, isBlocked: true },
-  { to: '/superadmin/monitoring/schedules', label: 'Schedules', icon: CalendarDays, isBlocked: true },
+  { to: '/superadmin/monitoring/tests', label: FEATURE_NAMES.adminTestsMonitoring, icon: FileBarChart },
+  { to: '/superadmin/monitoring/submissions', label: FEATURE_NAMES.adminSubmissionsMonitoring, icon: Inbox },
+  { to: '/superadmin/monitoring/ai-results', label: FEATURE_NAMES.adminAiResultsMonitoring, icon: Brain },
+  { to: '/superadmin/monitoring/schedules', label: FEATURE_NAMES.adminSchedulesMonitoring, icon: CalendarDays },
 ];
 
 export const SuperadminPanel: React.FC = () => {
@@ -78,11 +78,11 @@ export const SuperadminPanel: React.FC = () => {
           </nav>
         </div>
 
-        {/* Workflow Monitoring Tabs (Blocked per Gap #8) */}
+        {/* Workflow Monitoring Tabs (GAP-025: connected to live endpoints) */}
         <div className="pt-2 border-t border-slate-800/80">
           <div className="flex items-center justify-between px-3 mb-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
-              Workflow Monitoring (Blocked — Gap #8)
+            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+              Workflow Monitoring (Live)
             </span>
           </div>
           <nav
@@ -98,15 +98,15 @@ export const SuperadminPanel: React.FC = () => {
                   className={({ isActive }) =>
                     `inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
                       isActive
-                        ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50 shadow-sm'
+                        ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40 shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent'
                     }`
                   }
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span>{item.label}</span>
-                  <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-400 border border-amber-500/30">
-                    Blocked
+                  <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                    Live
                   </span>
                 </NavLink>
               );

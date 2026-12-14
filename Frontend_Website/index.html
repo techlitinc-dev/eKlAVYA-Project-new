@@ -22,6 +22,53 @@
   </head>
   <body class="bg-slate-950 text-slate-100 antialiased selection:bg-sky-500/30 selection:text-sky-200">
     <div id="root"></div>
+    <script>
+      (function () {
+        var RECOVERY_KEY = 'eklavya_net_recovery_at';
+        var recovering = false;
+
+        function recoverFromNetworkChange() {
+          if (recovering) return;
+          recovering = true;
+
+          var banner = document.createElement('div');
+          banner.setAttribute('role', 'status');
+          banner.style.cssText =
+            'position:fixed;right:16px;bottom:16px;z-index:99999;padding:10px 14px;' +
+            'border-radius:10px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;' +
+            'font:12px/1.4 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.4)';
+          banner.textContent = 'Network changed — reconnecting to eKlAVYA…';
+          function showBanner() {
+            if (!banner.isConnected) document.body.appendChild(banner);
+          }
+          if (document.body) showBanner();
+          else document.addEventListener('DOMContentLoaded', showBanner, { once: true });
+
+          function reloadOnce() {
+            if (!navigator.onLine) return;
+            var last = Number(sessionStorage.getItem(RECOVERY_KEY) || 0);
+            if (Date.now() - last < 10000) return;
+            sessionStorage.setItem(RECOVERY_KEY, String(Date.now()));
+            window.location.reload();
+          }
+
+          window.addEventListener('online', function () {
+            window.setTimeout(reloadOnce, 800);
+          }, { once: true });
+          window.setTimeout(reloadOnce, 1500);
+        }
+
+        window.addEventListener('error', function (event) {
+          var target = event.target;
+          if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
+            recoverFromNetworkChange();
+          }
+        }, true);
+        window.addEventListener('vite:preloadError', recoverFromNetworkChange);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
+    <!-- Official Razorpay Web Checkout (GAP-024). Public key is supplied per-order by the backend. -->
+    <script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
   </body>
 </html>

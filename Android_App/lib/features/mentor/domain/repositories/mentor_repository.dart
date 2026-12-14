@@ -9,4 +9,14 @@ abstract interface class MentorRepository {
   Future<ApiResult<MentorQuizResultDto>> submitQuizAttempt(
     MentorQuizAttemptRequest request,
   );
+
+  Future<ApiResult<MasteryQuizIssueResponseDto>> issueMasteryQuiz({
+    required String microTopicId,
+    int count = 5,
+  });
+
+  Future<ApiResult<MasteryQuizSubmitResponseDto>> submitMasteryQuiz({
+    required String attemptId,
+    required Map<String, String?> answers,
+  });
 }

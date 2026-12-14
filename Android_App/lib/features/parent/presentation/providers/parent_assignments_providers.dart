@@ -6,15 +6,9 @@ import '../../../../core/network/api_result.dart';
 import '../../../../core/network/dio_provider.dart';
 import '../../data/datasources/parent_assignments_remote_data_source.dart';
 
-/// Repository for parent homework assignments (Phase 17).
+/// Repository for parent homework assignments (viewing only — GAP-015:
+/// creation is SuperAdmin-only by approved policy).
 abstract interface class ParentAssignmentsRepository {
-  Future<ApiResult<AssignmentCreatedDto>> createAssignment({
-    required String title,
-    required String subjectId,
-    required List<String> questionIds,
-    required String dueDate,
-    required int timeLimitMinutes,
-  });
   Future<ApiResult<ClassroomAnalyticsDto>> getAnalysis(String code);
 }
 
@@ -33,22 +27,6 @@ class ParentAssignmentsRepositoryImpl implements ParentAssignmentsRepository {
       return ApiFailure(ApiError(code: 'INTERNAL_ERROR', message: e.toString()));
     }
   }
-
-  @override
-  Future<ApiResult<AssignmentCreatedDto>> createAssignment({
-    required String title,
-    required String subjectId,
-    required List<String> questionIds,
-    required String dueDate,
-    required int timeLimitMinutes,
-  }) =>
-      _guard(() => _remote.createAssignment(
-            title: title,
-            subjectId: subjectId,
-            questionIds: questionIds,
-            dueDate: dueDate,
-            timeLimitMinutes: timeLimitMinutes,
-          ));
 
   @override
   Future<ApiResult<ClassroomAnalyticsDto>> getAnalysis(String code) =>

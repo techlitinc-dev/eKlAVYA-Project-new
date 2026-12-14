@@ -24,6 +24,11 @@ Example Usage:
     >>> curl -X POST http://localhost:8000/api/rag/generate-questions \\
     ...      -H "Content-Type: application/json" \\
     ...      -d '{"topic":"Calculus","exam_type":"JEE_MAIN","difficulty":"medium"}'
+
+INTERNAL-ONLY (GAP-048, Phase 5 scope decision): this surface has no
+approved user-facing portal workflow. It is backend infrastructure for
+operators/content pipelines — do not present it in client products as a
+complete user feature.
 """
 
 import logging

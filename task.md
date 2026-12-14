@@ -1,6 +1,8 @@
 # Task Breakdown & Checklist (`task.md`)
 ## eKlAVYA / Mentor AI — Complete React Website, Real Data, SuperAdmin & Flutter Student Portal
 
+> **HISTORICAL CHECKLIST (Phases 1–8 planning snapshot):** Retained for implementation history. For current gap statuses, security fixes, and reproducible test/browser evidence, see [`GAP.md`](GAP.md).
+
 > **Stack reality check:** The Android app is **Flutter/Dart** (Riverpod + GoRouter + Dio), not Kotlin/Jetpack Compose. All Flutter tasks below target `Android_App/lib/`.
 
 ---

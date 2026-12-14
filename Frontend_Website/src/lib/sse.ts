@@ -56,12 +56,21 @@ export async function streamDoubtSolution(
     const res = await openStreamResponse(payload);
 
     if (!res.ok || !res.body) {
-      throw new Error(`Stream error: HTTP ${res.status}`);
+      const errBody = await res.text().catch(() => '');
+      let detail = '';
+      try {
+        const parsed = JSON.parse(errBody);
+        detail = parsed?.error?.message || parsed?.detail || '';
+      } catch {
+        detail = errBody.slice(0, 160);
+      }
+      throw new Error(detail || `Stream error: HTTP ${res.status}`);
     }
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let finished = false;
 
     while (true) {
       const { value, done } = await reader.read();
@@ -76,16 +85,22 @@ export async function streamDoubtSolution(
         if (!trimmed.startsWith('data:')) continue;
         const dataStr = trimmed.slice(5).trim();
         if (dataStr === '[DONE]') {
-          onDone();
-          return;
+          finished = true;
+          break;
         }
         try {
           const parsed = JSON.parse(dataStr);
+          if (parsed?.stage === 'error') {
+            await reader.cancel().catch(() => {});
+            onError(parsed.error || 'The AI solver could not generate a solution. Please try again.');
+            return;
+          }
           onChunk(parsed);
         } catch {
           // ignore malformed line
         }
       }
+      if (finished) break;
     }
     onDone();
   } catch (err: any) {

@@ -124,9 +124,9 @@ class TopicRecommendation(BaseModel):
     )
     reason: str = Field(..., description="Reason for recommendation")
     estimated_hours: float = Field(..., ge=0, description="Estimated study hours")
-    current_accuracy: float = Field(..., ge=0, le=100, description="Current accuracy %")
+    current_accuracy: Optional[float] = Field(default=None, ge=0, le=100, description="Current accuracy % (None when not measured)")
     target_accuracy: float = Field(..., ge=0, le=100, description="Target accuracy %")
-    weightage: float = Field(..., ge=0, description="Exam weightage")
+    weightage: Optional[float] = Field(default=None, ge=0, description="Exam weightage (None when not measured)")
     
     model_config = ConfigDict(
         json_schema_extra={

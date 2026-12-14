@@ -16,6 +16,18 @@ import os
 # running dev server, and app startup caches that setting — so pin the test
 # process to testing mode BEFORE any app module can load settings.
 os.environ["TESTING_MODE"] = "true"
+# Several auth/assignment tests rely on the seeded demo parent + child;
+# keep them independent of a developer's Backend/.env DEMO_SEEDING=false.
+os.environ["DEMO_SEEDING"] = "true"
+
+# Tests must never touch real cloud Firestore or the on-disk JSON snapshot,
+# even when a service-account file is present in the working tree. Force the
+# in-memory fallback (nonexistent credentials path) and disable snapshot
+# persistence before any app module can initialize Firebase.
+os.environ["FIREBASE_CREDENTIALS_PATH"] = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), ".nonexistent-test-credentials.json"
+)
+os.environ["IN_MEMORY_PERSIST"] = "false"
 
 import pytest
 from fastapi.testclient import TestClient

@@ -1,14 +1,13 @@
 """
 SATHEE / Mentor AI Hub & Admissions Router
 
-Exposes cognitive AI, OMR evaluation, and admissions microservices inspired by
+Exposes cognitive AI and admissions microservices inspired by
 Ref_Docs/endpoints.md:
 - POST /api/ai-hub/vision/ocr (Handwritten & Equation LaTeX OCR)
 - POST /api/ai-hub/chat/stream (Server-Sent Events Streaming Socratic Doubt Solver)
 - POST /api/ai-hub/qa/generate-similar-questions (Isomorphic Question Synthesizer)
 - POST /api/ai-hub/rank/predict (Multi-Year Normalization Rank & Percentile Predictor)
 - GET  /api/ai-hub/colleges/cutoffs (IIT/NIT/AIIMS Cutoff Explorer & Eligibility Check)
-- POST /api/ai-hub/omr/evaluate (Physical OMR Sheet Scanner & Grader)
 
 Author: Mentor AI Team
 Version: 1.0.0
@@ -18,19 +17,22 @@ import json
 import logging
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from models.marks_sathee_models import (
     GenerateSimilarQuestionsRequest,
     GenerateSimilarQuestionsResponse,
     OCRResponse,
-    OMREvaluateResponse,
     RankPredictRequest,
     RankPredictResponse,
     StreamingDoubtRequest,
 )
-from services.ai_hub_admissions_service import AIHubAdmissionsService
+from routers.marks_router import _principal_from_authorization
+from middleware.testing_auth import get_verified_principal
+from services.ai_hub_admissions_service import AIHubAdmissionsService, AI_HUB_MOCK
+from services.ai_contract import AIProviderUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,22 @@ def get_ai_hub_service() -> AIHubAdmissionsService:
     return _ai_hub_service
 
 
+def _gate_ai_feature(principal: Any, feature: str) -> Optional[str]:
+    """GAP-040: central entitlement check before running a premium AI feature.
+
+    Students act on themselves; parents act on their linked child; superadmin
+    passes through without usage metering. Returns the metered student id.
+    """
+    from services.feature_gating_service import FeatureGatingService
+    from middleware.testing_auth import default_student_scope
+
+    role = principal.get("role")
+    if role == "superadmin":
+        return None
+    student_id = principal.get("student_id") if role == "student" else default_student_scope(principal)
+    FeatureGatingService().require(student_id, feature)
+    return student_id
+
 @router.post(
     "/vision/ocr",
     response_model=OCRResponse,
@@ -57,21 +75,20 @@ async def vision_ocr(
     detectMath: bool = Form(default=True),
     language: str = Form(default="en"),
     textHint: Optional[str] = Form(default=None),
+    authorization: Optional[str] = Header(default=None),
     service: AIHubAdmissionsService = Depends(get_ai_hub_service),
 ) -> OCRResponse:
+    _principal_from_authorization(authorization)
     img_bytes = await image.read() if image is not None else None
     fname = image.filename if image is not None and image.filename else "upload.png"
-    # An empty/missing image with a JSON Content-Type (e.g. the axios default
-    # header leaking onto a multipart request) previously fell through to a
-    # fabricated sample answer. Refuse loudly instead — the client must
-    # upload a real photo.
     if not img_bytes:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="No image received. Upload a photo in the multipart 'image' field — a text hint alone cannot be OCR'd.",
         )
     try:
-        return service.extract_ocr(
+        return await run_in_threadpool(
+            service.extract_ocr,
             image_bytes=img_bytes,
             filename=fname,
             detect_math=detectMath,
@@ -92,8 +109,22 @@ async def vision_ocr(
 )
 async def stream_socratic_doubt(
     request: StreamingDoubtRequest,
+    authorization: Optional[str] = Header(default=None),
     service: AIHubAdmissionsService = Depends(get_ai_hub_service),
 ) -> StreamingResponse:
+    _principal_from_authorization(authorization)
+    # GAP-018 preflight: fail with 503 BEFORE headers are committed when the
+    # live provider is required but unconfigured — the transport status must
+    # never claim success ahead of provider execution.
+    from services.ai_contract import require_provider
+    from services.ai_hub_admissions_service import AI_HUB_MOCK
+    try:
+        require_provider(mock=AI_HUB_MOCK)
+    except AIProviderUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        )
     return StreamingResponse(
         service.stream_socratic_doubt(request),
         media_type="text/event-stream",
@@ -113,9 +144,22 @@ async def stream_socratic_doubt(
 )
 async def generate_similar_questions(
     request: GenerateSimilarQuestionsRequest,
+    principal=Depends(get_verified_principal),
     service: AIHubAdmissionsService = Depends(get_ai_hub_service),
 ) -> GenerateSimilarQuestionsResponse:
-    return service.generate_similar_questions(request)
+    from services.ai_contract import meter_usage
+    metered_sid = _gate_ai_feature(principal, "ai_similar_questions")
+    try:
+        result = service.generate_similar_questions(request)
+    except AIProviderUnavailableError as exc:
+        # GAP-019: no unrelated template content on failure — 503 honestly.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        )
+    if metered_sid and not result.mock:
+        meter_usage(metered_sid, "ai_similar_questions", tokens_used=len(str(request.questionText)))
+    return result
 
 
 @router.post(
@@ -125,9 +169,15 @@ async def generate_similar_questions(
 )
 async def predict_rank(
     request: RankPredictRequest,
+    principal=Depends(get_verified_principal),
     service: AIHubAdmissionsService = Depends(get_ai_hub_service),
 ) -> RankPredictResponse:
-    return service.predict_rank(request)
+    from services.ai_contract import meter_usage
+    metered_sid = _gate_ai_feature(principal, "ai_rank_prediction")
+    result = service.predict_rank(request)
+    if metered_sid:
+        meter_usage(metered_sid, "ai_rank_prediction")
+    return result
 
 
 @router.get(
@@ -140,6 +190,7 @@ async def get_college_cutoffs(
     category: str = Query(default="General", description="General | OBC-NCL | SC | ST | EWS (JEE/NEET) or OPEN | OBC | SC | ST | EWS | VJ-DT | NT (MHT-CET)"),
     studentAir: Optional[int] = Query(default=None, ge=1, description="Optional predicted AIR to check branch eligibility (JEE/NEET)"),
     studentPercentile: Optional[float] = Query(default=None, ge=0, le=100, description="Optional MHT-CET percentile to check branch eligibility"),
+    principal=Depends(get_verified_principal),
     service: AIHubAdmissionsService = Depends(get_ai_hub_service),
 ) -> Dict[str, Any]:
     return service.get_college_cutoffs(
@@ -148,35 +199,4 @@ async def get_college_cutoffs(
         category=category,
         student_air=studentAir,
         student_percentile=studentPercentile,
-    )
-
-
-@router.post(
-    "/omr/evaluate",
-    response_model=OMREvaluateResponse,
-    summary="Evaluate Physical OMR Answer Sheet",
-    description="Grades a physical OMR bubble sheet against an exam template answer key.",
-)
-async def evaluate_physical_omr(
-    omrImage: Optional[UploadFile] = File(default=None),
-    templateId: str = Form(default="jee_advanced_paper1_2026"),
-    rollNumber: str = Form(default="1029481"),
-    scannedAnswersJson: Optional[str] = Form(
-        default=None,
-        description='Optional JSON object of detected bubbles, e.g. {"1": "A", "2": "C"}',
-    ),
-    service: AIHubAdmissionsService = Depends(get_ai_hub_service),
-) -> OMREvaluateResponse:
-    overrides = None
-    if scannedAnswersJson:
-        try:
-            parsed = json.loads(scannedAnswersJson)
-            if isinstance(parsed, dict):
-                overrides = {str(k): str(v) for k, v in parsed.items()}
-        except Exception:
-            pass
-    return service.evaluate_omr(
-        template_id=templateId,
-        roll_number=rollNumber,
-        scanned_overrides=overrides,
     )

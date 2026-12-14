@@ -220,7 +220,7 @@ export const ScheduleGeneratePage: React.FC = () => {
         <div>
           <div className="flex items-center gap-2">
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-sky-500/10 text-sky-400 border border-sky-500/20">
-              Phase 11
+              AI Planner
             </span>
             <span className="text-xs text-slate-400">Parent Planning Portal</span>
           </div>
@@ -234,9 +234,9 @@ export const ScheduleGeneratePage: React.FC = () => {
           <div className="flex items-start gap-3">
             <AlertTriangle className="w-6 h-6 text-amber-400 flex-shrink-0 mt-0.5" />
             <div>
-              <h3 className="text-lg font-bold text-white">Schedule Unavailable — Backend Change Pending</h3>
+              <h3 className="text-lg font-bold text-white">Schedule Temporarily Unavailable</h3>
               <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                {generationError || 'The study schedule could not be created because required collections are not yet synchronized on the backend.'}
+                {generationError || 'The study schedule could not be created because the scheduling service is temporarily unavailable. Please try again.'}
               </p>
             </div>
           </div>

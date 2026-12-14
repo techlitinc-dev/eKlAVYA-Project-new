@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'components/analysis_card.dart';
 import 'components/empty_state.dart';
 import 'components/error_state.dart';

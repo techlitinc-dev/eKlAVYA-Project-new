@@ -47,7 +47,12 @@ from models.marks_sathee_models import (
     NotebookItem,
     UpdateNotebookRequest,
 )
-from services.cpyqb_ctg_service import _STATE as _CPYQB_STATE, evaluate_question_attempt, load_pyq_dataset
+from services.cpyqb_ctg_service import (
+    _STATE as _CPYQB_STATE,
+    _persist_user_attempt,
+    evaluate_question_attempt,
+    load_pyq_dataset,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +74,104 @@ _ECOSYSTEM_STATE: Dict[str, Any] = {
     "daily_solved": {},       # {student_id: {"YYYY-MM-DD": int}}
     "weekly_points": {},      # {student_id: int}
 }
+
+NOTEBOOKS_COLLECTION = "smart_notebooks"
+
+# Seeded demo notebooks are re-created in memory on first read; they are only
+# persisted to Firestore once the student actually modifies them.
+_SEED_NOTEBOOK_IDS = ("nb_rotational_traps", "nb_high_yield_kinetics")
+
+
+def _notebook_firestore_db():
+    """Return a Firestore client, or None when unavailable (local tests, offline dev)."""
+    try:
+        from utils.firebase_config import get_firestore_client
+        return get_firestore_client()
+    except Exception:
+        return None
+
+
+def _persist_rfc_mastery(student_id: str, card_id: str, mastery_level: str) -> None:
+    db = _notebook_firestore_db()
+    if db is None:
+        return
+    db.collection("rfc_mastery").document(f"{student_id}_{card_id}").set({
+        "student_id": student_id,
+        "card_id": card_id,
+        "mastery_level": mastery_level,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+
+def _persist_error_entry(student_id: str, entry: Dict[str, Any]) -> None:
+    db = _notebook_firestore_db()
+    if db is None:
+        return
+    db.collection("error_notebook").document(entry["errorId"]).set({
+        **entry,
+        "student_id": student_id,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+
+def _persist_assignment(record: Dict[str, Any]) -> None:
+    db = _notebook_firestore_db()
+    if db is None:
+        return
+    db.collection("assignments").document(record["assignmentId"]).set(record)
+
+
+def _persist_daily_goal(student_id: str, target: int) -> None:
+    db = _notebook_firestore_db()
+    if db is None:
+        return
+    db.collection("daily_goals").document(student_id).set({
+        "student_id": student_id,
+        "daily_target": target,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+
+def _persist_daily_activity(student_id: str, date_str: str, solved_count: int, weekly_points: int) -> None:
+    db = _notebook_firestore_db()
+    if db is None:
+        return
+    db.collection("daily_activity").document(f"{student_id}_{date_str}").set({
+        "student_id": student_id,
+        "date": date_str,
+        "solved_count": solved_count,
+        "weekly_points": weekly_points,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+
+def _persist_notebook(student_id: str, record: Dict[str, Any]) -> None:
+    """Persist one notebook (with its bookmarked questions) to Firestore.
+
+    When real cloud Firestore is configured, a failed write must surface as
+    an error — returning 201 for a notebook that only lives in process memory
+    silently loses the student's data on restart. The local in-memory
+    fallback (offline dev / tests) stays best-effort.
+    """
+    db = _notebook_firestore_db()
+    if db is None:
+        return
+    try:
+        doc = dict(record)
+        doc["student_id"] = student_id
+        doc["questions"] = dict(
+            _ECOSYSTEM_STATE["notebook_questions"].get(record["notebookId"], {})
+        )
+        db.collection(NOTEBOOKS_COLLECTION).document(record["notebookId"]).set(doc)
+    except Exception as exc:
+        logger.error(f"Notebook persist failed for {record.get('notebookId')}: {exc}")
+        from utils.firebase_config import is_using_real_firestore
+
+        if is_using_real_firestore():
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Notebook storage is temporarily unavailable. Please try again.",
+            ) from exc
 
 CURATED_FLASHCARDS: List[Dict[str, Any]] = [
     {
@@ -131,9 +234,44 @@ CURATED_FLASHCARDS: List[Dict[str, Any]] = [
 ]
 
 
+def _remote_flashcard_overrides() -> Dict[str, Optional[Dict[str, Any]]]:
+    """GAP-027: durable curated-flashcard overrides.
+
+    Returns {cardId: card-dict} for active remote cards and {cardId: None}
+    for remotely deleted ones. Firestore absence yields {} (pure curated
+    defaults), so reads stay side-effect free.
+    """
+    try:
+        from utils.firebase_config import get_firestore_client
+        db = get_firestore_client()
+        overrides: Dict[str, Optional[Dict[str, Any]]] = {}
+        for doc in db.collection("curated_flashcards").stream():
+            data = doc.to_dict() or {}
+            cid = data.get("cardId") or doc.id
+            if data.get("deleted"):
+                overrides[cid] = None
+            else:
+                overrides[cid] = data
+        return overrides
+    except Exception as e:
+        logger.warning(f"Flashcard override load failed: {e}")
+        return {}
+
+
 def load_all_flashcards(syllabus_glob: str = SYLLABUS_GLOB) -> List[Dict[str, Any]]:
-    """Build flashcard library combining curated cards and syllabus formulas."""
+    """Build flashcard library combining curated cards and syllabus formulas.
+
+    GAP-027: durable admin overrides (create/delete) from the
+    `curated_flashcards` collection are applied on top — admin CMS changes
+    survive restarts and are visible to students.
+    """
     cards_by_id: Dict[str, Dict[str, Any]] = {c["cardId"]: dict(c) for c in CURATED_FLASHCARDS}
+
+    for cid, override in _remote_flashcard_overrides().items():
+        if override is None:
+            cards_by_id.pop(cid, None)
+        else:
+            cards_by_id[cid] = dict(override)
 
     for path in sorted(glob.glob(syllabus_glob)):
         try:
@@ -257,7 +395,57 @@ class MarksEcosystemService:
                 _ECOSYSTEM_STATE["assignment_codes"]["6X9A21"] = as_id
 
     def _ensure_student_seeded(self, student_id: str) -> None:
-        """Populate realistic baseline heatmap, notebooks, and error notebook for a student on first read."""
+        """Hydrate durable student state, then populate first-read local fixtures only when no remote state exists."""
+        hydrated = _ECOSYSTEM_STATE.setdefault("hydrated_students", set())
+        remote_found = False
+        if student_id not in hydrated:
+            db = _notebook_firestore_db()
+            if db is not None:
+                try:
+                    mastery_map = _ECOSYSTEM_STATE["rfc_mastery"].setdefault(student_id, {})
+                    for doc in db.collection("rfc_mastery").where("student_id", "==", student_id).stream():
+                        data = doc.to_dict() or {}
+                        if data.get("card_id"):
+                            mastery_map[data["card_id"]] = data.get("mastery_level", "unseen")
+                            remote_found = True
+
+                    err_bucket = _ECOSYSTEM_STATE["error_notebook"].setdefault(student_id, {})
+                    for doc in db.collection("error_notebook").where("student_id", "==", student_id).stream():
+                        data = doc.to_dict() or {}
+                        if data.get("errorId"):
+                            err_bucket[data["errorId"]] = data
+                            remote_found = True
+
+                    goal_doc = db.collection("daily_goals").document(student_id).get()
+                    if goal_doc.exists:
+                        _ECOSYSTEM_STATE["daily_goals"][student_id] = int((goal_doc.to_dict() or {}).get("daily_target", 30))
+                        remote_found = True
+
+                    solved_map = {}
+                    weekly_points = 0
+                    for doc in db.collection("daily_activity").where("student_id", "==", student_id).stream():
+                        data = doc.to_dict() or {}
+                        if data.get("date"):
+                            solved_map[data["date"]] = int(data.get("solved_count", 0))
+                            weekly_points = max(weekly_points, int(data.get("weekly_points", 0)))
+                            remote_found = True
+                    if solved_map:
+                        # Merge, never replace: in-process activity recorded before
+                        # first hydration must survive the remote snapshot.
+                        local_solved = _ECOSYSTEM_STATE["daily_solved"].setdefault(student_id, {})
+                        for d_key, d_count in solved_map.items():
+                            local_solved[d_key] = max(local_solved.get(d_key, 0), int(d_count))
+                        _ECOSYSTEM_STATE["weekly_points"][student_id] = max(
+                            int(_ECOSYSTEM_STATE["weekly_points"].get(student_id, 0)),
+                            int(weekly_points),
+                        )
+                except Exception as exc:
+                    logger.warning(f"Failed to hydrate MARKS ecosystem state for {student_id}: {exc}")
+            hydrated.add(student_id)
+
+        if remote_found:
+            return
+
         if student_id not in _ECOSYSTEM_STATE["daily_solved"]:
             today = date.today()
             solved_map: Dict[str, int] = {}
@@ -350,6 +538,7 @@ class MarksEcosystemService:
     def get_chapter_cards(
         self, student_id: str, subject_id: str, chapter_id: str
     ) -> FlashCardDeckResponse:
+        self._ensure_student_seeded(student_id)
         mastery_map = _ECOSYSTEM_STATE["rfc_mastery"].setdefault(student_id, {})
         subj_l = subject_id.lower()
         ch_l = chapter_id.lower()
@@ -404,6 +593,7 @@ class MarksEcosystemService:
     def update_card_mastery(
         self, student_id: str, request: FlashCardMasteryRequest
     ) -> Dict[str, Any]:
+        self._ensure_student_seeded(student_id)
         if request.cardId not in self.cards_by_id:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -411,6 +601,7 @@ class MarksEcosystemService:
             )
         mastery_map = _ECOSYSTEM_STATE["rfc_mastery"].setdefault(student_id, {})
         mastery_map[request.cardId] = request.masteryLevel
+        _persist_rfc_mastery(student_id, request.cardId, request.masteryLevel)
         if request.masteryLevel == "mastered":
             self.add_weekly_points(student_id, 5)
         return {
@@ -442,13 +633,54 @@ class MarksEcosystemService:
         }
         nb_map[nb_id] = record
         _ECOSYSTEM_STATE["notebook_questions"].setdefault(nb_id, {})
+        try:
+            _persist_notebook(student_id, record)
+        except Exception:
+            nb_map.pop(nb_id, None)
+            _ECOSYSTEM_STATE["notebook_questions"].pop(nb_id, None)
+            raise
         return NotebookItem(**record, questionCount=0)
+
+    def _sync_notebooks_from_firestore(self, student_id: str) -> Dict[str, Any]:
+        """Load the student's notebooks from Firestore into the memory cache
+        (remote wins per id), seed demo notebooks on first read, and backfill
+        any memory-only real notebooks to Firestore. Falls back to the pure
+        in-memory path when Firestore is unavailable."""
+        self._ensure_student_seeded(student_id)
+        nb_map = _ECOSYSTEM_STATE["notebooks"].setdefault(student_id, {})
+
+        db = _notebook_firestore_db()
+        if db is None:
+            return nb_map
+        try:
+            remote: Dict[str, Dict[str, Any]] = {}
+            for doc in (
+                db.collection(NOTEBOOKS_COLLECTION).where("student_id", "==", student_id).stream()
+            ):
+                data = doc.to_dict() or {}
+                questions = data.pop("questions", None) or {}
+                data.pop("student_id", None)
+                nb_id = data.get("notebookId") or doc.id
+                data["notebookId"] = nb_id
+                remote[nb_id] = data
+                _ECOSYSTEM_STATE["notebook_questions"][nb_id] = dict(questions)
+
+            for nb_id, record in remote.items():
+                nb_map[nb_id] = record
+
+            # Backfill notebooks created while Firestore was unreachable,
+            # but never push unmodified demo seeds to the cloud.
+            for nb_id, record in nb_map.items():
+                if nb_id not in remote and nb_id not in _SEED_NOTEBOOK_IDS:
+                    _persist_notebook(student_id, record)
+        except Exception as exc:
+            logger.warning(f"Notebook Firestore sync failed for {student_id}: {exc}")
+        return nb_map
 
     def list_notebooks(
         self, student_id: str, include_archived: bool = False
     ) -> List[NotebookItem]:
-        self._ensure_student_seeded(student_id)
-        nb_map = _ECOSYSTEM_STATE["notebooks"].setdefault(student_id, {})
+        nb_map = self._sync_notebooks_from_firestore(student_id)
         result: List[NotebookItem] = []
         for nb_id, nb in nb_map.items():
             if not include_archived and nb.get("isArchived", False):
@@ -469,6 +701,7 @@ class MarksEcosystemService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Notebook not found: {notebook_id}",
             )
+        previous = dict(nb)
         if request.title is not None:
             nb["title"] = request.title.strip()
         if request.colorHex is not None:
@@ -477,6 +710,12 @@ class MarksEcosystemService:
             nb["isPinned"] = request.isPinned
         if request.isArchived is not None:
             nb["isArchived"] = request.isArchived
+        try:
+            _persist_notebook(student_id, nb)
+        except Exception:
+            nb.clear()
+            nb.update(previous)
+            raise
         q_count = len(_ECOSYSTEM_STATE["notebook_questions"].get(notebook_id, {}))
         return NotebookItem(**nb, questionCount=q_count)
 
@@ -489,7 +728,7 @@ class MarksEcosystemService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Question not found: {request.questionId}",
             )
-        nb_map = _ECOSYSTEM_STATE["notebooks"].setdefault(student_id, {})
+        nb_map = self._sync_notebooks_from_firestore(student_id)
         now_iso = datetime.now(timezone.utc).isoformat()
 
         for nb_id in request.notebookIds:
@@ -505,16 +744,26 @@ class MarksEcosystemService:
                     "createdAt": now_iso,
                 }
             q_bucket = _ECOSYSTEM_STATE["notebook_questions"].setdefault(nb_id, {})
+            previous_entry = q_bucket.get(request.questionId)
             q_bucket[request.questionId] = {
                 "questionId": request.questionId,
                 "studentNote": request.studentNote or "",
                 "addedAt": now_iso,
             }
+            try:
+                _persist_notebook(student_id, nb_map[nb_id])
+            except Exception:
+                if previous_entry is None:
+                    q_bucket.pop(request.questionId, None)
+                else:
+                    q_bucket[request.questionId] = previous_entry
+                raise
 
         # Mark question as starred in student's CPYQB attempt state
         att_map = _CPYQB_STATE["user_attempts"].setdefault(student_id, {})
         cur = att_map.setdefault(request.questionId, {"status": "unattempted"})
         cur["isStarred"] = True
+        _persist_user_attempt(student_id, request.questionId, cur)
 
         return {
             "status": True,
@@ -530,8 +779,7 @@ class MarksEcosystemService:
     def get_notebook_questions(
         self, student_id: str, notebook_id: str
     ) -> Dict[str, Any]:
-        self._ensure_student_seeded(student_id)
-        nb_map = _ECOSYSTEM_STATE["notebooks"].setdefault(student_id, {})
+        nb_map = self._sync_notebooks_from_firestore(student_id)
         if notebook_id not in nb_map:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -576,6 +824,7 @@ class MarksEcosystemService:
         mistake_type: str = "conceptual",
         test_name: str = "Practice Session",
     ) -> Dict[str, Any]:
+        self._ensure_student_seeded(student_id)
         err_map = _ECOSYSTEM_STATE["error_notebook"].setdefault(student_id, {})
         qid = question["id"]
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -608,6 +857,7 @@ class MarksEcosystemService:
             }
             err_map[qid] = entry
 
+        _persist_error_entry(student_id, entry)
         return entry
 
     def get_error_notebook(
@@ -649,6 +899,7 @@ class MarksEcosystemService:
         for entry in err_map.values():
             if entry["errorId"] == error_id or entry["questionId"] == error_id:
                 entry["isMastered"] = True
+                _persist_error_entry(student_id, entry)
                 self.add_weekly_points(student_id, 10)
                 return {
                     "success": True,
@@ -696,6 +947,7 @@ class MarksEcosystemService:
         }
         _ECOSYSTEM_STATE["assignments"][assignment_id] = record
         _ECOSYSTEM_STATE["assignment_codes"][join_code] = assignment_id
+        _persist_assignment(record)
 
         return CreateAssignmentResponse(
             assignmentId=assignment_id,
@@ -707,6 +959,38 @@ class MarksEcosystemService:
             dueDate=request.dueDate,
         )
 
+    def _load_assignment(self, identifier: str) -> Dict[str, Any]:
+        as_id = _ECOSYSTEM_STATE["assignment_codes"].get(identifier.upper(), identifier)
+        record = _ECOSYSTEM_STATE["assignments"].get(as_id)
+        if record:
+            return record
+        db = _notebook_firestore_db()
+        if db is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Assignment not found: {identifier}",
+            )
+        try:
+            snap = db.collection("assignments").document(identifier).get()
+            if snap.exists:
+                record = snap.to_dict() or {}
+            else:
+                docs = list(db.collection("assignments").where("joinCode", "==", identifier.upper()).limit(1).stream())
+                record = docs[0].to_dict() if docs else None
+            if record:
+                assignment_id = record["assignmentId"]
+                _ECOSYSTEM_STATE["assignments"][assignment_id] = record
+                _ECOSYSTEM_STATE["assignment_codes"][record["joinCode"]] = assignment_id
+                return record
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.warning(f"Failed to hydrate assignment {identifier}: {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Assignment not found: {identifier}",
+        )
+
     def get_assignment(
         self,
         identifier: str,
@@ -714,13 +998,7 @@ class MarksEcosystemService:
         viewer_role: Optional[str] = None,
         linked_child_ids: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        as_id = _ECOSYSTEM_STATE["assignment_codes"].get(identifier.upper(), identifier)
-        record = _ECOSYSTEM_STATE["assignments"].get(as_id)
-        if not record:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Assignment not found: {identifier}",
-            )
+        record = self._load_assignment(identifier)
         questions = [
             {
                 "id": q["id"],
@@ -782,13 +1060,20 @@ class MarksEcosystemService:
         assignment_id: str,
         request: AssignmentSubmitRequest,
     ) -> Dict[str, Any]:
-        as_id = _ECOSYSTEM_STATE["assignment_codes"].get(assignment_id.upper(), assignment_id)
-        record = _ECOSYSTEM_STATE["assignments"].get(as_id)
-        if not record:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Assignment not found: {assignment_id}",
-            )
+        record = self._load_assignment(assignment_id)
+        existing = next(
+            (s for s in record.get("submissions", []) if s.get("studentId") == student_id),
+            None,
+        )
+        if existing:
+            sorted_subs = sorted(record["submissions"], key=lambda s: (-s["score"], s["timeTakenSeconds"]))
+            rank = next((i + 1 for i, s in enumerate(sorted_subs) if s["submissionId"] == existing["submissionId"]), 1)
+            return {
+                "status": True,
+                "code": 200,
+                "message": "Assignment was already submitted",
+                "data": {**existing, "rank": rank, "totalStudents": len(sorted_subs)},
+            }
 
         resp_by_qid = {r.questionId: r for r in request.responses}
         score = 0
@@ -834,6 +1119,7 @@ class MarksEcosystemService:
         record["submissions"].append(submission)
         self.record_daily_questions_solved(student_id, correct + incorrect)
         self.add_weekly_points(student_id, max(5, correct * 5))
+        _persist_assignment(record)
 
         # Compute live student rank within classroom
         sorted_subs = sorted(
@@ -862,13 +1148,7 @@ class MarksEcosystemService:
         requester_id: Optional[str] = None,
         requester_role: Optional[str] = None,
     ) -> AssignmentClassroomAnalytics:
-        as_id = _ECOSYSTEM_STATE["assignment_codes"].get(assignment_id.upper(), assignment_id)
-        record = _ECOSYSTEM_STATE["assignments"].get(as_id)
-        if not record:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Assignment not found: {assignment_id}",
-            )
+        record = self._load_assignment(assignment_id)
         # Classroom-wide analytics are visible only to the assignment creator
         # (the account that issued it) or a superadmin.
         if requester_role != "superadmin" and record.get("creatorId") != requester_id:
@@ -928,6 +1208,7 @@ class MarksEcosystemService:
 
     def update_daily_goal(self, student_id: str, daily_target: int) -> Dict[str, Any]:
         _ECOSYSTEM_STATE["daily_goals"][student_id] = daily_target
+        _persist_daily_goal(student_id, daily_target)
         return {
             "status": True,
             "code": 200,
@@ -944,10 +1225,20 @@ class MarksEcosystemService:
         student_days = _ECOSYSTEM_STATE["daily_solved"].setdefault(student_id, {})
         student_days[d_str] = student_days.get(d_str, 0) + count
         self.add_weekly_points(student_id, count * 5)
+        _persist_daily_activity(
+            student_id,
+            d_str,
+            student_days[d_str],
+            int(_ECOSYSTEM_STATE["weekly_points"].get(student_id, 0)),
+        )
 
     def add_weekly_points(self, student_id: str, points: int) -> None:
         cur = _ECOSYSTEM_STATE["weekly_points"].get(student_id, 0)
-        _ECOSYSTEM_STATE["weekly_points"][student_id] = cur + points
+        new_total = cur + points
+        _ECOSYSTEM_STATE["weekly_points"][student_id] = new_total
+        today = date.today().isoformat()
+        solved_today = _ECOSYSTEM_STATE["daily_solved"].get(student_id, {}).get(today, 0)
+        _persist_daily_activity(student_id, today, solved_today, new_total)
 
     def get_monthly_heatmap(
         self, student_id: str, month: Optional[str] = None

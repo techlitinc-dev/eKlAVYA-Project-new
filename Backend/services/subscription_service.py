@@ -243,7 +243,20 @@ class SubscriptionService:
         try:
             # Get plan details
             plan = self.get_plan_by_id(plan_id)
-            
+
+            # GAP-052: idempotent activation — replaying verify or a webhook
+            # for an already-activated payment must not extend/duplicate it.
+            db = get_firestore_client()
+            existing_doc = db.collection(SUBSCRIPTIONS_COLLECTION).document(parent_id).get()
+            if existing_doc.exists:
+                existing_data = existing_doc.to_dict() or {}
+                if (
+                    existing_data.get("payment_id") == payment_id
+                    and existing_data.get("status") == SubscriptionStatus.ACTIVE.value
+                ):
+                    logger.info(f"Subscription already active for payment {payment_id} — idempotent return")
+                    return SubscriptionDetails(**existing_data)
+
             # Calculate dates
             start_date = datetime.utcnow()
             end_date = start_date + timedelta(days=plan.duration_days)

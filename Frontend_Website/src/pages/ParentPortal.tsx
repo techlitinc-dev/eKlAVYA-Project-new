@@ -41,6 +41,7 @@ import {
   CheckSquare,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { FEATURE_NAMES } from '../lib/featureNames';
 
 // FR-J10-1 attention-flag rendering config: each flag from
 // /api/hermes/parent/overview attention_flags becomes a high-priority card.
@@ -254,6 +255,8 @@ export const ParentPortal: React.FC = () => {
   // Billing & Razorpay State
   const [plans, setPlans] = useState<any[]>([]);
   const [paymentMessage, setPaymentMessage] = useState<string>('');
+  const [checkoutBusy, setCheckoutBusy] = useState<boolean>(false);
+  const [pendingOrderId, setPendingOrderId] = useState<string>('');
 
   const loadChildren = async (isRetryAfterResync = false) => {
     // Attach the parent session's OWN token explicitly — the request identity
@@ -537,6 +540,12 @@ export const ParentPortal: React.FC = () => {
   };
 
   const handleToggleNotification = async (key: string) => {
+    // GAP-051: push is not a supported channel — say so instead of attempting
+    // a save the backend must reject.
+    if (key === 'push_notifications') {
+      setNotifMsg('Push notifications are not available on this platform yet — use email notifications.');
+      return;
+    }
     const updated = {
       ...notificationSettings,
       parent_id: parentId,
@@ -607,8 +616,12 @@ export const ParentPortal: React.FC = () => {
     }
   };
 
-  const handleSimulateCheckout = async (plan: any) => {
-    setPaymentMessage(`Creating Razorpay Order for ${plan.name} (₹${plan.price_inr})...`);
+  // GAP-024: real Razorpay web checkout — create order → Razorpay Checkout →
+  // signed callback → server verification → entitlement refresh. No demo
+  // payment payload is ever fabricated.
+  const handleRazorpayCheckout = async (plan: any) => {
+    setCheckoutBusy(true);
+    setPaymentMessage(`Creating Razorpay order for ${plan.name} (₹${plan.price_inr || plan.price / 100})...`);
     try {
       const order = await apiFetch(`/api/payment/create-order`, {
         method: 'POST',
@@ -618,37 +631,98 @@ export const ParentPortal: React.FC = () => {
         setPaymentMessage('Order creation failed — please try again.');
         return;
       }
-      setPaymentMessage(`Order ${order.order_id} created. Verifying payment with the billing service…`);
-      // Production flow: the Razorpay checkout hands back real payment_id +
-      // signature. In local demo mode no real checkout exists, so the verify
-      // call honestly fails and we surface that instead of faking success.
-      try {
-        const verified = await apiFetch(`/api/payment/verify`, {
-          method: 'POST',
-          body: JSON.stringify({
-            order_id: order.order_id,
-            payment_id: `pay_demo_${Date.now()}`,
-            signature: 'unavailable_in_local_demo',
-          }),
-        });
+      const keyId = order.key_id;
+      if (!keyId || !(window as any).Razorpay) {
+        setPendingOrderId(order.order_id);
         setPaymentMessage(
-          `Payment verified! Subscription active until ${verified?.end_date || verified?.current_period_end || 'period end'}.`
+          `Order ${order.order_id} created (₹${(order.amount / 100).toFixed(0)} ${order.currency}), but online checkout is unavailable in this environment. No payment was taken.`
         );
-      } catch (verifyErr: any) {
-        setPaymentMessage(
-          `Order ${order.order_id} created (₹${(order.amount / 100).toFixed(0)} ${order.currency}). Payment verification requires the live Razorpay checkout — it cannot complete in local demo mode. The demo account already carries an active Premium subscription.`
-        );
+        return;
+      }
+
+      setPaymentMessage(`Order ${order.order_id} created — complete checkout securely in the Razorpay window…`);
+      const options = {
+        key: keyId,
+        order_id: order.order_id,
+        amount: order.amount,
+        currency: order.currency,
+        name: 'eKlAVYA — Mentor AI',
+        description: `${plan.name} subscription`,
+        prefill: {
+          email: session?.email || '',
+          name: session?.name || '',
+        },
+        handler: async (response: any) => {
+          setPaymentMessage('Verifying your payment signature on the server…');
+          try {
+            const verified = await apiFetch(`/api/payment/verify`, {
+              method: 'POST',
+              body: JSON.stringify({
+                order_id: response.razorpay_order_id || order.order_id,
+                payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+              }),
+            });
+            setPaymentMessage(
+              `Payment verified and Premium activated! Active until ${verified?.end_date || verified?.current_period_end || 'period end'}.`
+            );
+            setPendingOrderId('');
+            await loadChildren();
+          } catch (verifyErr: any) {
+            setPendingOrderId(order.order_id);
+            setPaymentMessage(
+              `Payment submitted, but server verification is pending (${verifyErr?.message || 'verification error'}). Use "Reconcile pending payment" below — do not pay again.`
+            );
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setPendingOrderId(order.order_id);
+            setPaymentMessage(
+              `Checkout closed for order ${order.order_id}. If you completed the payment, use "Reconcile pending payment" below.`
+            );
+          },
+        },
+      };
+      const rz = new (window as any).Razorpay(options);
+      rz.open();
+    } catch (err: any) {
+      // GAP-043: apiFetch now normalizes the envelope into err.message.
+      const detail = err?.message || 'Could not reach the billing service. Please check your connection and retry.';
+      setPaymentMessage(detail.startsWith('HTTP') ? detail.replace(/^HTTP \d+:\s*/, '') : detail);
+    } finally {
+      setCheckoutBusy(false);
+    }
+  };
+
+  const handleReconcilePending = async (orderId: string) => {
+    setCheckoutBusy(true);
+    try {
+      const res = await apiFetch(`/api/payment/reconcile/${encodeURIComponent(orderId)}`, { method: 'POST' });
+      if (res?.reconciled) {
+        setPaymentMessage('Pending payment reconciled and Premium activated!');
+        await loadChildren();
+      } else {
+        setPaymentMessage(res?.message || 'No captured payment found yet for that order.');
       }
     } catch (err: any) {
-      const detail =
-        err?.response?.data?.error?.message ||
-        err?.response?.data?.detail ||
-        err?.message;
-      setPaymentMessage(
-        detail
-          ? `Could not create the order: ${detail}`
-          : 'Could not reach the billing service. Please check your connection and retry.'
-      );
+      setPaymentMessage(`Reconciliation failed: ${err?.message || 'provider unreachable'}`);
+    } finally {
+      setCheckoutBusy(false);
+    }
+  };
+
+  const handleCancelSubscription = async () => {
+    if (!parentId) return;
+    setCheckoutBusy(true);
+    try {
+      await apiFetch(`/api/payment/cancel/${encodeURIComponent(parentId)}`, { method: 'POST' });
+      setPaymentMessage('Subscription cancelled (no further renewal). Premium remains until the current period ends.');
+      await loadChildren();
+    } catch (err: any) {
+      setPaymentMessage(`Could not cancel: ${err?.message || 'no active subscription found'}`);
+    } finally {
+      setCheckoutBusy(false);
     }
   };
 
@@ -880,7 +954,7 @@ export const ParentPortal: React.FC = () => {
               activeTab === 'reports' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
             }`}
           >
-            Weekly Report & Briefings
+            {FEATURE_NAMES.parentWeeklyReports}
           </button>
           <button
             onClick={() => setActiveTab('diagnostic_tests')}
@@ -895,7 +969,7 @@ export const ParentPortal: React.FC = () => {
             className="px-3 py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white cursor-pointer flex items-center gap-1.5"
           >
             <Award className="w-3.5 h-3.5 text-purple-400" />
-            <span>AI Test Results</span>
+            <span>{FEATURE_NAMES.parentChildResults}</span>
           </button>
           <button
             onClick={() => setActiveTab('goals')}
@@ -1427,9 +1501,9 @@ export const ParentPortal: React.FC = () => {
             <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
               <div className="flex items-center justify-between text-xs font-bold text-white">
                 <span className="flex items-center gap-1.5 text-amber-400">
-                  <AlertTriangle className="w-4 h-4" /> Weak Areas (`/api/parent/dashboard`)
+                  <AlertTriangle className="w-4 h-4" /> Weak Areas
                 </span>
-                <span className="text-[10px] text-slate-400 font-mono">Gap #6</span>
+                <span className="text-[10px] text-slate-400 font-mono">Accuracy</span>
               </div>
               {childDashboard?.weak_areas && childDashboard.weak_areas.length > 0 ? (
                 <div className="space-y-2">
@@ -1442,7 +1516,7 @@ export const ParentPortal: React.FC = () => {
                 </div>
               ) : (
                 <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400 leading-relaxed">
-                  No weak areas reported yet. (Honest Phase 01 Gap #6 empty state: Firestore reader queries <code>analytics</code> collection while writer targets <code>analytics_reports</code>).
+                  No weak areas reported yet. They will appear here once your child completes a diagnostic test.
                 </div>
               )}
             </div>
@@ -1486,7 +1560,7 @@ export const ParentPortal: React.FC = () => {
                   </div>
                 ) : (
                   <div className="text-xs text-slate-400 py-1">
-                    No tests taken yet. (Honest empty state per Phase 05 sign-off).
+                    No tests taken yet. Scores will appear here after the first diagnostic test.
                   </div>
                 )}
                 <div className="text-[11px] text-slate-400">Last Active: {childDashboard?.last_active ? new Date(childDashboard.last_active).toLocaleDateString() : 'Today'}</div>
@@ -1585,7 +1659,7 @@ export const ParentPortal: React.FC = () => {
             <div>
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
                 <Sparkles className="w-5 h-5 text-indigo-400" />
-                Hermes AI Daily Parent Briefing (`POST /api/hermes/summary/generate/{childId}`)
+                {FEATURE_NAMES.parentWeeklyReports}
               </h2>
               <p className="text-xs text-slate-400">
                 Plain-language synthesis of your child’s Socratic sessions, Concept Walls, and mock scores
@@ -1642,7 +1716,7 @@ export const ParentPortal: React.FC = () => {
                 <Calendar className="w-4 h-4 text-sky-400" />
                 Weekly Progress Report ({parentWeekly?.week_start || 'Current Week'} – {parentWeekly?.week_end || 'End'})
               </h3>
-              <span className="text-xs text-slate-400 font-mono">GET /api/parent/reports/weekly/{childId}</span>
+              <span className="text-xs text-slate-400">Weekly learning summary</span>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1721,7 +1795,7 @@ export const ParentPortal: React.FC = () => {
           >
             <h2 className="text-base font-bold text-white flex items-center gap-2">
               <Target className="w-5 h-5 text-rose-400" />
-              Set Academic Goal (`POST /api/parent/goals`)
+              Set Academic Goal
             </h2>
 
             {goalStatusMsg && (
@@ -1783,7 +1857,7 @@ export const ParentPortal: React.FC = () => {
                 <Target className="w-5 h-5 text-rose-400" />
                 Active Student Goals ({goalsList.length})
               </h2>
-              <span className="text-xs text-slate-400 font-mono">GET /api/parent/goals/{childId}</span>
+              <span className="text-xs text-slate-400">Tracked against your child's target exam</span>
             </div>
 
             {goalsList.length > 0 ? (
@@ -1957,10 +2031,49 @@ export const ParentPortal: React.FC = () => {
       {activeTab === 'billing' && (
         <div className="space-y-5">
           {paymentMessage && (
-            <div className="p-4 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-xs font-bold text-emerald-300">
+            <div
+              role="status"
+              aria-live="polite"
+              className={`p-4 rounded-xl border text-xs font-bold ${
+                /could not|failed|unavailable/i.test(paymentMessage)
+                  ? 'bg-amber-950/60 border-amber-500/40 text-amber-200'
+                  : 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+              }`}
+            >
               {paymentMessage}
             </div>
           )}
+
+          {/* GAP-052: current plan, cancellation, and pending-order recovery */}
+          <div className="max-w-4xl p-5 rounded-2xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Current plan</div>
+              <div className="text-lg font-extrabold text-white">{planId.replace(/_/g, ' ').toUpperCase()}</div>
+              <div className="text-[11px] text-slate-400">Entitlements update only after server-side payment verification.</div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {pendingOrderId && (
+                <button
+                  type="button"
+                  disabled={checkoutBusy}
+                  onClick={() => handleReconcilePending(pendingOrderId)}
+                  className="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-bold disabled:opacity-50"
+                >
+                  Reconcile pending payment
+                </button>
+              )}
+              {planId !== 'free' && (
+                <button
+                  type="button"
+                  disabled={checkoutBusy}
+                  onClick={handleCancelSubscription}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-rose-500/20 border border-slate-700 hover:border-rose-500/40 text-slate-300 hover:text-rose-300 text-xs font-bold disabled:opacity-50"
+                >
+                  Cancel subscription
+                </button>
+              )}
+            </div>
+          </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl">
             {plans.map((p: any) => (
@@ -1977,7 +2090,9 @@ export const ParentPortal: React.FC = () => {
                   </div>
                   <h3 className="text-lg font-extrabold text-white">{p.name}</h3>
                   <div className="text-3xl font-black text-white">
-                    ₹{p.price_inr || p.price || 3999}
+                    {Number(p.price_inr ?? p.price ?? 0) === 0
+                      ? 'Free'
+                      : `₹${p.price_inr ?? p.price}`}
                   </div>
                   <ul className="space-y-2 pt-2 text-xs text-slate-300">
                     {(p.features || [
@@ -2002,10 +2117,11 @@ export const ParentPortal: React.FC = () => {
                   </button>
                 ) : (
                   <button
-                    onClick={() => handleSimulateCheckout(p)}
-                    className="w-full py-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold cursor-pointer"
+                    disabled={checkoutBusy}
+                    onClick={() => handleRazorpayCheckout(p)}
+                    className="w-full py-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
                   >
-                    Activate / Renew Plan via Razorpay
+                    {checkoutBusy ? 'Opening checkout…' : 'Activate / Renew Plan via Razorpay'}
                   </button>
                 )}
               </div>
@@ -2083,7 +2199,7 @@ export const ParentPortal: React.FC = () => {
                   <button
                     disabled
                     aria-disabled="true"
-                    title="BACKEND CHANGE REQUIRED (phase-01 §11 gap #2) — POST /api/onboarding/child/{child_id}/reset-credentials is PROPOSED, not implemented."
+                    title="This control is not available yet — credential reset requires a backend update that is not implemented."
                     className="px-3 py-1.5 rounded-xl bg-slate-800/60 border border-slate-700/50 text-slate-500 text-xs font-bold cursor-not-allowed opacity-60 flex items-center gap-1.5"
                   >
                     <KeyRound className="w-3.5 h-3.5" />
@@ -2094,7 +2210,7 @@ export const ParentPortal: React.FC = () => {
                 <div className="p-3 rounded-xl bg-amber-950/20 border border-amber-500/30 text-[11px] text-amber-200/90 flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Gap #2 Blocker Notice:</strong> Backend dropped <code>username/password</code> updates in <code>child_service.py:416-442</code>. Per Phase 06/12 contracts, this control is permanently disabled with zero simulated network calls.
+                    <strong>Temporarily unavailable:</strong> Changing your child&apos;s username or password requires a backend update that has not been released yet. This control is disabled until it ships.
                   </span>
                 </div>
               </div>
@@ -2108,7 +2224,7 @@ export const ParentPortal: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-lg font-extrabold text-white">Parent Session Isolation</h3>
-                  <p className="text-xs text-slate-400">Dual-role session state (Phase 04 &amp; 13)</p>
+                  <p className="text-xs text-slate-400">Signed-in parent and student sessions are fully independent</p>
                 </div>
               </div>
 
@@ -2130,7 +2246,7 @@ export const ParentPortal: React.FC = () => {
               </div>
 
               <p className="text-xs text-slate-300 leading-relaxed">
-                Per Phase 04 / Phase 13 requirements, parent and student sessions coexist independently in role-isolated storage. Logging out of the parent session leaves the student session fully active.
+                Parent and student sessions coexist independently in role-isolated storage. Logging out of the parent session leaves the student session fully active.
               </p>
 
               <div className="pt-2">
@@ -2151,7 +2267,7 @@ export const ParentPortal: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-lg font-extrabold text-white">Parent Notification Preferences</h3>
-                  <p className="text-xs text-slate-400">9 Real-Time Delivery Toggles (`GET / PUT /api/parent/notifications/settings`)</p>
+                  <p className="text-xs text-slate-400">Choose which alerts and reports you receive</p>
                 </div>
               </div>
               {notifMsg && (
@@ -2169,12 +2285,18 @@ export const ParentPortal: React.FC = () => {
                 { key: 'low_performance_alert', label: 'Low Performance Alert', desc: 'Trigger on topic accuracy below 60%' },
                 { key: 'achievement_notifications', label: 'Achievement Badges', desc: 'Celebrate consistency & mastery streaks' },
                 { key: 'email_notifications', label: 'Email Channel', desc: 'Deliver updates to parent email' },
-                { key: 'push_notifications', label: 'Push Notifications', desc: 'Real-time browser / device push' },
+                // GAP-051: push is out of scope — rendered unavailable, clicks
+                // surface an honest note instead of toggling.
+                { key: 'push_notifications', label: 'Push Notifications', desc: 'Not available on this platform yet', unavailable: true },
               ].map((item) => (
                 <div
                   key={item.key}
                   onClick={() => handleToggleNotification(item.key)}
-                  className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between cursor-pointer hover:border-slate-700 transition-all"
+                  className={`p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between transition-all ${
+                    (item as any).unavailable
+                      ? 'opacity-50 cursor-not-allowed'
+                      : 'cursor-pointer hover:border-slate-700'
+                  }`}
                 >
                   <div className="space-y-0.5 pr-2">
                     <div className="text-xs font-bold text-white">{item.label}</div>
@@ -2310,7 +2432,7 @@ export const ParentPortal: React.FC = () => {
           {diagLoading ? (
             <div className="p-12 text-center text-xs text-slate-400 space-y-3">
               <div className="w-8 h-8 border-2 border-purple-500 border-t-transparent rounded-full animate-spin mx-auto" />
-              <div>Fetching real scheduled diagnostic tests from backend (`GET /api/diagnostic-test/student/{activeChildId}`)...</div>
+              <div>Loading scheduled diagnostic tests...</div>
             </div>
           ) : diagError ? (
             <ErrorState
@@ -2465,7 +2587,7 @@ export const ParentPortal: React.FC = () => {
                 <div>
                   <h2 className="text-2xl font-extrabold text-white">Diagnostic Test Scheduled Successfully!</h2>
                   <p className="text-xs text-slate-400 mt-1">
-                    The diagnostic test transaction has been committed to Firestore (`POST /api/onboarding/exam/select`).
+                    The diagnostic test has been saved to your child's account.
                   </p>
                 </div>
 
@@ -2668,7 +2790,7 @@ export const ParentPortal: React.FC = () => {
                 {/* 3.2: Select Exam (Dynamic S1 Catalog) */}
                 <div className="space-y-2">
                   <label className="block text-xs font-bold text-slate-300">
-                    2. Select Target Entrance Exam (`GET /api/onboarding/exams/available`)
+                    2. Select Target Entrance Exam
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {[
@@ -2881,7 +3003,7 @@ export const ParentPortal: React.FC = () => {
 
             {editPrefsLoading ? (
               <div className="p-8 text-center text-xs text-slate-400 animate-pulse">
-                Loading existing subject preferences from backend (`GET /api/onboarding/exam/preferences`)...
+                Loading existing subject preferences...
               </div>
             ) : (
               <form onSubmit={handleSaveEditPrefs} className="space-y-4">

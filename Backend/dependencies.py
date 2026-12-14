@@ -52,9 +52,15 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
     """Stamp every request with an id echoed in errors and the response header."""
 
     async def dispatch(self, request: Request, call_next) -> Response:
+        from core.observability import request_id_var
+
         request_id = request.headers.get("X-Request-Id") or new_request_id()
         request.state.request_id = request_id
-        response = await call_next(request)
+        token = request_id_var.set(request_id)
+        try:
+            response = await call_next(request)
+        finally:
+            request_id_var.reset(token)
         response.headers["X-Request-Id"] = request_id
         return response
 

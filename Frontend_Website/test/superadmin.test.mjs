@@ -165,7 +165,7 @@ test('Error Mapping toPanelError Suite', async (t) => {
   });
 });
 
-test('Workflow Monitoring Blocked Pages Suite', async (t) => {
+test('Workflow Monitoring Live Pages Suite (GAP-025)', async (t) => {
   let viteServer;
   let testsMod, submissionsMod, aiResultsMod, schedulesMod;
 
@@ -186,63 +186,40 @@ test('Workflow Monitoring Blocked Pages Suite', async (t) => {
     }
   });
 
-  await t.test('1. TestsMonitoring renders BlockingNotice with gap #8, proposed endpoint, and no live banner', () => {
-    const html = renderToString(React.createElement(testsMod.TestsMonitoring));
-    assert.ok(html.includes('Workflow Monitoring Surface Blocked'), 'Must render BlockingNotice title');
-    assert.ok(html.includes('phase-01 text.md §11 gap #8'), 'Must cite gap #8');
-    assert.ok(html.includes('BACKEND CHANGE REQUIRED'), 'Must render backend change required pill');
-    assert.ok(html.includes('/api/superadmin/tests'), 'Must cite proposed tests endpoint');
-    assert.ok(html.includes('Waiting for backend endpoint'), 'Must render awaiting endpoint empty state');
-    assert.ok(!html.includes('Live Monitoring Active'), 'Must NOT render misleading live monitoring banner');
-    assert.ok(!html.includes('Refreshing...'), 'Must NOT have refresh button');
+  const liveExpectations = [
+    [() => testsMod.TestsMonitoring, '/api/superadmin/tests', 'No diagnostic tests recorded'],
+    [() => submissionsMod.SubmissionsMonitoring, '/api/superadmin/submissions', 'No submissions recorded'],
+    [() => aiResultsMod.AiResultsMonitoring, '/api/superadmin/analytics', 'No AI analytics reports recorded'],
+    [() => schedulesMod.SchedulesMonitoring, '/api/superadmin/schedules', 'No study schedules recorded'],
+  ];
+
+  liveExpectations.forEach(([factory, endpoint, emptyTitle], idx) => {
+    t.test(`${idx + 1}. page is connected to its live endpoint with honest states`, () => {
+      const html = renderToString(React.createElement(factory()));
+      assert.ok(html.includes('LIVE MONITORING ACTIVE'), 'Must render the live monitoring banner');
+      assert.ok(html.includes(endpoint), 'Must cite the live endpoint');
+      assert.ok(html.includes('Refresh'), 'Must expose a refresh control');
+      assert.ok(!html.includes('Workflow Monitoring Not Available Yet'), 'Must NOT render the blocked notice');
+      assert.ok(!html.includes('NOT AVAILABLE YET'), 'Must NOT render the not-available pill');
+      assert.ok(!html.includes('Pending integration'), 'Must NOT claim pending integration');
+      // Pre-effect SSR shows the honest loading state (skeleton + Refreshing).
+      assert.ok(html.includes('Refreshing...'), 'Must render the honest loading state before data loads');
+      assert.ok(!html.includes('No live data connected'), 'Must NOT render the old unconnected state');
+    });
   });
 
-  await t.test('2. SubmissionsMonitoring renders BlockingNotice with gap #8, proposed endpoint, and no live banner', () => {
-    const html = renderToString(React.createElement(submissionsMod.SubmissionsMonitoring));
-    assert.ok(html.includes('Workflow Monitoring Surface Blocked'), 'Must render BlockingNotice title');
-    assert.ok(html.includes('phase-01 text.md §11 gap #8'), 'Must cite gap #8');
-    assert.ok(html.includes('BACKEND CHANGE REQUIRED'), 'Must render backend change required pill');
-    assert.ok(html.includes('/api/superadmin/submissions'), 'Must cite proposed submissions endpoint');
-    assert.ok(html.includes('Waiting for backend endpoint'), 'Must render awaiting endpoint empty state');
-    assert.ok(!html.includes('Live Monitoring Active'), 'Must NOT render misleading live monitoring banner');
-  });
-
-  await t.test('3. AiResultsMonitoring renders BlockingNotice with gap #8, proposed endpoint, and no live banner', () => {
-    const html = renderToString(React.createElement(aiResultsMod.AiResultsMonitoring));
-    assert.ok(html.includes('Workflow Monitoring Surface Blocked'), 'Must render BlockingNotice title');
-    assert.ok(html.includes('phase-01 text.md §11 gap #8'), 'Must cite gap #8');
-    assert.ok(html.includes('BACKEND CHANGE REQUIRED'), 'Must render backend change required pill');
-    assert.ok(html.includes('/api/superadmin/analytics'), 'Must cite proposed analytics endpoint');
-    assert.ok(html.includes('Waiting for backend endpoint'), 'Must render awaiting endpoint empty state');
-    assert.ok(!html.includes('Live Monitoring Active'), 'Must NOT render misleading live monitoring banner');
-  });
-
-  await t.test('4. SchedulesMonitoring renders BlockingNotice with gap #8, proposed endpoints (P4 & P5), and no live banner', () => {
-    const html = renderToString(React.createElement(schedulesMod.SchedulesMonitoring));
-    assert.ok(html.includes('Workflow Monitoring Surface Blocked'), 'Must render BlockingNotice title');
-    assert.ok(html.includes('phase-01 text.md §11 gap #8'), 'Must cite gap #8');
-    assert.ok(html.includes('BACKEND CHANGE REQUIRED'), 'Must render backend change required pill');
-    assert.ok(html.includes('/api/superadmin/schedules'), 'Must cite proposed schedules endpoint');
-    assert.ok(html.includes('/api/superadmin/workflow-stats'), 'Must cite proposed workflow-stats endpoint');
-    assert.ok(html.includes('Waiting for backend endpoint'), 'Must render awaiting endpoint empty state');
-    assert.ok(!html.includes('Live Monitoring Active'), 'Must NOT render misleading live monitoring banner');
-  });
-
-  await t.test('5. Zero network/API calls made by all 4 monitoring page components', () => {
+  await t.test('5. pages fetch exclusively through the typed monitoring API helpers', () => {
     const files = [
       './src/superadmin/pages/monitoring/TestsMonitoring.tsx',
       './src/superadmin/pages/monitoring/SubmissionsMonitoring.tsx',
       './src/superadmin/pages/monitoring/AiResultsMonitoring.tsx',
       './src/superadmin/pages/monitoring/SchedulesMonitoring.tsx',
     ];
-
     for (const f of files) {
       const code = fs.readFileSync(path.resolve(f), 'utf-8');
-      assert.ok(!code.includes('api.get'), `${f} must not call api.get`);
-      assert.ok(!code.includes('api.post'), `${f} must not call api.post`);
-      assert.ok(!code.includes('axios'), `${f} must not import axios`);
-      assert.ok(!code.includes('import api'), `${f} must not import api`);
-      assert.ok(!code.includes('Live Monitoring Active'), `${f} must not contain misleading live monitoring text`);
+      assert.ok(!code.includes('axios'), `${f} must not import axios directly`);
+      assert.ok(!code.includes("from '../../lib/api'"), `${f} must not call the raw api client`);
+      assert.ok(code.includes("../../api'"), `${f} must use the typed superadmin api helpers`);
     }
   });
 });

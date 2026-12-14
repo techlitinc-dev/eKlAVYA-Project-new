@@ -1,6 +1,8 @@
 # Phase 12 — SuperAdmin Functionality Summary
 
-**Status:** Completed & Fully Verified  
+> **HISTORICAL SNAPSHOT (2026-11-17):** Phase-scoped verification at that date; not current cross-portal release verification. Current baseline: [`GAP.md`](../../GAP.md).
+
+**Status (2026-11-17 snapshot):** Completed & Verified for that phase  
 **Date:** 2026-11-17  
 **Branch:** main  
 **Platform:** React 19 + TypeScript + Vite 6 + Tailwind v4 (`Frontend_Website/`)  

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 
 /// Strips simple HTML tags and basic entities for plain-text fallback
@@ -13,8 +13,8 @@ String stripSimpleHtml(String html) => html
     .replaceAll(RegExp(r'\s+'), ' ')
     .trim();
 
-class _Segment {
-  const _Segment(this.text, {required this.isMath, required this.display});
+class LatexSegment {
+  const LatexSegment(this.text, {required this.isMath, required this.display});
 
   final String text;
   final bool isMath;
@@ -32,8 +32,8 @@ class LatexRenderer extends StatelessWidget {
   final String content;
   final TextStyle? style;
 
-  static List<_Segment> tokenize(String content) {
-    final segments = <_Segment>[];
+  static List<LatexSegment> tokenize(String content) {
+    final segments = <LatexSegment>[];
     if (content.isEmpty) return segments;
 
     // Display math first: $$...$$
@@ -43,7 +43,7 @@ class LatexRenderer extends StatelessWidget {
     while (match != null) {
       final before = rest.substring(0, match.start);
       segments.addAll(_inlineSegments(before));
-      segments.add(_Segment(match.group(1)!.trim(), isMath: true, display: true));
+      segments.add(LatexSegment(match.group(1)!.trim(), isMath: true, display: true));
       rest = rest.substring(match.end);
       match = displayRe.firstMatch(rest);
     }
@@ -51,22 +51,22 @@ class LatexRenderer extends StatelessWidget {
     return segments;
   }
 
-  static List<_Segment> _inlineSegments(String text) {
-    final out = <_Segment>[];
+  static List<LatexSegment> _inlineSegments(String text) {
+    final out = <LatexSegment>[];
     final inlineRe = RegExp(r'\$([^$\n]+?)\$');
     var rest = text;
     var match = inlineRe.firstMatch(rest);
     while (match != null) {
       if (match.start > 0) {
-        out.add(_Segment(stripSimpleHtml(rest.substring(0, match.start)),
+        out.add(LatexSegment(stripSimpleHtml(rest.substring(0, match.start)),
             isMath: false, display: false));
       }
-      out.add(_Segment(match.group(1)!.trim(), isMath: true, display: false));
+      out.add(LatexSegment(match.group(1)!.trim(), isMath: true, display: false));
       rest = rest.substring(match.end);
       match = inlineRe.firstMatch(rest);
     }
     if (rest.isNotEmpty) {
-      out.add(_Segment(stripSimpleHtml(rest), isMath: false, display: false));
+      out.add(LatexSegment(stripSimpleHtml(rest), isMath: false, display: false));
     }
     return out;
   }

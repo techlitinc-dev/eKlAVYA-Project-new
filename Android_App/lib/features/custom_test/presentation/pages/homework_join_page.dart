@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/design_system/components/error_state.dart';
@@ -64,7 +64,7 @@ class _HomeworkJoinPageState extends ConsumerState<HomeworkJoinPage> {
                     ),
                     const SizedBox(height: EklavyaSpacing.space2),
                     Text(
-                      'Enter the 6-character code shared by your teacher (e.g. BBE65D).',
+                      'Enter the 6-character code shared by your school coordinator (e.g. BBE65D).',
                       style: EklavyaTypography.bodySmall
                           .copyWith(color: EklavyaColors.textSecondary),
                     ),

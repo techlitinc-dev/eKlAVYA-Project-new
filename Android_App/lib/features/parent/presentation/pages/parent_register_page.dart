@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:go_router/go_router.dart';
@@ -469,7 +469,7 @@ class ParentRegisterPage extends ConsumerWidget {
                                 Switch.adaptive(
                                   value: state.includeChild,
                                   onChanged: controller.toggleIncludeChild,
-                                  activeColor: DesignTokens.electricCyan,
+                                  activeThumbColor: DesignTokens.electricCyan,
                                 ),
                               ],
                             ),

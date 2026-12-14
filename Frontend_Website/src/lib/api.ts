@@ -60,21 +60,51 @@ export function getActiveToken(): string | null {
   return localStorage.getItem('eklavya_token');
 }
 
-function persistRotatedTokens(newToken: string, newRefreshToken: string): void {
-  localStorage.setItem('eklavya_token', newToken);
+function getTabScopedSession(): { session: any; roleKey: string | null } {
+  try {
+    const tabRole = sessionStorage.getItem('eklavya_tab_role');
+    const roleKey = tabRole && ROLE_SESSION_KEYS[tabRole] ? ROLE_SESSION_KEYS[tabRole] : null;
+    if (roleKey) {
+      const raw = localStorage.getItem(roleKey);
+      if (raw) return { session: JSON.parse(raw), roleKey };
+    }
+  } catch {
+    // fall through to the shared pointer
+  }
   try {
     const raw = localStorage.getItem('eklavya_user');
     if (raw) {
       const session = JSON.parse(raw);
-      session.token = newToken;
-      session.refresh_token = newRefreshToken;
-      localStorage.setItem('eklavya_user', JSON.stringify(session));
-      const roleKey = ROLE_SESSION_KEYS[session.role];
-      if (roleKey) localStorage.setItem(roleKey, JSON.stringify(session));
+      return { session, roleKey: ROLE_SESSION_KEYS[session?.role] || null };
     }
   } catch {
-    // storage shape unexpected; active token is already rotated
+    // ignore malformed storage
   }
+  return { session: null, roleKey: null };
+}
+
+function persistRotatedTokens(roleKey: string | null, newToken: string, newRefreshToken: string): void {
+  try {
+    if (roleKey) {
+      const raw = localStorage.getItem(roleKey);
+      if (raw) {
+        const session = JSON.parse(raw);
+        session.token = newToken;
+        session.refresh_token = newRefreshToken;
+        localStorage.setItem(roleKey, JSON.stringify(session));
+        const activeRaw = localStorage.getItem('eklavya_user');
+        const active = activeRaw ? JSON.parse(activeRaw) : null;
+        if (!active || active.role === session.role) {
+          localStorage.setItem('eklavya_user', JSON.stringify(session));
+          localStorage.setItem('eklavya_token', newToken);
+        }
+        return;
+      }
+    }
+  } catch {
+    // fall back to updating the shared pointer below
+  }
+  localStorage.setItem('eklavya_token', newToken);
 }
 
 let refreshInFlight: Promise<boolean> | null = null;
@@ -83,9 +113,7 @@ export function refreshAccessToken(): Promise<boolean> {
   if (refreshInFlight) return refreshInFlight;
   refreshInFlight = (async () => {
     try {
-      const raw = localStorage.getItem('eklavya_user');
-      if (!raw) return false;
-      const session = JSON.parse(raw);
+      const { session, roleKey } = getTabScopedSession();
       const refreshToken = session?.refresh_token;
       if (!refreshToken) return false;
       const endpoint =
@@ -99,13 +127,14 @@ export function refreshAccessToken(): Promise<boolean> {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh_token: refreshToken }),
+        signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return false;
       const data = await res.json();
       const newToken = data.token || data.access_token;
       const newRefreshToken = data.refresh_token || refreshToken;
       if (!newToken) return false;
-      persistRotatedTokens(newToken, newRefreshToken);
+      persistRotatedTokens(roleKey, newToken, newRefreshToken);
       return true;
     } catch {
       return false;
@@ -142,6 +171,37 @@ api.interceptors.response.use(
   }
 );
 
+/**
+ * GAP-043: convert a FastAPI error body into a clean, human-readable message
+ * instead of surfacing raw JSON envelopes in the UI.
+ */
+export function extractErrorMessage(status: number, errText: string): string {
+  const prefix = `HTTP ${status}`;
+  if (!errText) return `${prefix}: Request failed`;
+  try {
+    const parsed = JSON.parse(errText);
+    const envelopeMsg = parsed?.error?.message;
+    if (typeof envelopeMsg === 'string' && envelopeMsg.trim()) return `${prefix}: ${envelopeMsg}`;
+    const detail = parsed?.detail;
+    if (typeof detail === 'string' && detail.trim()) return `${prefix}: ${detail}`;
+    if (Array.isArray(detail) && detail.length > 0) {
+      const joined = detail
+        .map((d: any) => {
+          const field = Array.isArray(d?.loc) ? d.loc[d.loc.length - 1] : 'field';
+          return `${field}: ${d?.msg || 'invalid value'}`;
+        })
+        .join(', ');
+      return `${prefix}: ${joined}`;
+    }
+    if (typeof parsed?.message === 'string' && parsed.message.trim()) {
+      return `${prefix}: ${parsed.message}`;
+    }
+  } catch {
+    if (!errText.trimStart().startsWith('{') && errText.length < 240) return `${prefix}: ${errText}`;
+  }
+  return `${prefix}: The request could not be completed.`;
+}
+
 export async function apiFetch<T = any>(
   endpoint: string,
   options: RequestInit = {}
@@ -158,18 +218,34 @@ export async function apiFetch<T = any>(
     return headers;
   };
   const url = endpoint.startsWith('http') ? endpoint : `${API_BASE_URL}${endpoint}`;
-  let res = await fetch(url, { ...options, headers: buildHeaders() });
-  if (res.status === 401 && !endpoint.includes('/token/refresh')) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
-      res = await fetch(url, { ...options, headers: buildHeaders() });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  const callerSignal = options.signal;
+  const onCallerAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort();
+    else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  const send = () => fetch(url, { ...options, headers: buildHeaders(), signal: controller.signal });
+  try {
+    let res = await send();
+    if (res.status === 401 && !endpoint.includes('/token/refresh') && !controller.signal.aborted) {
+      const refreshed = await refreshAccessToken();
+      if (refreshed) {
+        res = await send();
+      }
     }
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      const err: any = new Error(extractErrorMessage(res.status, errText));
+      err.status = res.status;
+      throw err;
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+    callerSignal?.removeEventListener('abort', onCallerAbort);
   }
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(errText || `HTTP ${res.status}`);
-  }
-  return res.json();
 }
 
 export default api;

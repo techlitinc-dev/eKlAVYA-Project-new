@@ -10,7 +10,7 @@ Version: 1.0.0
 
 import logging
 from typing import List, Dict, Any, Optional
-from datetime import date
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Depends, Query, status
 
@@ -148,19 +148,113 @@ async def get_weekly_report(
 @router.post(
     "/reports/email-schedule",
     status_code=status.HTTP_201_CREATED,
-    summary="Schedule email reports",
-    description="Schedule automated email reports for parent"
+    summary="Schedule email reports (honest delivery status)",
+    description="""
+    Persist (idempotently) the parent's report schedule and report the real
+    delivery state (GAP-051).
+
+    - The schedule is stored per parent+child+frequency; re-scheduling
+      supersedes the previous record (no duplicate jobs).
+    - `delivery_status` is `scheduled` only when an email delivery channel
+      (SMTP, see GAP-023) is configured; otherwise `configuration_required`
+      — the endpoint never claims delivery that cannot happen.
+    - Delivery attempts respect the stored quiet hours and write delivery
+      log entries.
+    """
 )
 async def schedule_email_reports(
     request: EmailScheduleRequest,
     current_user: str = Depends(get_current_user)
 ):
-    """Schedule automated email reports."""
-    # This would integrate with an email service
+    """Schedule automated email reports with honest delivery semantics (GAP-051)."""
+    try:
+        parent_id = _enforce_parent_ownership(request.parent_id, current_user)
+        _enforce_child_ownership(request.child_id, current_user)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Ownership check failed for email schedule: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only schedule reports for your own linked children.",
+        )
+
+    from services import delivery_service
+    from utils.firebase_config import get_firestore_client
+
+    db = get_firestore_client()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    quiet_start = request.quiet_hours_start if request.quiet_hours_start is not None else 21
+    quiet_end = request.quiet_hours_end if request.quiet_hours_end is not None else 8
+    channel_ready = delivery_service.email_delivery_configured()
+    delivery_status = "scheduled" if (channel_ready and request.enabled) else (
+        "disabled" if not request.enabled else "configuration_required"
+    )
+
+    # Idempotency: one active schedule per parent+child+frequency.
+    schedules_ref = db.collection("report_schedules")
+    existing = list(
+        schedules_ref
+        .where("parent_id", "==", parent_id)
+        .where("child_id", "==", request.child_id)
+        .where("frequency", "==", request.frequency)
+        .stream()
+    )
+    schedule_id = None
+    for doc in existing:
+        doc.reference.update({"superseded": True, "updated_at": now_iso})
+        schedule_id = schedule_id or doc.id
+
+    record = {
+        "parent_id": parent_id,
+        "child_id": request.child_id,
+        "email": request.email,
+        "frequency": request.frequency,
+        "day_of_week": request.day_of_week,
+        "enabled": request.enabled,
+        "quiet_hours_start": quiet_start,
+        "quiet_hours_end": quiet_end,
+        "delivery_status": delivery_status,
+        "channel": "email" if channel_ready else None,
+        "superseded": False,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+    if schedule_id:
+        schedules_ref.document(schedule_id).set(record)
+        schedule_id_out = schedule_id
+    else:
+        _, new_doc = schedules_ref.add(record)
+        schedule_id_out = new_doc.id
+
+    # Delivery log — every schedule decision is observable.
+    db.collection("delivery_logs").add({
+        "kind": "report_schedule",
+        "schedule_id": schedule_id_out,
+        "parent_id": parent_id,
+        "child_id": request.child_id,
+        "status": delivery_status,
+        "detail": "smtp_configured" if channel_ready else "smtp_not_configured",
+        "created_at": now_iso,
+    })
+
     return {
         "success": True,
-        "message": f"Email reports scheduled for {request.email}",
-        "frequency": request.frequency
+        "schedule_id": schedule_id_out,
+        "message": (
+            f"Email reports scheduled for {request.email}"
+            if delivery_status == "scheduled"
+            else (
+                "Schedule saved. Email delivery is not configured on this "
+                "environment — enable SMTP to activate deliveries."
+                if delivery_status == "configuration_required"
+                else "Email reports disabled."
+            )
+        ),
+        "frequency": request.frequency,
+        "delivery_status": delivery_status,
+        "delivery_enabled": delivery_status == "scheduled",
+        "quiet_hours": {"start": quiet_start, "end": quiet_end},
     }
 
 
@@ -202,11 +296,24 @@ async def update_notification_settings(
     """Update notification settings for a parent."""
     try:
         _enforce_parent_ownership(settings.parent_id, current_user)
+        # GAP-051: push notifications are out of scope for the supported
+        # product (requirements.md) — enabling them must fail honestly
+        # instead of silently storing an unsupported preference.
+        if settings.push_notifications:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    "Push notifications are not supported on this platform yet. "
+                    "Use email notifications instead."
+                ),
+            )
         updated_settings = service.update_notification_settings(
             settings.parent_id,
             settings
         )
         return updated_settings
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error updating notification settings: {e}")
         raise HTTPException(

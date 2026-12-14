@@ -1,0 +1,16 @@
+.git
+.github
+Backend/.env
+Backend/venv
+Backend/venv_linux
+Backend/local_data
+Backend/logs
+Backend/**/__pycache__
+Frontend_Website/node_modules
+Frontend_Website/dist
+Android_App/build
+Android_App/.dart_tool
+artifacts
+local_data
+*.zip
+*.png

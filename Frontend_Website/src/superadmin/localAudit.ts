@@ -7,8 +7,14 @@ export interface LocalAuditEntry {
 }
 
 /**
- * Appends a local audit trail entry to localStorage key `eklavya_superadmin_audit`.
- * Caps history at 500 entries (newest first).
+ * Appends a DIAGNOSTIC-ONLY audit trail entry to localStorage key
+ * `eklavya_superadmin_audit` (GAP-053).
+ *
+ * These entries are browser-local convenience diagnostics: they can be
+ * edited or forged by the browser user and are NOT governance evidence.
+ * The authoritative audit trail is the server's durable `audit_events`
+ * log (`GET /api/superadmin/system-config`). Caps history at 500 entries
+ * (newest first).
  */
 export function logLocalAudit(
   action: string,

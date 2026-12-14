@@ -1,9 +1,13 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:eklavya_app/core/network/api_error.dart';
 import 'package:eklavya_app/core/network/api_result.dart';
+import 'package:eklavya_app/core/session/session.dart';
+import 'package:eklavya_app/core/session/session_manager.dart';
+import 'package:eklavya_app/core/session/session_providers.dart';
+import 'package:eklavya_app/core/session/session_scope.dart';
 import 'package:eklavya_app/features/custom_test/data/datasources/cbt_local_store.dart';
 import 'package:eklavya_app/features/custom_test/data/dtos/ctg_dtos.dart';
 import 'package:eklavya_app/features/custom_test/domain/repositories/custom_test_repository.dart';
@@ -128,7 +132,7 @@ class MockCustomTestRepository implements CustomTestRepository {
 
   @override
   Future<ApiResult<CtgAnalysisDto>> getAnalysis(String testId) async =>
-      ApiSuccess(const CtgAnalysisDto(
+      const ApiSuccess(CtgAnalysisDto(
         attemptId: 'att_1',
         testId: 'ct_1',
         testTitle: 'JEE Main Mock',
@@ -204,6 +208,47 @@ class MockCustomTestRepository implements CustomTestRepository {
       );
 }
 
+class MockSessionManager implements SessionManager {
+  MockSessionManager({Session? session}) : _session = session;
+
+  final Session? _session;
+
+  @override
+  Session? get currentSession => _session;
+
+  @override
+  Role? get currentScope => _session?.isStudent == true ? Role.child : Role.parent;
+
+  @override
+  Stream<Session?> get activeSession => Stream.value(_session);
+
+  @override
+  Future<void> saveParentSession(Session session) async {}
+
+  @override
+  Future<void> saveChildSession(Session session) async {}
+
+  @override
+  Future<void> saveSession(Role role, Session session) async {}
+
+  @override
+  Future<void> updateTokens(Role role, String token, String refreshToken,
+      {int? expiresInSeconds}) async {}
+
+  @override
+  Future<Session?> getSession(Role role) async => _session;
+
+  @override
+  Future<void> clear(Role role) async {}
+
+  @override
+  Future<void> switchTo(Role role) async {}
+
+  @override
+  Future<String> requireToken(Role role) async =>
+      _session?.token ?? Future.error(NoSessionException(role));
+}
+
 void main() {
   late MockCustomTestRepository repo;
 
@@ -249,7 +294,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
       controller
-        ..toggleSubject('physics');
+        .toggleSubject('physics');
       await controller.goToStep2();
       final test = await controller.generateTest();
       expect(test, isNotNull);
@@ -356,6 +401,16 @@ void main() {
     Widget buildPage() => ProviderScope(
           overrides: [
             customTestRepositoryProvider.overrideWithValue(repo),
+            sessionManagerProvider.overrideWithValue(MockSessionManager(
+              session: const Session(
+                token: 'test_token',
+                refreshToken: 'test_refresh',
+                actorId: 'child_test_01',
+                isStudent: true,
+                obtainedAtEpochMs: 0,
+                expiresInSeconds: 3600,
+              ),
+            )),
           ],
           child: const MaterialApp(home: CtgStep1Page()),
         );

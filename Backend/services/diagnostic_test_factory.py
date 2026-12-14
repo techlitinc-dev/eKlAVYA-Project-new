@@ -1,3 +1,4 @@
+import hashlib
 import logging
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
@@ -165,6 +166,35 @@ SAMPLE_DIAGNOSTIC_BANK = {
     ]
 }
 
+def _rotate_options(
+    options: Dict[str, str],
+    correct_key: str,
+    seed_text: str,
+) -> tuple:
+    """
+    GAP-012: deterministically rotate options so correct keys are distributed
+    across A-D instead of uniformly "A". The rotation offset is seeded by the
+    question text (stable across re-assemblies, independent of test/question
+    ids), so any fallback re-assembly produces the identical layout that was
+    persisted for the student.
+
+    Returns (rotated_options, new_correct_key).
+    """
+    keys = list(options.keys())
+    if correct_key not in options:
+        raise ValueError(f"Correct key {correct_key!r} is not among the option keys")
+    if len(keys) < 2:
+        raise ValueError("A question needs at least two options")
+    digest = hashlib.sha256(seed_text.encode("utf-8")).digest()
+    offset = digest[0] % len(keys)
+    correct_index = keys.index(correct_key)
+    new_index = (correct_index + offset) % len(keys)
+    rotated_values = [options[k] for k in keys]
+    rotated_values.insert(new_index, rotated_values.pop(correct_index))
+    rotated = {keys[i]: rotated_values[i] for i in range(len(keys))}
+    return rotated, keys[new_index]
+
+
 def assemble_diagnostic_test(
     test_id: str,
     student_id: str,
@@ -173,14 +203,37 @@ def assemble_diagnostic_test(
 ) -> DiagnosticTest:
     """
     Assembles a complete, authentic, valid DiagnosticTest with standardized sections
-    and questions for JEE Main or NEET examinations.
+    and questions for JEE Main, JEE Advanced, MHT-CET or NEET examinations.
+
+    GAP-012: option order is deterministically rotated per question (no
+    uniform-key defect), assembly validates content quality (duplicates,
+    option integrity), and all totals derive from the assembled sections.
     """
-    is_neet = "NEET" in (exam_type or "").upper()
+    raw_exam = (exam_type or "").upper()
+    is_neet = "NEET" in raw_exam
+    is_advanced = "ADVANCED" in raw_exam
+    is_mht = "MHT" in raw_exam or "CET" in raw_exam
     subjects = ["Physics", "Chemistry", "Biology"] if is_neet else ["Physics", "Chemistry", "Mathematics"]
-    
+
+    if is_neet:
+        meta_exam = ExamType.NEET
+    elif is_advanced:
+        meta_exam = ExamType.JEE_ADVANCED
+    elif is_mht:
+        meta_exam = ExamType.MHT_CET
+    else:
+        meta_exam = ExamType.JEE_MAIN
+
+    # Per-question marking by exam family.
+    q_marks = 4
+    q_negative = -1
+    if is_mht:
+        q_marks, q_negative = 2, 0  # MHT-CET has no negative marking
+
     sections: List[Section] = []
     q_num = 1
     total_test_marks = 0
+    seen_texts = set()
 
     for subj in subjects:
         bank_items = SAMPLE_DIAGNOSTIC_BANK.get(subj, SAMPLE_DIAGNOSTIC_BANK["Physics"])
@@ -188,21 +241,25 @@ def assemble_diagnostic_test(
         sec_marks = 0
 
         for text, opts, correct_opt, topic, sec_name in bank_items:
+            if text in seen_texts:
+                raise ValueError(f"Duplicate question in diagnostic bank: {text[:60]}")
+            seen_texts.add(text)
+            rotated_opts, rotated_key = _rotate_options(opts, correct_opt, seed_text=text)
             q = Question(
                 question_id=f"{test_id}_q{q_num:03d}",
                 question_number=q_num,
                 question_text=text,
-                options=opts,
-                correct_answer=correct_opt,
+                options=rotated_opts,
+                correct_answer=rotated_key,
                 question_type=QuestionType.SINGLE_CORRECT,
-                marks=4,
-                negative_marks=-1,
+                marks=q_marks,
+                negative_marks=q_negative,
                 difficulty=Difficulty.MEDIUM,
                 topic=topic,
                 subject=subj,
             )
             sec_questions.append(q)
-            sec_marks += 4
+            sec_marks += q_marks
             q_num += 1
 
         sec = Section(
@@ -211,14 +268,15 @@ def assemble_diagnostic_test(
             questions=sec_questions,
             total_marks=sec_marks,
             duration_minutes=60,
-            instructions=f"Attempt all questions in {subj}. Each correct response carries +4 marks, incorrect carries -1 mark.",
+            instructions=f"Attempt all questions in {subj}. Each correct response carries +{q_marks} marks"
+                          + (f", incorrect carries {q_negative} mark." if q_negative else ", there is no negative marking."),
         )
         sections.append(sec)
         total_test_marks += sec_marks
 
     meta = TestMetadata(
         test_id=test_id,
-        exam_type=ExamType.NEET if is_neet else ExamType.JEE_MAIN,
+        exam_type=meta_exam,
         student_id=student_id,
         generation_date=datetime.now(timezone.utc),
         start_date=None,
@@ -229,7 +287,9 @@ def assemble_diagnostic_test(
     return DiagnosticTest(
         test_id=test_id,
         metadata=meta,
-        instructions="Read all instructions carefully before starting the examination. This diagnostic test evaluates your foundational mastery across core subjects. Marking scheme: +4 for correct answers, -1 for incorrect answers.",
+        instructions="Read all instructions carefully before starting the examination. This diagnostic test evaluates your foundational mastery across core subjects."
+                     + f" Marking scheme: +{q_marks} for correct answers"
+                     + (f", {q_negative} for incorrect answers." if q_negative else ", no negative marking."),
         sections=sections,
         total_marks=total_test_marks,
         duration_minutes=duration_minutes,

@@ -1,8 +1,28 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+}
+
+fun signingValue(prop: String, env: String): String? =
+    (keystoreProperties.getProperty(prop) ?: System.getenv(env))?.takeIf { it.isNotBlank() }
+
+val uploadStoreFile = signingValue("storeFile", "EKLAVYA_UPLOAD_STORE_FILE")
+val uploadStorePassword = signingValue("storePassword", "EKLAVYA_UPLOAD_STORE_PASSWORD")
+val uploadKeyAlias = signingValue("keyAlias", "EKLAVYA_UPLOAD_KEY_ALIAS")
+val uploadKeyPassword = signingValue("keyPassword", "EKLAVYA_UPLOAD_KEY_PASSWORD")
+val hasReleaseSigning = listOf(
+    uploadStoreFile, uploadStorePassword, uploadKeyAlias, uploadKeyPassword,
+).all { it != null }
+val allowDebugSigning = project.findProperty("allowDebugSigning") == "true"
 
 android {
     namespace = "ai.eklavya.eklavya_app"
@@ -15,26 +35,42 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "ai.eklavya.app"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(uploadStoreFile!!)
+                storePassword = uploadStorePassword
+                keyAlias = uploadKeyAlias
+                keyPassword = uploadKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            when {
+                hasReleaseSigning -> signingConfig = signingConfigs.getByName("release")
+                allowDebugSigning -> signingConfig = signingConfigs.getByName("debug")
+            }
         }
+    }
+}
+
+gradle.taskGraph.whenReady {
+    val releaseTasks = setOf("assembleRelease", "bundleRelease", "packageRelease", "signReleaseBundle")
+    if (!hasReleaseSigning && !allowDebugSigning && allTasks.any { it.name in releaseTasks }) {
+        throw GradleException(
+            "Release signing is not configured. Provide android/key.properties " +
+                "(see key.properties.example) or EKLAVYA_UPLOAD_* env vars. " +
+                "For local smoke builds only, pass -PallowDebugSigning=true."
+        )
     }
 }
 

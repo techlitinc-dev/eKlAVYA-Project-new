@@ -30,6 +30,7 @@ from services.hermes_agent_service import SOUL_PROMPT
 from services.micro_topic_service import MicroTopicService
 from services.rfc_notebook_assignment_service import CURATED_FLASHCARDS, _ECOSYSTEM_STATE
 from utils.firebase_config import get_firestore_client
+from utils.date_utils import parse_datetime_flexible
 
 logger = logging.getLogger(__name__)
 
@@ -117,18 +118,117 @@ _SUPERADMIN_STATE: Dict[str, Any] = {
 }
 
 
-def _log_audit(action: str, detail: str, actor: str = "admin@eklavya.ai") -> None:
-    _SUPERADMIN_STATE["audit_logs"].insert(
-        0,
-        {
-            "id": f"aud_{uuid.uuid4().hex[:8]}",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "actor": actor,
-            "action": action,
-            "detail": detail,
-        },
-    )
+def _page(items: List[Dict[str, Any]], limit: int, offset: int) -> Dict[str, Any]:
+    """GAP-042: bounded server pagination with stable totals."""
+    return {
+        "items": items[offset : offset + limit],
+        "total": len(items),
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+def _load_system_config() -> None:
+    """GAP-026: hydrate the runtime config cache from the durable record."""
+    try:
+        db = get_firestore_client()
+        doc = db.collection("system_config").document("global").get()
+        if doc.exists:
+            stored = (doc.to_dict() or {}).get("config") or {}
+            _SUPERADMIN_STATE["config"].update(stored)
+            logger.info("System configuration loaded from durable storage.")
+    except Exception as e:
+        logger.warning(f"System config load skipped: {e}")
+
+
+_load_system_config()
+
+
+def _admin_actor(admin: Optional[Dict[str, Any]]) -> str:
+    """Verified actor identity for audit records (never a placeholder)."""
+    if not admin:
+        return "system"
+    return str(admin.get("email") or admin.get("admin_id") or "superadmin")
+
+
+def _log_audit(
+    action: str,
+    detail: str,
+    actor: Optional[str] = None,
+    outcome: str = "success",
+) -> None:
+    """Record an audit event (GAP-053).
+
+    Every event is written to the durable `audit_events` collection
+    (best-effort — audit failure never blocks the mutation) and kept in a
+    small in-memory cache for the recent-logs view. The actor must be the
+    verified identity supplied by the caller; when omitted it is recorded as
+    "system", never a default persona.
+    """
+    entry = {
+        "id": f"aud_{uuid.uuid4().hex[:8]}",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "actor": actor or "system",
+        "action": action,
+        "detail": detail,
+        "outcome": outcome,
+    }
+    _SUPERADMIN_STATE["audit_logs"].insert(0, entry)
     del _SUPERADMIN_STATE["audit_logs"][100:]
+    try:
+        db = get_firestore_client()
+        db.collection("audit_events").add(dict(entry))
+    except Exception as e:
+        logger.warning(f"Audit persistence failed for {action}: {e}")
+
+
+def _load_audit_events(limit: int = 200) -> List[Dict[str, Any]]:
+    """Authoritative audit view: durable server events, newest first."""
+    events: List[Dict[str, Any]] = []
+    try:
+        db = get_firestore_client()
+        for doc in db.collection("audit_events").stream():
+            data = doc.to_dict() or {}
+            data.setdefault("event_id", doc.id)
+            events.append(data)
+    except Exception as e:
+        logger.warning(f"Audit load failed: {e}")
+    if not events:
+        # Storage unavailable — the in-memory cache is a fallback, labeled as
+        # such so it is never mistaken for the durable record.
+        return [dict(e, storage="memory_fallback") for e in _SUPERADMIN_STATE["audit_logs"][:limit]]
+    events.sort(key=lambda e: e.get("timestamp", ""), reverse=True)
+    return events[:limit]
+
+
+def _probe_system_health() -> Dict[str, Any]:
+    """GAP-028: measure real dependency states — no hardcoded health claims.
+
+    Values are `ok` / `degraded` / `unknown` / `not_configured`; components
+    without a probe report `unknown` rather than "operational".
+    """
+    from utils.firebase_config import is_using_real_firestore
+
+    health: Dict[str, Any] = {
+        "fastapi_backend": "ok",
+        "storage_backend": "unknown",
+        "firestore_db": "unknown",
+        "gemini_ai_engine": "unknown",
+        "sse_streaming_hub": "unknown",
+        "nta_cbt_engine": "unknown",
+    }
+    try:
+        db = get_firestore_client()
+        db.collection("parents").document("__health_probe__").get()
+        health["firestore_db"] = "ok"
+    except Exception as e:
+        logger.warning(f"Firestore health probe failed: {e}")
+        health["firestore_db"] = "degraded"
+    health["storage_backend"] = "cloud_firestore" if is_using_real_firestore() else "memory_fallback"
+    health["gemini_ai_engine"] = (
+        "configured" if os.getenv("GOOGLE_API_KEY") else "not_configured"
+    )
+    return health
 
 
 def _save_pyq_dataset(dataset: Dict[str, Any]) -> None:
@@ -240,13 +340,35 @@ class SystemConfigUpdateRequest(BaseModel):
 
 # ─── Demo Account Seeder & Instant Role Switcher ────────────────────────────
 
+def demo_seeding_enabled() -> bool:
+    """Demo seeding is allowed only outside production and only when
+    DEMO_SEEDING is not explicitly disabled."""
+    from core.config import get_settings
+
+    settings = get_settings()
+    return settings.environment != "production" and settings.demo_seeding
+
+
 def ensure_demo_accounts_seeded() -> Dict[str, Any]:
     """
     Idempotently creates & hydrates a real Parent + Student pair in Firestore
     with active Premium subscription, seeded syllabus micro-topics, sample
     mastery states, and JWT session tokens so Student, Parent, and SuperAdmin
     portals all display rich real data out of the box.
+
+    Security: this function writes demo credentials and mints JWT tokens, so
+    it refuses to run in production (ENVIRONMENT=production) or when
+    DEMO_SEEDING=false. Demo passwords are stored as bcrypt hashes, never
+    plaintext.
     """
+    if not demo_seeding_enabled():
+        raise RuntimeError(
+            "Demo account seeding is disabled "
+            "(production environment or DEMO_SEEDING=false)."
+        )
+
+    from utils.password_utils import hash_password
+
     db = get_firestore_client()
     now_iso = datetime.now(timezone.utc).isoformat()
     today_str = datetime.now().strftime("%Y-%m-%d")
@@ -264,7 +386,7 @@ def ensure_demo_accounts_seeded() -> Dict[str, Any]:
             "name": "Dr. Rajesh Sharma",
             "email": parent_email,
             "phone": "+919876543210",
-            "password": "ParentPass123!",
+            "password_hash": hash_password("ParentPass123!"),
             "language": "en",
             "role": "parent",
             "email_verified": True,
@@ -301,7 +423,7 @@ def ensure_demo_accounts_seeded() -> Dict[str, Any]:
             # login). Email is now the login identifier, so the seed heals the
             # record with the address matching its auth account.
             "email": "aarav@eklavya.ai",
-            "password": "StudentPass123!",
+            "password_hash": hash_password("StudentPass123!"),
             "target_exam": "JEE_MAIN",
             "created_at": now_iso,
             "updated_at": now_iso,
@@ -507,7 +629,7 @@ async def superadmin_login(request: SuperAdminLoginRequest) -> Dict[str, Any]:
     _log_audit("SUPERADMIN_LOGIN", f"SuperAdmin logged in ({request.email})", actor=request.email)
 
     demo_accounts = None
-    if not is_production:
+    if not is_production and demo_seeding_enabled():
         seeded = ensure_demo_accounts_seeded()
         demo_accounts = {
             "parent_id": seeded["parent"]["parent_id"],
@@ -580,6 +702,12 @@ async def create_demo_session(request: DemoSessionRequest) -> Dict[str, Any]:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Demo sessions are disabled in production environment",
         )
+    if not demo_seeding_enabled():
+        _log_audit("DEMO_SESSION_DISABLED", "Demo session request blocked: DEMO_SEEDING=false")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo sessions are disabled by configuration (DEMO_SEEDING=false)",
+        )
 
     role = request.role.lower()
     if role == "superadmin":
@@ -611,11 +739,11 @@ async def get_superadmin_overview(
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
     """Aggregates real-time metrics from Firestore, PYQ repository, RFC deck, and assessments."""
-    seeded = ensure_demo_accounts_seeded()
     parents_list = []
     children_list = []
     active_subs = []
     concept_walls_active = []
+    micro_topics_count = 0
 
     try:
         db = get_firestore_client()
@@ -623,6 +751,10 @@ async def get_superadmin_overview(
         children_list = [doc.to_dict() or {"child_id": doc.id} for doc in db.collection("children").stream()]
         subs_list = [doc.to_dict() or {} for doc in db.collection("subscriptions").stream()]
         active_subs = [s for s in subs_list if s.get("status") == "active" and s.get("plan_id") != "free"]
+        try:
+            micro_topics_count = len(list(db.collection("micro_topics").limit(10000).stream()))
+        except Exception:
+            micro_topics_count = 0
 
         for ch in children_list:
             cid = ch.get("child_id") or ch.get("id")
@@ -647,10 +779,32 @@ async def get_superadmin_overview(
                     }
                 )
     except Exception as e:
+        # GAP-028: never substitute demo records on failure — report the
+        # failure honestly with zeroed counts and degraded health.
         logger.warning(f"Error fetching overview telemetry: {e}")
-        parents_list = [{"parent_id": seeded["parent"]["parent_id"], "name": seeded["parent"]["name"]}]
-        children_list = [{"child_id": seeded["student"]["child_id"], "name": seeded["student"]["name"]}]
-        active_subs = [{"status": "active", "plan_id": "premium_yearly", "amount_paid": 799900}]
+        return {
+            "status": False,
+            "error": "telemetry_unavailable",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "kpis": {
+                "total_parents": 0,
+                "total_students": 0,
+                "active_premium_subscriptions": 0,
+                "total_revenue_inr": 0,
+                "total_pyq_questions": len(get_cpyqb_service().questions),
+                "total_flashcards": len(get_ecosystem_service().cards),
+                "total_ncert_modules": len(get_cpyqb_service().ncert_modules),
+                "total_colleges_tracked": len(get_cpyqb_service().dataset.get("colleges", [])),
+                "syllabus_micro_topics": 0,
+                "custom_tests_generated": len(_CPYQB_STATE.get("custom_tests", {})),
+                "homework_assignments": len(_ECOSYSTEM_STATE.get("assignments", {})),
+                "active_concept_walls": 0,
+            },
+            "distributions": {"pyq_by_subject": {}, "pyq_by_exam": {}},
+            "active_concept_walls": [],
+            "system_health": _probe_system_health(),
+            "recent_audit_logs": _SUPERADMIN_STATE["audit_logs"][:10],
+        }
 
     cpyqb = get_cpyqb_service()
     eco = get_ecosystem_service()
@@ -676,7 +830,7 @@ async def get_superadmin_overview(
             "total_flashcards": len(eco.cards),
             "total_ncert_modules": len(cpyqb.ncert_modules),
             "total_colleges_tracked": len(cpyqb.dataset.get("colleges", [])),
-            "syllabus_micro_topics": seeded["micro_topics_seeded"],
+            "syllabus_micro_topics": micro_topics_count,
             "custom_tests_generated": len(_CPYQB_STATE.get("custom_tests", {})),
             "homework_assignments": len(_ECOSYSTEM_STATE.get("assignments", {})),
             "active_concept_walls": len(concept_walls_active),
@@ -686,13 +840,8 @@ async def get_superadmin_overview(
             "pyq_by_exam": exam_counts,
         },
         "active_concept_walls": concept_walls_active,
-        "system_health": {
-            "fastapi_backend": "healthy",
-            "firestore_db": "connected",
-            "gemini_ai_engine": _SUPERADMIN_STATE["config"]["gemini_model"],
-            "sse_streaming_hub": "operational",
-            "nta_cbt_engine": "operational",
-        },
+        # GAP-028: health comes from real probes, never hardcoded claims.
+        "system_health": _probe_system_health(),
         "recent_audit_logs": _SUPERADMIN_STATE["audit_logs"][:10],
     }
 
@@ -707,7 +856,13 @@ async def get_public_platform_stats() -> Dict[str, Any]:
     details are included.
     """
     try:
-        seeded = ensure_demo_accounts_seeded()
+        # GAP-054: GET handlers are side-effect free — no demo seeding here.
+        db = get_firestore_client()
+        micro_topics_count = 0
+        try:
+            micro_topics_count = len(list(db.collection("micro_topics").limit(10000).stream()))
+        except Exception:
+            micro_topics_count = 0
         cpyqb = get_cpyqb_service()
         eco = get_ecosystem_service()
         return {
@@ -718,7 +873,7 @@ async def get_public_platform_stats() -> Dict[str, Any]:
                 "total_flashcards": len(eco.cards),
                 "total_ncert_modules": len(cpyqb.ncert_modules),
                 "total_colleges_tracked": len(cpyqb.dataset.get("colleges", [])),
-                "syllabus_micro_topics": seeded["micro_topics_seeded"],
+                "syllabus_micro_topics": micro_topics_count,
             },
         }
     except Exception as e:
@@ -728,9 +883,11 @@ async def get_public_platform_stats() -> Dict[str, Any]:
 
 @router.get("/users", summary="List All Parents & Students with Telemetry")
 async def list_platform_users(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    ensure_demo_accounts_seeded()
+    # GAP-054: reads never seed demo data.
     db = get_firestore_client()
     topic_svc = MicroTopicService()
 
@@ -797,8 +954,11 @@ async def list_platform_users(
         "status": True,
         "total_parents": len(parents),
         "total_students": len(students),
-        "parents": parents,
-        "students": students,
+        # GAP-042: bounded pages; totals always reflect the full result set.
+        "parents": _page(parents, limit, offset)["items"],
+        "students": _page(students, limit, offset)["items"],
+        "parents_page": _page(parents, limit, offset),
+        "students_page": _page(students, limit, offset),
     }
 
 
@@ -830,7 +990,7 @@ async def execute_user_admin_action(
             },
             merge=True,
         )
-        _log_audit("GRANT_PREMIUM", f"Granted Premium Yearly subscription to parent {tid}")
+        _log_audit("GRANT_PREMIUM", f"Granted Premium Yearly subscription to parent {tid}", actor=_admin_actor(current_admin))
         return {"status": True, "message": f"Premium Yearly activated for {tid}"}
 
     if act == "revoke_premium":
@@ -853,7 +1013,7 @@ async def execute_user_admin_action(
             },
             merge=True,
         )
-        _log_audit("REVOKE_PREMIUM", f"Revoked Premium subscription for parent {tid}")
+        _log_audit("REVOKE_PREMIUM", f"Revoked Premium subscription for parent {tid}", actor=_admin_actor(current_admin))
         return {"status": True, "message": f"Subscription downgraded to Free for {tid}"}
 
     if act == "unlock_concept_wall":
@@ -865,7 +1025,7 @@ async def execute_user_admin_action(
                 {"wall_locked": False, "consecutive_failures": 0, "updated_at": now_iso}
             )
             cleared_ids.append(doc.id)
-        _log_audit("UNLOCK_CONCEPT_WALL", f"Unlocked Concept Walls {cleared_ids} for student {tid}")
+        _log_audit("UNLOCK_CONCEPT_WALL", f"Unlocked Concept Walls {cleared_ids} for student {tid}", actor=_admin_actor(current_admin))
         return {
             "status": True,
             "message": f"Cleared {len(cleared_ids)} Concept Wall(s) for {tid}",
@@ -889,7 +1049,7 @@ async def execute_user_admin_action(
             },
             merge=True,
         )
-        _log_audit("TRIGGER_CONCEPT_WALL", f"Locked Concept Wall on {mt_id} for student {tid}")
+        _log_audit("TRIGGER_CONCEPT_WALL", f"Locked Concept Wall on {mt_id} for student {tid}", actor=_admin_actor(current_admin))
         return {"status": True, "message": f"Concept Wall locked on {mt_id} for {tid}"}
 
     if act == "award_xp":
@@ -899,7 +1059,7 @@ async def execute_user_admin_action(
         cur_xp = (gam_doc.to_dict() or {}).get("xp", 0) if gam_doc.exists else 0
         gam_ref.set({"child_id": tid, "xp": cur_xp + pts}, merge=True)
         _ECOSYSTEM_STATE["weekly_points"][tid] = _ECOSYSTEM_STATE["weekly_points"].get(tid, 640) + pts
-        _log_audit("AWARD_XP", f"Awarded +{pts} XP & League Points to student {tid}")
+        _log_audit("AWARD_XP", f"Awarded +{pts} XP & League Points to student {tid}", actor=_admin_actor(current_admin))
         return {"status": True, "message": f"Awarded +{pts} XP to {tid}"}
 
     if act == "reset_chat_cap":
@@ -907,7 +1067,7 @@ async def execute_user_admin_action(
         db.collection("hermes_usage").document(f"{tid}_{today_str}").set(
             {"child_id": tid, "date": today_str, "chat_turns": 0}, merge=True
         )
-        _log_audit("RESET_CHAT_CAP", f"Reset daily Hermes chat turns for student {tid}")
+        _log_audit("RESET_CHAT_CAP", f"Reset daily Hermes chat turns for student {tid}", actor=_admin_actor(current_admin))
         return {"status": True, "message": f"Daily chat turns reset to 0 for {tid}"}
 
     raise HTTPException(status_code=400, detail=f"Unsupported action: {request.action}")
@@ -920,6 +1080,8 @@ async def list_all_pyq_questions(
     examId: Optional[str] = Query(default=None),
     subjectId: Optional[str] = Query(default=None),
     search: Optional[str] = Query(default=None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
     dataset = load_pyq_dataset()
@@ -940,7 +1102,8 @@ async def list_all_pyq_questions(
             ):
                 continue
         out.append(q)
-    return {"status": True, "totalCount": len(out), "questions": out}
+    page = _page(out, limit, offset)
+    return {"status": True, "totalCount": page["total"], "limit": limit, "offset": offset, "questions": page["items"]}
 
 
 def _normalize_pyq_options(options: List[Dict[str, str]]) -> List[Dict[str, str]]:
@@ -982,7 +1145,7 @@ async def create_pyq_question(
     dataset["pyq_questions"] = questions
     _save_pyq_dataset(dataset)
 
-    _log_audit("CREATE_PYQ", f"Created PYQ question {q_id} ({request.subject} - {request.chapter})")
+    _log_audit("CREATE_PYQ", f"Created PYQ question {q_id} ({request.subject} - {request.chapter})", actor=_admin_actor(current_admin))
     return {"status": True, "message": "PYQ Question saved and hot-reloaded", "question": new_q}
 
 
@@ -1007,7 +1170,7 @@ async def update_pyq_question(
 
     dataset["pyq_questions"] = questions
     _save_pyq_dataset(dataset)
-    _log_audit("UPDATE_PYQ", f"Updated PYQ question {question_id}")
+    _log_audit("UPDATE_PYQ", f"Updated PYQ question {question_id}", actor=_admin_actor(current_admin))
     return {"status": True, "message": "PYQ Question updated", "question": updated}
 
 
@@ -1025,7 +1188,7 @@ async def delete_pyq_question(
 
     dataset["pyq_questions"] = questions
     _save_pyq_dataset(dataset)
-    _log_audit("DELETE_PYQ", f"Deleted PYQ question {question_id}")
+    _log_audit("DELETE_PYQ", f"Deleted PYQ question {question_id}", actor=_admin_actor(current_admin))
     return {"status": True, "message": f"Deleted {question_id}"}
 
 
@@ -1041,7 +1204,7 @@ async def publish_pyq_question(
         if q["id"] == question_id:
             q["published"] = published
             _save_pyq_dataset(dataset)
-            _log_audit("PUBLISH_PYQ" if published else "UNPUBLISH_PYQ", f"{question_id} published={published}")
+            _log_audit("PUBLISH_PYQ" if published else "UNPUBLISH_PYQ", f"{question_id} published={published}", actor=_admin_actor(current_admin))
             return {"status": True, "message": f"Question {'published' if published else 'unpublished'}", "published": published}
     raise HTTPException(status_code=404, detail=f"Question not found: {question_id}")
 
@@ -1117,7 +1280,7 @@ async def import_pyq_csv(
 
     if imported:
         _save_pyq_dataset(dataset)
-    _log_audit("IMPORT_PYQ_CSV", f"Imported {imported} PYQs ({skipped} skipped, {len(errors)} errors)")
+    _log_audit("IMPORT_PYQ_CSV", f"Imported {imported} PYQs ({skipped} skipped, {len(errors)} errors)", actor=_admin_actor(current_admin))
     return {"status": True, "imported": imported, "skipped": skipped, "errors": errors[:10]}
 
 
@@ -1183,13 +1346,80 @@ async def get_pyq_coverage(
 
 @router.get("/pyq-reports", summary="List student PYQ reports")
 async def list_pyq_reports(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
+    """Deduplicated report list with resolution status (F048)."""
     db = get_firestore_client()
-    reports = [dict(doc.to_dict() or {}, report_id=doc.id) for doc in db.collection("pyq_reports").limit(200).stream()]
+    by_id: Dict[str, Dict[str, Any]] = {}
+    for doc in db.collection("pyq_reports").limit(200).stream():
+        by_id[doc.id] = dict(doc.to_dict() or {}, report_id=doc.id)
     from services.cpyqb_ctg_service import _STATE as _CPYQB_STATE2
-    reports.extend(_CPYQB_STATE2.get("pyq_reports", []))
+    for rep in _CPYQB_STATE2.get("pyq_reports", []):
+        rid = str(rep.get("report_id") or rep.get("id") or "")
+        if rid and rid not in by_id:
+            by_id[rid] = dict(rep, report_id=rid)
+    reports = list(by_id.values())
+    if status_filter and status_filter != "all":
+        reports = [r for r in reports if (r.get("status") or "open") == status_filter]
     return {"status": True, "totalCount": len(reports), "reports": reports}
+
+
+@router.post("/pyq-reports/{report_id}/resolve", summary="Resolve or reject a student PYQ issue report")
+async def resolve_pyq_report(
+    report_id: str,
+    request: dict,
+    current_admin: Dict[str, Any] = Depends(get_current_superadmin),
+) -> Dict[str, Any]:
+    """F048: durable review/resolution workflow for student issue reports."""
+    new_status = str(request.get("status") or "").lower()
+    if new_status not in ("resolved", "rejected"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="status must be 'resolved' or 'rejected'",
+        )
+    admin_note = str(request.get("note") or "").strip()
+    if new_status == "resolved" and not admin_note:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A resolution note is required when marking a report resolved.",
+        )
+    db = get_firestore_client()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    actor = _admin_actor(current_admin)
+    resolution = {
+        "status": new_status,
+        "resolution_note": admin_note,
+        "resolved_by": actor,
+        "resolved_at": now_iso,
+        "updated_at": now_iso,
+    }
+
+    doc_ref = db.collection("pyq_reports").document(report_id)
+    if doc_ref.get().exists:
+        doc_ref.update(resolution)
+    else:
+        # Check the legacy in-memory store before creating a standalone
+        # resolution record.
+        from services.cpyqb_ctg_service import _STATE as _CPYQB_STATE2
+        mem = _CPYQB_STATE2.get("pyq_reports", [])
+        found = False
+        for rep in mem:
+            rid = str(rep.get("report_id") or rep.get("id") or "")
+            if rid == report_id:
+                rep.update(resolution)
+                found = True
+                break
+        if not found:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Report not found: {report_id}")
+        doc_ref.set({"report_id": report_id, **resolution})
+
+    _log_audit(
+        "RESOLVE_PYQ_REPORT",
+        f"Report {report_id} -> {new_status}",
+        actor=actor,
+    )
+    return {"status": True, "message": f"Report {new_status}", "report_id": report_id, **resolution}
 
 
 @router.post("/pyq-documents", summary="Upload an official PYQ paper PDF (stored as source reference)")
@@ -1239,7 +1469,7 @@ async def upload_pyq_document_multipart(
     }
     db = get_firestore_client()
     db.collection("pyq_documents").document(doc_id).set(meta)
-    _log_audit("UPLOAD_PYQ_DOC", f"Uploaded {safe_name} ({examId} {year})")
+    _log_audit("UPLOAD_PYQ_DOC", f"Uploaded {safe_name} ({examId} {year})", actor=_admin_actor(current_admin))
     return {"status": True, "message": "PYQ paper stored as source reference", "document": meta}
 
 
@@ -1280,8 +1510,14 @@ async def create_flashcard(
         "keyTakeaways": request.keyTakeaways,
     }
     CURATED_FLASHCARDS.insert(0, card)
+    # GAP-027: durable CMS — the card survives restarts and reaches students.
+    try:
+        db = get_firestore_client()
+        db.collection("curated_flashcards").document(cid).set({**card, "deleted": False})
+    except Exception as e:
+        logger.error(f"Flashcard persistence failed for {cid}: {e}")
     get_ecosystem_service().reload_dataset()
-    _log_audit("CREATE_FLASHCARD", f"Created flashcard {cid}: {request.title}")
+    _log_audit("CREATE_FLASHCARD", f"Created flashcard {cid}: {request.title}", actor=_admin_actor(current_admin))
     return {"status": True, "message": "Flashcard added to RFC deck", "card": card}
 
 
@@ -1295,7 +1531,15 @@ async def delete_flashcard(
     eco = get_ecosystem_service()
     eco.cards = [c for c in eco.cards if c["cardId"] != card_id]
     eco.cards_by_id.pop(card_id, None)
-    _log_audit("DELETE_FLASHCARD", f"Deleted flashcard {card_id}")
+    # GAP-027: tombstone the durable record so the delete survives restarts.
+    try:
+        db = get_firestore_client()
+        db.collection("curated_flashcards").document(card_id).set(
+            {"cardId": card_id, "deleted": True, "updated_at": datetime.now(timezone.utc).isoformat()}
+        )
+    except Exception as e:
+        logger.error(f"Flashcard delete persistence failed for {card_id}: {e}")
+    _log_audit("DELETE_FLASHCARD", f"Deleted flashcard {card_id}", actor=_admin_actor(current_admin))
     return {"status": True, "message": f"Deleted flashcard {card_id}"}
 
 
@@ -1333,6 +1577,7 @@ async def update_college_cutoffs(
     _log_audit(
         "UPDATE_CUTOFFS",
         f"Updated {request.year} cutoffs for {college_id} ({request.branchCode})",
+        actor=_admin_actor(current_admin),
     )
     return {"status": True, "message": "College cutoffs updated", "college": target_college}
 
@@ -1364,7 +1609,8 @@ async def get_system_config(
         "status": True,
         "config": _SUPERADMIN_STATE["config"],
         "soul_prompt": SOUL_PROMPT,
-        "audit_logs": _SUPERADMIN_STATE["audit_logs"],
+        # GAP-053: the authoritative view is the durable server event log.
+        "audit_logs": _load_audit_events(),
     }
 
 
@@ -1375,8 +1621,31 @@ async def update_system_config(
 ) -> Dict[str, Any]:
     cfg = _SUPERADMIN_STATE["config"]
     updates = {k: v for k, v in request.model_dump().items() if v is not None}
+    # GAP-026: validate and persist durably; the in-memory value is a cache.
+    bounds = {
+        "free_daily_chat_cap": (1, 100),
+        "premium_daily_chat_cap": (1, 500),
+        "mastery_threshold_pct": (0.0, 100.0),
+        "passes_for_mastery": (1, 10),
+        "failures_for_concept_wall": (1, 10),
+        "rate_limit_per_minute": (10, 10000),
+    }
+    for key, (lo, hi) in bounds.items():
+        if key in updates and not (lo <= updates[key] <= hi):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"{key} must be between {lo} and {hi}",
+            )
     cfg.update(updates)
-    _log_audit("UPDATE_SYSTEM_CONFIG", f"Updated system parameters: {updates}")
+    try:
+        db = get_firestore_client()
+        db.collection("system_config").document("global").set(
+            {"config": cfg, "updated_at": datetime.now(timezone.utc).isoformat()}
+        )
+    except Exception as e:
+        logger.error(f"System config persistence failed: {e}")
+    actor = _admin_actor(current_admin)
+    _log_audit("UPDATE_SYSTEM_CONFIG", f"Updated system parameters: {updates}", actor=actor)
     return {"status": True, "message": "System configuration updated", "config": cfg}
 
 
@@ -1386,22 +1655,13 @@ async def update_system_config(
 async def list_diagnostic_tests(
     status: Optional[str] = Query(None),
     exam_type: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
     db = get_firestore_client()
     diag_col = db.collection("diagnostic_tests")
-    existing = list(diag_col.limit(1).stream())
-    if not existing:
-        diag_col.document("test_diag_aarav_jee").set({
-            "test_id": "test_diag_aarav_jee",
-            "child_id": "child_demo_aarav",
-            "exam_type": "JEE_MAIN",
-            "scheduled_date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
-            "duration_minutes": 180,
-            "total_questions": 75,
-            "status": "completed",
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        })
+    # GAP-054: honest empty state — GET handlers never create documents.
     tests = []
     for doc in diag_col.stream():
         data = doc.to_dict() or {}
@@ -1411,27 +1671,20 @@ async def list_diagnostic_tests(
         if exam_type and exam_type != "all" and data.get("exam_type") != exam_type:
             continue
         tests.append(data)
-    return {"status": True, "total": len(tests), "tests": tests}
+    page = _page(tests, limit, offset)
+    return {"status": True, "total": page["total"], "limit": limit, "offset": offset, "tests": page["items"]}
 
 
 @router.get("/submissions", summary="List All Diagnostic Test Submissions")
 async def list_test_submissions(
     exam_type: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
     db = get_firestore_client()
     subs_col = db.collection("test_submissions")
-    existing = list(subs_col.limit(1).stream())
-    if not existing:
-        subs_col.document("sub_diag_aarav_01").set({
-            "test_id": "test_diag_aarav_jee",
-            "student_id": "child_demo_aarav",
-            "submission_time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
-            "time_taken": "165 mins",
-            "attempted_count": 72,
-            "percentage": "82.5%",
-            "exam_type": "JEE_MAIN",
-        })
+    # GAP-054: honest empty state — GET handlers never create documents.
     submissions = []
     for doc in subs_col.stream():
         data = doc.to_dict() or {}
@@ -1439,26 +1692,20 @@ async def list_test_submissions(
         if exam_type and exam_type != "all" and data.get("exam_type") != exam_type:
             continue
         submissions.append(data)
-    return {"status": True, "total": len(submissions), "submissions": submissions}
+    page = _page(submissions, limit, offset)
+    return {"status": True, "total": page["total"], "limit": limit, "offset": offset, "submissions": page["items"]}
 
 
 @router.get("/analytics", summary="List AI Diagnostic Analysis Reports")
 async def list_ai_analytics_reports(
     exam_type: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
     db = get_firestore_client()
     rep_col = db.collection("analytics_reports")
-    existing = list(rep_col.limit(1).stream())
-    if not existing:
-        rep_col.document("rep_ai_aarav_01").set({
-            "analytics_id": "rep_ai_aarav_01",
-            "student_id": "child_demo_aarav",
-            "exam_type": "JEE_MAIN",
-            "percentage": 82.5,
-            "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
-            "priority_topics_count": 3,
-        })
+    # GAP-054: honest empty state — GET handlers never create documents.
     reports = []
     for doc in rep_col.stream():
         data = doc.to_dict() or {}
@@ -1466,31 +1713,21 @@ async def list_ai_analytics_reports(
         if exam_type and exam_type != "all" and data.get("exam_type") != exam_type:
             continue
         reports.append(data)
-    return {"status": True, "total": len(reports), "reports": reports}
+    page = _page(reports, limit, offset)
+    return {"status": True, "total": page["total"], "limit": limit, "offset": offset, "reports": page["items"]}
 
 
 @router.get("/schedules", summary="List Personalized Study Schedules")
 async def list_personalized_schedules(
     status: Optional[str] = Query(None),
     exam_type: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
     db = get_firestore_client()
     sched_col = db.collection("schedules")
-    existing = list(sched_col.limit(1).stream())
-    if not existing:
-        sched_col.document("sched_aarav_main").set({
-            "schedule_id": "sched_aarav_main",
-            "student_id": "child_demo_aarav",
-            "exam_type": "JEE_MAIN",
-            "exam_date": "2027-01-24",
-            "generated_date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
-            "total_days": 180,
-            "daily_study_hours": 4.5,
-            "status": "active",
-            "days_count": 42,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        })
+    # GAP-054: honest empty state — GET handlers never create documents.
     schedules = []
     for doc in sched_col.stream():
         data = doc.to_dict() or {}
@@ -1500,22 +1737,47 @@ async def list_personalized_schedules(
         if exam_type and exam_type != "all" and data.get("exam_type") != exam_type:
             continue
         schedules.append(data)
-    return {"status": True, "total": len(schedules), "schedules": schedules}
+    page = _page(schedules, limit, offset)
+    return {"status": True, "total": page["total"], "limit": limit, "offset": offset, "schedules": page["items"]}
 
 
 @router.get("/workflow-stats", summary="Get Pipeline Workflow Stats")
 async def get_workflow_stats(
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
+    # GAP-054: aggregate the real collections — no fabricated counters.
+    db = get_firestore_client()
+    tests_by_status: Dict[str, int] = {}
+    try:
+        for doc in db.collection("diagnostic_tests").stream():
+            st = (doc.to_dict() or {}).get("status") or "unknown"
+            tests_by_status[st] = tests_by_status.get(st, 0) + 1
+    except Exception as e:
+        logger.warning(f"workflow-stats tests aggregation failed: {e}")
+
+    submissions_24h = 0
+    try:
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+        for doc in db.collection("test_submissions").stream():
+            raw = (doc.to_dict() or {}).get("submission_time")
+            try:
+                ts = parse_datetime_flexible(raw) if raw else None
+            except Exception:
+                ts = None
+            if ts is None:
+                continue
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            if ts >= cutoff:
+                submissions_24h += 1
+    except Exception as e:
+        logger.warning(f"workflow-stats submissions aggregation failed: {e}")
+
     return {
         "status": True,
-        "tests_by_status": {"scheduled": 1, "completed": 2, "in_progress": 0},
-        "submissions_24h": 3,
-        "pipeline_lag_seconds": {"ingestion": 0.4, "scoring": 0.6, "ai_report": 1.2},
-    }
-    return {
-        "status": True,
-        "tests_by_status": {"scheduled": 1, "completed": 2, "in_progress": 0},
-        "submissions_24h": 3,
-        "pipeline_lag_seconds": {"ingestion": 0.4, "scoring": 0.6, "ai_report": 1.2},
+        "tests_by_status": tests_by_status,
+        "submissions_24h": submissions_24h,
+        # Pipeline stage latency is not instrumented yet — reported as null
+        # rather than fabricated.
+        "pipeline_lag_seconds": None,
     }

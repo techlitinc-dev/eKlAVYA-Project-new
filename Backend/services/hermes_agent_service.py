@@ -41,6 +41,7 @@ from models.hermes_models import (
     HermesSessionInfo,
 )
 from services.feature_gating_service import FeatureGatingService
+from services.ai_contract import AIProviderUnavailableError
 from services.hermes_gamification_service import HermesGamificationService
 from services.micro_topic_service import MicroTopicService
 from utils.firebase_config import get_firestore_client
@@ -286,12 +287,17 @@ class HermesAgentService:
         )
 
     async def _call_model(self, prompt: str, max_tokens: int) -> Tuple[str, bool]:
-        """Returns (text, was_mock). Mock mode costs zero API calls."""
+        """Returns (text, was_mock).
+
+        GAP-017: mock mode is an explicit, labeled dev path. Live-provider
+        failures raise AIProviderUnavailableError — this method never
+        synthesizes a plausible fallback answer.
+        """
         if HERMES_MOCK:
             return (
-                "Mock mode: I can't hand you the final answer — that wouldn't help you in the "
-                "exam hall. Tell me which formula you think applies here, and we'll work through "
-                "it together. You're closer than you think!",
+                "[MOCK Hermes] Ask me which formula you think applies here, and "
+                "we'll work through it together. (HERMES_MOCK=true: deterministic "
+                "development response, not a live model.)",
                 True,
             )
         try:
@@ -303,19 +309,10 @@ class HermesAgentService:
             )
             return text, False
         except Exception as exc:
-            logger.warning(f"Gemini call failed ({exc}); using deterministic Socratic fallback")
-            return (
-                "Let's think through this step by step! As your Socratic mentor, I won't hand "
-                "you the final numerical answer directly, because deriving it yourself builds "
-                "exam-hall intuition.\n\n"
-                "1. **Identify the Governing Law:** Write down the fundamental relation connecting "
-                "the given physical/mathematical quantities (e.g., $\\tau = I \\alpha$, "
-                "$E = K + U$, or $\\int_0^a f(x)\\,dx = \\int_0^a f(a-x)\\,dx$).\n"
-                "2. **Check Boundary Conditions:** Substitute the known parameters carefully.\n\n"
-                "**Guiding Question:** Which conservation law or standard identity applies first here? "
-                "Reply with your first step and we'll verify it together!",
-                True,
-            )
+            logger.error(f"Gemini call failed for Hermes chat: {exc}")
+            raise AIProviderUnavailableError(
+                "Hermes is temporarily unavailable (provider error). Please retry."
+            ) from exc
 
     # ── Chat ─────────────────────────────────────────────────────────
 

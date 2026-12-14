@@ -208,17 +208,26 @@ class AdaptiveScheduler:
     def __init__(self, gemini_api_key: Optional[str] = None):
         """
         Initialize Adaptive Scheduler.
-        
+
         Args:
             gemini_api_key: Optional Google API key for Gemini
         """
         logger.info("Initializing AdaptiveScheduler")
-        
+
         self.schedule_service = ScheduleService(gemini_api_key=gemini_api_key)
-        self.gemini_service = GeminiSchedulerService(api_key=gemini_api_key)
+        # GAP-038: lazy AI adapter — constructing this scheduler must not
+        # require provider credentials (only regeneration uses them).
+        self._gemini_api_key = gemini_api_key
+        self._gemini_service = None
         self.priority_calculator = None  # Initialized per exam type
-        
+
         logger.info("AdaptiveScheduler initialized successfully")
+
+    @property
+    def gemini_service(self) -> GeminiSchedulerService:
+        if self._gemini_service is None:
+            self._gemini_service = GeminiSchedulerService(api_key=self._gemini_api_key)
+        return self._gemini_service
     
     def detect_reschedule_triggers(
         self,
@@ -363,7 +372,16 @@ class AdaptiveScheduler:
         logger.info(
             f"Regenerating remaining schedule: {schedule_id} from day {current_day_number}"
         )
-        
+
+        # GAP-038 preflight: regeneration requires a configured AI provider.
+        import os as _os
+        if not (self._gemini_api_key or _os.getenv("GOOGLE_API_KEY")):
+            from services.schedule_service import SchedulerAIUnavailableError
+            raise SchedulerAIUnavailableError(
+                "Schedule regeneration requires a configured AI provider. "
+                "Set the GOOGLE_API_KEY environment variable."
+            )
+
         # Fetch existing schedule
         schedule = self.schedule_service.get_schedule(schedule_id)
         

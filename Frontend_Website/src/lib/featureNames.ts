@@ -1,0 +1,18 @@
+export const FEATURE_NAMES = {
+  studentDiagnosticTests: 'Diagnostic Tests',
+  studentTestResults: 'My Test Results & Analytics',
+  parentWeeklyReports: 'Weekly Report & Daily Parent Briefings',
+  parentChildResults: 'Child Test Results',
+  parentOverview: 'Progress Overview',
+  parentHomework: 'Homework & Codes',
+  adminDashboard: 'Dashboard',
+  adminUsers: 'Users & Subscriptions',
+  adminQuestions: 'PYQ Question CMS',
+  adminContent: 'Flashcards & Cutoffs',
+  adminAssessments: 'Assessments',
+  adminAiSettings: 'AI Settings',
+  adminTestsMonitoring: 'Tests Monitoring',
+  adminSubmissionsMonitoring: 'Submissions Monitoring',
+  adminAiResultsMonitoring: 'AI Results Monitoring',
+  adminSchedulesMonitoring: 'Schedules Monitoring',
+} as const;

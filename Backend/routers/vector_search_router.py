@@ -14,6 +14,10 @@ Endpoints:
 
 Author: Mentor AI Team
 Version: 1.0.0
+
+INTERNAL-ONLY (GAP-048, Phase 5 scope decision): this surface has no
+approved user-facing portal workflow. Backend infrastructure for operators —
+not a complete user feature.
 """
 
 import logging

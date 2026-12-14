@@ -50,6 +50,12 @@ from models.marks_sathee_models import (
 )
 from services.cpyqb_ctg_service import CPYQBAndCTGService
 from services.rfc_notebook_assignment_service import MarksEcosystemService
+from middleware.testing_auth import (
+    authorize_student_target,
+    default_student_scope,
+    get_verified_principal,
+    verified_principal_from_authorization,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -77,48 +83,9 @@ def get_cpyqb_service() -> CPYQBAndCTGService:
     return _cpyqb_service
 
 
-def _principal_from_authorization(authorization: Optional[str]) -> Dict[str, Any]:
-    """
-    Verify the Bearer token and return the authenticated principal.
-
-    Identity comes ONLY from the verified JWT. Missing, malformed, expired or
-    otherwise invalid tokens are rejected with 401 — a token string is never
-    treated as a raw user ID, and there is no unauthenticated fallback.
-    """
-    from services import token_service
-
-    if not authorization or not authorization.strip().lower().startswith("bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required. Please log in.",
-        )
-    token = authorization.split(" ", 1)[1].strip()
-    if not token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required. Please log in.",
-        )
-    try:
-        payload = token_service.verify_token(token)
-    except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token. Please log in again.",
-        )
-
-    role = payload.get("role") or ("student" if payload.get("is_student") else "parent")
-    if role == "student":
-        uid = payload.get("child_id") or payload.get("student_id")
-    elif role == "superadmin":
-        uid = payload.get("admin_id") or payload.get("email") or payload.get("parent_id")
-    else:
-        uid = payload.get("parent_id")
-    if not uid:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token: missing identity claim.",
-        )
-    return {"uid": str(uid), "role": role, "payload": payload}
+def _principal_from_authorization(authorization: Optional[str]):
+    """Verified role-aware principal shared by MARKS/SATHEE routes."""
+    return verified_principal_from_authorization(authorization)
 
 
 def _linked_child_ids(parent_id: str) -> set:
@@ -138,30 +105,9 @@ def _linked_child_ids(parent_id: str) -> set:
         return set()
 
 
-def _authorize_student_target(principal: Dict[str, Any], target_id: str) -> str:
-    """
-    Authorize access to another student's records.
-
-    Self access is always allowed. Cross-student access is allowed only for:
-    superadmin (any student) and parent (linked children only). Students can
-    never act on another student's records; any other role is denied.
-    """
-    if target_id == principal["uid"]:
-        return target_id
-    role = principal["role"]
-    if role == "superadmin":
-        return target_id
-    if role == "parent":
-        if target_id in _linked_child_ids(principal["uid"]):
-            return target_id
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You are not authorized to access this student's records.",
-        )
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="Students may only access their own records.",
-    )
+def _authorize_student_target(principal, target_id: str) -> str:
+    """Authorize self, linked-parent, or SuperAdmin access to a student record."""
+    return authorize_student_target(principal, target_id)
 
 
 async def resolve_acting_user(
@@ -178,7 +124,21 @@ async def resolve_acting_user(
     principal = _principal_from_authorization(authorization)
     if student_id:
         return _authorize_student_target(principal, student_id)
-    return principal["uid"]
+    return default_student_scope(principal)
+
+
+async def resolve_student_actor(
+    student_id: Optional[str] = Query(default=None, description="Optional student ID"),
+    authorization: Optional[str] = Header(default=None),
+) -> str:
+    """Student-only mutation scope; parents/admins cannot write student records here."""
+    principal = _principal_from_authorization(authorization)
+    if principal.get("role") != "student":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the student account can modify this record.",
+        )
+    return await resolve_acting_user(student_id=student_id, authorization=authorization)
 
 
 async def resolve_student_override(
@@ -195,7 +155,15 @@ async def resolve_student_override(
 async def require_assignment_creator(
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
-    """Assignment creation is restricted to superadmins."""
+    """Assignment creation is restricted to superadmins.
+
+    GAP-015 policy (decided Phase 3, 2026-12-12): assignment CREATION is
+    SuperAdmin-only. Parents and teachers have role-scoped VIEWING (parents
+    see their linked children's submissions; superadmins see all) via
+    `/assignment/student/id/{identifier}` and creator/superadmin analytics.
+    This matches the product role matrix — client portals intentionally offer
+    no parent/teacher builder.
+    """
     principal = _principal_from_authorization(authorization)
     if principal["role"] != "superadmin":
         raise HTTPException(
@@ -246,6 +214,19 @@ async def get_topic_pyq_questions(
         offset=offset,
         limit=limit,
     )
+
+
+@router.get(
+    "/cpyqb/filter-metadata",
+    summary="Independent filter choices (chapters & years) across the full bank",
+)
+async def get_pyq_filter_metadata(
+    examId: Optional[str] = Query(default=None),
+    subjectId: Optional[str] = Query(default=None),
+    user_id: str = Depends(resolve_acting_user),
+    service: CPYQBAndCTGService = Depends(get_cpyqb_service),
+) -> Dict[str, Any]:
+    return service.get_filter_metadata(student_id=user_id, exam_id=examId, subject_id=subjectId)
 
 
 @router.get(
@@ -307,7 +288,7 @@ class PyqReportRequest(BaseModel):
 async def report_pyq_question(
     question_id: str,
     request: PyqReportRequest,
-    user_id: str = Depends(resolve_acting_user),
+    user_id: str = Depends(resolve_student_actor),
     service: CPYQBAndCTGService = Depends(get_cpyqb_service),
 ):
     try:
@@ -326,7 +307,7 @@ async def report_pyq_question(
 )
 async def submit_practice_question(
     request: PracticeAttemptRequest,
-    user_id: str = Depends(resolve_acting_user),
+    user_id: str = Depends(resolve_student_actor),
     service: CPYQBAndCTGService = Depends(get_cpyqb_service),
 ) -> PracticeAttemptResponse:
     return service.submit_practice_attempt(student_id=user_id, request=request)
@@ -340,6 +321,7 @@ async def submit_practice_question(
     summary="CTG Step 1: Fetch Available Exams & Subjects",
 )
 async def get_ctg_step1(
+    user_id: str = Depends(resolve_student_actor),
     service: CPYQBAndCTGService = Depends(get_cpyqb_service),
 ) -> CTGStep1Response:
     return service.get_ctg_step1()
@@ -352,6 +334,7 @@ async def get_ctg_step1(
 )
 async def get_ctg_step2(
     request: CTGStep2Request,
+    user_id: str = Depends(resolve_student_actor),
     service: CPYQBAndCTGService = Depends(get_cpyqb_service),
 ) -> CTGStep2Response:
     return service.get_ctg_step2(request)
@@ -365,7 +348,7 @@ async def get_ctg_step2(
 )
 async def generate_custom_test(
     request: CTGGenerateRequest,
-    user_id: str = Depends(resolve_acting_user),
+    user_id: str = Depends(resolve_student_actor),
     service: CPYQBAndCTGService = Depends(get_cpyqb_service),
 ) -> CTGGeneratedTestResponse:
     return service.generate_custom_test(student_id=user_id, request=request)
@@ -378,7 +361,7 @@ async def generate_custom_test(
 )
 async def submit_custom_test(
     request: CTGSubmitRequest,
-    user_id: str = Depends(resolve_acting_user),
+    user_id: str = Depends(resolve_student_actor),
     service: CPYQBAndCTGService = Depends(get_cpyqb_service),
 ) -> CTGSubmitResponse:
     return service.submit_custom_test(student_id=user_id, request=request)
@@ -390,9 +373,14 @@ async def submit_custom_test(
 )
 async def get_custom_test_analysis(
     test_id: str,
+    principal=Depends(get_verified_principal),
     service: CPYQBAndCTGService = Depends(get_cpyqb_service),
 ) -> Dict[str, Any]:
-    return service.get_custom_test_analysis(test_id)
+    return service.get_custom_test_analysis_for_requester(
+        test_id,
+        requester_id=principal.get("user_id"),
+        requester_role=principal.get("role"),
+    )
 
 
 # ─── Domain 4: Revision Flash Cards (RFC) & Formula Cards ────────────────
@@ -438,7 +426,7 @@ async def get_single_flashcard(
 )
 async def update_flashcard_mastery(
     request: FlashCardMasteryRequest,
-    user_id: str = Depends(resolve_acting_user),
+    user_id: str = Depends(resolve_student_actor),
     service: MarksEcosystemService = Depends(get_ecosystem_service),
 ) -> Dict[str, Any]:
     return service.update_card_mastery(student_id=user_id, request=request)
@@ -452,9 +440,9 @@ async def update_flashcard_mastery(
     status_code=status.HTTP_201_CREATED,
     summary="Create Custom Smart Notebook",
 )
-async def create_notebook(
+def create_notebook(
     request: CreateNotebookRequest,
-    user_id: str = Depends(resolve_acting_user),
+    user_id: str = Depends(resolve_student_actor),
     service: MarksEcosystemService = Depends(get_ecosystem_service),
 ) -> NotebookItem:
     return service.create_notebook(student_id=user_id, request=request)
@@ -464,7 +452,7 @@ async def create_notebook(
     "/notebook",
     summary="List Student's Smart Notebooks (with notebooks envelope)",
 )
-async def list_notebooks_envelope(
+def list_notebooks_envelope(
     includeArchived: bool = Query(default=False),
     studentId: Optional[str] = Query(default=None),
     user_id: str = Depends(resolve_acting_user),
@@ -481,7 +469,7 @@ async def list_notebooks_envelope(
     response_model=List[NotebookItem],
     summary="List Student's Smart Notebooks",
 )
-async def list_notebooks(
+def list_notebooks(
     includeArchived: bool = Query(default=False),
     studentId: Optional[str] = Query(default=None),
     user_id: str = Depends(resolve_acting_user),
@@ -497,10 +485,10 @@ async def list_notebooks(
     response_model=NotebookItem,
     summary="Pin, Archive, or Rename Smart Notebook",
 )
-async def update_notebook(
+def update_notebook(
     notebook_id: str,
     request: UpdateNotebookRequest,
-    user_id: str = Depends(resolve_acting_user),
+    user_id: str = Depends(resolve_student_actor),
     service: MarksEcosystemService = Depends(get_ecosystem_service),
 ) -> NotebookItem:
     return service.update_notebook(
@@ -512,9 +500,9 @@ async def update_notebook(
     "/notebook/question",
     summary="Bookmark Question into Smart Notebooks with Personal Note",
 )
-async def bookmark_question_to_notebook(
+def bookmark_question_to_notebook(
     request: BookmarkToNotebookRequest,
-    user_id: str = Depends(resolve_acting_user),
+    user_id: str = Depends(resolve_student_actor),
     service: MarksEcosystemService = Depends(get_ecosystem_service),
 ) -> Dict[str, Any]:
     return service.bookmark_question(student_id=user_id, request=request)
@@ -524,7 +512,7 @@ async def bookmark_question_to_notebook(
     "/notebook/{notebook_id}/questions",
     summary="Get All Bookmarked Questions in a Smart Notebook",
 )
-async def get_notebook_questions(
+def get_notebook_questions(
     notebook_id: str,
     user_id: str = Depends(resolve_acting_user),
     service: MarksEcosystemService = Depends(get_ecosystem_service),
@@ -569,7 +557,7 @@ async def get_error_notebook(
 )
 async def resolve_error_notebook_entry(
     error_id: str,
-    user_id: str = Depends(resolve_acting_user),
+    user_id: str = Depends(resolve_student_actor),
     service: MarksEcosystemService = Depends(get_ecosystem_service),
 ) -> Dict[str, Any]:
     return service.resolve_error(student_id=user_id, error_id=error_id)
@@ -581,7 +569,7 @@ async def resolve_error_notebook_entry(
     "/assignment/teacher/create",
     response_model=CreateAssignmentResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Create Homework Assignment with Shareable Join Code (SuperAdmin only; legacy path)",
+    summary="Create Homework Assignment with Shareable Join Code (SuperAdmin-only per approved GAP-015 policy)",
 )
 async def create_teacher_assignment(
     request: CreateAssignmentRequest,
@@ -597,11 +585,9 @@ async def create_teacher_assignment(
 )
 async def get_student_assignment(
     identifier: str,
-    authorization: Optional[str] = Header(default=None),
-    user_id: str = Depends(resolve_acting_user),
+    principal=Depends(get_verified_principal),
     service: MarksEcosystemService = Depends(get_ecosystem_service),
 ) -> Dict[str, Any]:
-    principal = _principal_from_authorization(authorization)
     linked = (
         sorted(_linked_child_ids(principal["uid"]))
         if principal["role"] == "parent"
@@ -622,7 +608,7 @@ async def get_student_assignment(
 async def submit_student_assignment(
     identifier: str,
     request: AssignmentSubmitRequest,
-    user_id: str = Depends(resolve_acting_user),
+    user_id: str = Depends(resolve_student_actor),
     service: MarksEcosystemService = Depends(get_ecosystem_service),
 ) -> Dict[str, Any]:
     return service.submit_assignment(
@@ -654,7 +640,7 @@ async def get_assignment_analytics(
 )
 async def update_daily_target(
     request: UpdateDailyGoalRequest,
-    user_id: str = Depends(resolve_acting_user),
+    user_id: str = Depends(resolve_student_actor),
     service: MarksEcosystemService = Depends(get_ecosystem_service),
 ) -> Dict[str, Any]:
     return service.update_daily_goal(
@@ -693,7 +679,7 @@ async def get_daily_dose(
 )
 async def submit_daily_dose(
     request: DailyDoseSubmitRequest,
-    user_id: str = Depends(resolve_acting_user),
+    user_id: str = Depends(resolve_student_actor),
     service: MarksEcosystemService = Depends(get_ecosystem_service),
 ) -> Dict[str, Any]:
     return service.submit_daily_dose(student_id=user_id, request=request)

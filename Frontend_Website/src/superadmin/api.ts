@@ -163,3 +163,77 @@ export async function updateSystemConfig(
   const res = await api.put('/api/superadmin/system-config', data);
   return res.data;
 }
+
+// 9. Monitoring (GAP-025) — live operational feeds.
+export interface MonitoringPageParams {
+  status?: string;
+  exam_type?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface MonitoringTestsResponse {
+  status: boolean;
+  total: number;
+  limit: number;
+  offset: number;
+  tests: any[];
+}
+
+export interface MonitoringSubmissionsResponse {
+  status: boolean;
+  total: number;
+  limit: number;
+  offset: number;
+  submissions: any[];
+}
+
+export interface MonitoringAnalyticsResponse {
+  status: boolean;
+  total: number;
+  limit: number;
+  offset: number;
+  reports: any[];
+}
+
+export interface MonitoringSchedulesResponse {
+  status: boolean;
+  total: number;
+  limit: number;
+  offset: number;
+  schedules: any[];
+}
+
+export async function getMonitoringTests(
+  params: MonitoringPageParams = {}
+): Promise<MonitoringTestsResponse> {
+  const res = await api.get<MonitoringTestsResponse>('/api/superadmin/tests', { params });
+  return res.data;
+}
+
+export async function getMonitoringSubmissions(
+  params: MonitoringPageParams = {}
+): Promise<MonitoringSubmissionsResponse> {
+  const res = await api.get<MonitoringSubmissionsResponse>('/api/superadmin/submissions', {
+    params,
+  });
+  return res.data;
+}
+
+export async function getMonitoringAnalytics(
+  params: MonitoringPageParams = {}
+): Promise<MonitoringAnalyticsResponse> {
+  const res = await api.get<MonitoringAnalyticsResponse>('/api/superadmin/analytics', {
+    params,
+  });
+  return res.data;
+}
+
+export async function getMonitoringSchedules(
+  params: MonitoringPageParams = {}
+): Promise<MonitoringSchedulesResponse> {
+  const res = await api.get<MonitoringSchedulesResponse>('/api/superadmin/schedules', {
+    params,
+  });
+  return res.data;
+}

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:eklavya_app/core/network/api_error.dart';
@@ -101,6 +101,7 @@ class FakeRazorpayGateway implements RazorpayGateway {
     required String currency,
     required String name,
     required String description,
+    String? keyId,
   }) async {
     lastOrderId = orderId;
     return outcome;
@@ -121,7 +122,7 @@ void main() {
       SecureSessionStorage(
           secureStorage: FakeSecureStorage(), preferences: prefs),
     );
-    await sessionManager.saveParentSession(Session(
+    await sessionManager.saveParentSession(const Session(
       token: 'jwt_parent',
       refreshToken: 'rf_parent',
       actorId: 'parent_123',

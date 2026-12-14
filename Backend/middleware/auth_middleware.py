@@ -17,6 +17,7 @@ Version: 1.0.0
 
 import logging
 import hashlib
+import os
 from typing import Optional, Callable, Dict, Any
 
 from fastapi import Request, Header, Depends, HTTPException, status
@@ -81,56 +82,61 @@ def extract_token(authorization: Optional[str]) -> str:
     return token
 
 
+def _token_session_state(token: str) -> Optional[bool]:
+    """Return True for revoked, False for active, None when no session exists."""
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    db = get_firestore_client()
+    sessions_ref = db.collection("sessions")
+
+    doc = sessions_ref.document(token_hash[:32]).get()
+    if doc.exists:
+        data = doc.to_dict() or {}
+        return bool(data.get("revoked", False))
+
+    docs = list(sessions_ref.where("token_hash", "==", token_hash).limit(1).stream())
+    if docs:
+        session_data = docs[0].to_dict() or {}
+        return bool(session_data.get("revoked", False))
+    return None
+
+
 def is_token_revoked(token: str) -> bool:
-    """
-    Check if a token has been revoked.
-    
-    Queries the sessions collection in Firestore to check if the
-    session associated with the token has been revoked.
-    
-    Args:
-        token: JWT token string
-    
-    Returns:
-        bool: True if token is revoked or session not found, False if active
-    
-    Example:
-        >>> revoked = is_token_revoked("eyJhbGci...")
-        >>> print(revoked)
-        False
-    """
+    """Fail closed on revocation-store errors and explicit revoked records."""
     try:
-        # Hash token for lookup
-        token_hash = hashlib.sha256(token.encode()).hexdigest()
-        
-        # Get Firestore client
-        db = get_firestore_client()
-        sessions_ref = db.collection("sessions")
-        
-        # 1. Direct document lookup by token_hash[:32] (primary key used by session registrar)
-        doc = sessions_ref.document(token_hash[:32]).get()
-        if doc.exists:
-            data = doc.to_dict() or {}
-            if data.get("revoked", False) is True:
-                logger.info("Token has been revoked (found via doc id)")
-                return True
-        
-        # 2. Query sessions collection by token_hash field
-        query = sessions_ref.where("token_hash", "==", token_hash).limit(1)
-        docs = list(query.stream())
-        
-        if docs:
-            session_data = docs[0].to_dict() or {}
-            is_revoked = session_data.get("revoked", False)
-            if is_revoked:
-                logger.info("Token has been revoked (found via query)")
-                return True
-        
-        return False
-    
+        state = _token_session_state(token)
     except Exception as e:
-        logger.warning(f"Error checking token revocation status: {e}. Defaulting to token active.")
-        return False
+        logger.warning(f"Token revocation check failed; treating token as revoked: {e}")
+        return True
+    return state is True
+
+
+def assert_token_not_revoked(token: str) -> None:
+    """Raise 401 when a token is revoked or session state cannot be verified."""
+    try:
+        state = _token_session_state(token)
+    except Exception as e:
+        logger.warning(f"Token revocation check failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unable to verify session. Please login again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if state is True:
+        logger.warning("Revoked token used")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token has been revoked. Please login again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if state is None and os.getenv("ENVIRONMENT", "development").strip().lower() == "production":
+        logger.warning("No active session record found for production access token")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="No active session was found. Please login again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 async def get_current_user(
@@ -198,14 +204,8 @@ async def get_current_user(
                 headers={"WWW-Authenticate": "Bearer"}
             )
         
-        # Check if token is revoked
-        if is_token_revoked(token):
-            logger.warning(f"Revoked token used by {user_type}: {user_id}")
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Token has been revoked. Please login again.",
-                headers={"WWW-Authenticate": "Bearer"}
-            )
+        # Check if token is revoked; storage failures fail closed.
+        assert_token_not_revoked(token)
         
         logger.info(f"User authenticated successfully: {user_type} {user_id}")
         
@@ -282,13 +282,7 @@ async def get_current_superadmin(
             headers={"WWW-Authenticate": "Bearer"}
         )
     
-    if is_token_revoked(token):
-        logger.warning("Revoked token used for SuperAdmin endpoint")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token has been revoked. Please login again.",
-            headers={"WWW-Authenticate": "Bearer"}
-        )
+    assert_token_not_revoked(token)
     
     # Strictly enforce superadmin role
     user_role = payload.get("role")

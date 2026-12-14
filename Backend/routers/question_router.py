@@ -391,39 +391,38 @@ async def get_questions_by_topic(
                 detail="Database service unavailable"
             )
         
-        # Build Firestore query
-        query = db.collection(QUESTIONS_COLLECTION).where("topic", "==", topic)
-        
-        # Apply filters
-        if exam_type:
-            query = query.where("exam_type", "==", exam_type)
-        
-        if difficulty:
-            query = query.where("difficulty", "==", difficulty)
-        
+        # Build Firestore query. Single-equality query only: multi-field
+        # equality + order_by combinations require composite indexes in real
+        # Firestore, so remaining filters and sorting run client-side.
+        base_query = db.collection(QUESTIONS_COLLECTION).where("topic", "==", topic)
+
+        def _matches(data: dict) -> bool:
+            if exam_type and data.get("exam_type") != exam_type:
+                return False
+            if difficulty and data.get("difficulty") != difficulty:
+                return False
+            return True
+
+        matched = [
+            doc for doc in base_query.stream() if _matches(doc.to_dict() or {})
+        ]
+
         # Apply sorting
+        reverse = sort_order == "desc"
         if sort_by == "created_at":
-            query = query.order_by(
-                "created_at",
-                direction=firestore.Query.DESCENDING if sort_order == "desc" else firestore.Query.ASCENDING
-            )
+            matched.sort(key=lambda d: str((d.to_dict() or {}).get("created_at") or ""), reverse=reverse)
         elif sort_by == "quality_score":
-            query = query.order_by(
-                "metadata.validation_score",
-                direction=firestore.Query.DESCENDING if sort_order == "desc" else firestore.Query.ASCENDING
+            matched.sort(
+                key=lambda d: float(((d.to_dict() or {}).get("metadata") or {}).get("validation_score") or 0),
+                reverse=reverse,
             )
-        
-        # Get total count (for pagination metadata)
-        all_docs = query.stream()
-        total_count = sum(1 for _ in all_docs)
-        
-        # Apply pagination
-        query = query.offset(offset).limit(limit)
-        
-        # Execute query
-        docs = query.stream()
-        
-        # Convert to Question objects
+
+        # Total count (for pagination metadata)
+        total_count = len(matched)
+
+        # Apply pagination and convert to Question objects
+        docs = matched[offset:offset + limit]
+
         questions = []
         quality_scores = []
         topics_covered = set()
@@ -647,52 +646,56 @@ async def search_questions(
                 detail="Database service unavailable"
             )
         
-        # Build Firestore query
+        # Single-equality query only: chained equality filters require
+        # composite indexes the service account cannot create. Use the most
+        # selective filter for Firestore and apply the rest in memory, then
+        # paginate after filtering so offset/limit semantics are unchanged.
+        equality_field = None
+        equality_value = None
+        memory_filters: Dict[str, str] = {}
+        for field in ("topic", "exam_type", "subject", "difficulty", "question_type"):
+            value = getattr(filters, field)
+            if not value:
+                continue
+            if equality_field is None:
+                equality_field, equality_value = field, value
+            else:
+                memory_filters[field] = value
+
         query = db.collection(QUESTIONS_COLLECTION)
-        
-        # Apply filters
-        if filters.exam_type:
-            query = query.where("exam_type", "==", filters.exam_type)
-        
-        if filters.subject:
-            query = query.where("subject", "==", filters.subject)
-        
-        if filters.topic:
-            query = query.where("topic", "==", filters.topic)
-        
-        if filters.difficulty:
-            query = query.where("difficulty", "==", filters.difficulty)
-        
-        if filters.question_type:
-            query = query.where("question_type", "==", filters.question_type)
-        
-        # Quality score filtering (need to fetch all and filter in-memory for now)
-        # Firestore doesn't support filtering on nested fields easily
-        
-        # Apply pagination
-        query = query.offset(offset).limit(limit)
-        
+        if equality_field:
+            query = query.where(equality_field, "==", equality_value)
+
         # Execute query
         docs = query.stream()
-        
+
         # Convert to Question objects and filter by quality
         questions = []
         quality_scores = []
         topics_covered = set()
-        
+
         for doc in docs:
             question_data = doc.to_dict()
             question_data['id'] = doc.id
+
+            # In-memory filters (fields not used as the Firestore equality)
+            if any(question_data.get(field) != value for field, value in memory_filters.items()):
+                continue
+
             question = Question.from_dict(question_data)
-            
+
             # Apply quality score filter
             if filters.min_quality_score:
                 if question.metadata.validation_score < filters.min_quality_score:
                     continue
-            
+
             questions.append(question)
             quality_scores.append(question.metadata.validation_score)
             topics_covered.add(question.topic)
+
+        # Paginate after in-memory filtering
+        questions = questions[offset:offset + limit]
+        quality_scores = quality_scores[offset:offset + limit]
         
         # Calculate statistics
         avg_quality = sum(quality_scores) / len(quality_scores) if quality_scores else 0.0
@@ -805,19 +808,14 @@ async def get_question_stats(
                 detail="Database service unavailable"
             )
         
-        # Build base query
+        # Single-equality query only (composite indexes unavailable): filter
+        # exam_type in Firestore, subject in memory.
         query = db.collection(QUESTIONS_COLLECTION)
-        
-        # Apply filters
         if exam_type:
             query = query.where("exam_type", "==", exam_type)
-        
-        if subject:
-            query = query.where("subject", "==", subject)
-        
-        # Execute query
+
         docs = query.stream()
-        
+
         # Collect statistics
         total_questions = 0
         by_topic = defaultdict(int)
@@ -825,9 +823,11 @@ async def get_question_stats(
         by_exam_type = defaultdict(int)
         by_subject = defaultdict(int)
         quality_scores = []
-        
+
         for doc in docs:
             data = doc.to_dict()
+            if subject and data.get("subject") != subject:
+                continue
             total_questions += 1
             
             # Count by topic

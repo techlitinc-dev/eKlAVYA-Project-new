@@ -38,8 +38,11 @@ class MentorChatMessage {
   final String? meta;
 }
 
+/// Phase of the Hermes mentor mastery quiz.
+enum MasteryQuizPhase { idle, running, graded }
+
 /// State for the Hermes mentor screen (task.md 11.3).
-@immutable
+
 class MentorState {
   const MentorState({
     this.topics = const [],
@@ -62,9 +65,13 @@ class MentorState {
     this.sseBuffer = '',
     this.sseStreaming = false,
     this.sseError,
-    // Mastery quiz
-    this.quizScorePct = 85,
+    // Mastery quiz (GAP-016: server-graded)
+    this.quizPhase = MasteryQuizPhase.idle,
+    this.quizAttemptId,
+    this.quizQuestions = const [],
+    this.quizAnswers = const {},
     this.quizSubmitting = false,
+    this.quizGraded,
     this.quizResult,
     this.quizError,
   });
@@ -91,8 +98,12 @@ class MentorState {
   final bool sseStreaming;
   final String? sseError;
 
-  final double quizScorePct;
+  final MasteryQuizPhase quizPhase;
+  final String? quizAttemptId;
+  final List<MasteryQuizQuestionDto> quizQuestions;
+  final Map<String, String?> quizAnswers;
   final bool quizSubmitting;
+  final MasteryQuizSubmitResponseDto? quizGraded;
   final MentorQuizResultDto? quizResult;
   final String? quizError;
 
@@ -129,8 +140,12 @@ class MentorState {
     String? sseBuffer,
     bool? sseStreaming,
     String? Function()? sseError,
-    double? quizScorePct,
+    MasteryQuizPhase? quizPhase,
+    String? Function()? quizAttemptId,
+    List<MasteryQuizQuestionDto>? quizQuestions,
+    Map<String, String?>? quizAnswers,
     bool? quizSubmitting,
+    MasteryQuizSubmitResponseDto? Function()? quizGraded,
     MentorQuizResultDto? Function()? quizResult,
     String? Function()? quizError,
   }) {
@@ -157,8 +172,12 @@ class MentorState {
       sseBuffer: sseBuffer ?? this.sseBuffer,
       sseStreaming: sseStreaming ?? this.sseStreaming,
       sseError: sseError != null ? sseError() : this.sseError,
-      quizScorePct: quizScorePct ?? this.quizScorePct,
+      quizPhase: quizPhase ?? this.quizPhase,
+      quizAttemptId: quizAttemptId != null ? quizAttemptId() : this.quizAttemptId,
+      quizQuestions: quizQuestions ?? this.quizQuestions,
+      quizAnswers: quizAnswers ?? this.quizAnswers,
       quizSubmitting: quizSubmitting ?? this.quizSubmitting,
+      quizGraded: quizGraded != null ? quizGraded() : this.quizGraded,
       quizResult: quizResult != null ? quizResult() : this.quizResult,
       quizError: quizError != null ? quizError() : this.quizError,
     );
@@ -324,23 +343,59 @@ class MentorController extends StateNotifier<MentorState> {
 
   // ── Mastery quiz (task.md 11.6) ─────────────────────────────────────────
 
-  void onQuizScoreChanged(double scorePct) =>
-      state = state.copyWith(quizScorePct: scorePct);
+  // GAP-016: server-graded mastery quiz. The backend issues real questions,
+  // grades the answers, and derives the score — client-computed scores are
+  // no longer accepted.
+  void selectQuizAnswer(String questionId, String? optionKey) {
+    state = state.copyWith(
+      quizAnswers: {...state.quizAnswers, questionId: optionKey},
+    );
+  }
 
-  Future<void> submitQuiz() async {
+  Future<void> startQuiz() async {
     final topic = state.selectedTopic;
     if (topic == null || state.quizSubmitting) return;
-    state = state.copyWith(quizSubmitting: true, quizError: () => null);
-    final result = await _repository.submitQuizAttempt(MentorQuizAttemptRequest(
+    state = state.copyWith(
+      quizSubmitting: true,
+      quizError: () => null,
+      quizGraded: () => null,
+    );
+    final result = await _repository.issueMasteryQuiz(
       microTopicId: topic.microTopicId,
-      scorePct: state.quizScorePct,
-      totalQuestions: 5,
-    ));
+      count: 5,
+    );
     switch (result) {
       case ApiSuccess(:final data):
         state = state.copyWith(
           quizSubmitting: false,
-          quizResult: () => data,
+          quizPhase: MasteryQuizPhase.running,
+          quizAttemptId: () => data.attemptId,
+          quizQuestions: data.questions,
+          quizAnswers: const {},
+        );
+      case ApiFailure(:final error):
+        state = state.copyWith(
+          quizSubmitting: false,
+          quizError: () => error.message,
+        );
+    }
+  }
+
+  Future<void> submitQuizAnswers() async {
+    final attemptId = state.quizAttemptId;
+    if (attemptId == null || state.quizSubmitting) return;
+    state = state.copyWith(quizSubmitting: true, quizError: () => null);
+    final result = await _repository.submitMasteryQuiz(
+      attemptId: attemptId,
+      answers: state.quizAnswers,
+    );
+    switch (result) {
+      case ApiSuccess(:final data):
+        state = state.copyWith(
+          quizSubmitting: false,
+          quizPhase: MasteryQuizPhase.graded,
+          quizAttemptId: () => null,
+          quizGraded: () => data,
         );
         // Refresh the topic tree so the new state renders immediately.
         await loadTopics();

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/design_system/components/error_state.dart';
@@ -550,7 +550,7 @@ class _QuizTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final topic = state.selectedTopic;
-    final result = state.quizResult;
+    final result = state.quizResult; // legacy DTO retained for API stability
     return ListView(
       padding: const EdgeInsets.all(EklavyaSpacing.space4),
       children: [
@@ -563,49 +563,111 @@ class _QuizTab extends ConsumerWidget {
         ),
         const SizedBox(height: EklavyaSpacing.space2),
         Text(
-          'Attempt a 5-question self-assessment on "${topic?.name ?? 'the selected topic'}", then submit your score. Passing twice (≥70%) transitions the node to MASTERED; three failures lock a Concept Wall.',
+          'Answer 5 real questions on "${topic?.name ?? 'the selected topic'}". The server grades your answers and derives the score — passing twice (≥70%) transitions the node to MASTERED; three failures lock a Concept Wall.',
           style: EklavyaTypography.bodySmall
               .copyWith(color: EklavyaColors.textSecondary),
         ),
         const SizedBox(height: EklavyaSpacing.space4),
-        GlassCard(
-          child: Column(
-            children: [
-              Text(
-                'Your score: ${state.quizScorePct.round()}%',
-                style: EklavyaTypography.h2.copyWith(
-                  color: EklavyaColors.primaryVariant,
-                  fontWeight: FontWeight.bold,
-                ),
+        // GAP-016: server-graded quiz — questions come from the backend and
+        // the score is derived server-side (no self-reported slider).
+        if (state.quizPhase == MasteryQuizPhase.running) ...[
+          for (final q in state.quizQuestions) ...[
+            GlassCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    q.type,
+                    style: EklavyaTypography.caption
+                        .copyWith(color: EklavyaColors.primaryVariant),
+                  ),
+                  const SizedBox(height: EklavyaSpacing.space1),
+                  Text(
+                    q.statementHtml.replaceAll(RegExp(r'<[^>]*>'), ''),
+                    style: EklavyaTypography.body,
+                  ),
+                  const SizedBox(height: EklavyaSpacing.space2),
+                  for (final opt in q.options) ...[
+                    RadioGroup<String>(
+                      groupValue: state.quizAnswers[q.questionId],
+                      onChanged: (v) =>
+                          controller.selectQuizAnswer(q.questionId, v),
+                      child: RadioListTile<String>(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: opt['key']?.toString() ?? '',
+                        title: Text(
+                          '${opt['key']}. ${(opt['html'] ?? '').toString().replaceAll(RegExp(r'<[^>]*>'), '')}',
+                          style: EklavyaTypography.bodySmall,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
-              Slider.adaptive(
-                value: state.quizScorePct,
-                min: 0,
-                max: 100,
-                divisions: 20,
-                onChanged: controller.onQuizScoreChanged,
-              ),
-            ],
+            ),
+            const SizedBox(height: EklavyaSpacing.space2),
+          ],
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed:
+                  state.quizSubmitting ? null : controller.submitQuizAnswers,
+              icon: const Icon(Icons.fact_check_outlined),
+              label: Text(state.quizSubmitting
+                  ? 'Grading on the server…'
+                  : 'Submit answers for grading'),
+            ),
           ),
-        ),
-        const SizedBox(height: EklavyaSpacing.space3),
+          const SizedBox(height: EklavyaSpacing.space3),
+        ] else if (state.quizPhase == MasteryQuizPhase.graded &&
+            state.quizGraded != null) ...[
+          GlassCard(
+            child: Column(
+              children: [
+                Text(
+                  'Server-graded score: ${state.quizGraded!.scorePct}%',
+                  style: EklavyaTypography.h2.copyWith(
+                    color: state.quizGraded!.passed
+                        ? EklavyaColors.success
+                        : EklavyaColors.warning,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  '${state.quizGraded!.correct}/${state.quizGraded!.totalQuestions} correct — state: ${state.quizGraded!.state}',
+                  style: EklavyaTypography.bodySmall
+                      .copyWith(color: EklavyaColors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: EklavyaSpacing.space3),
+        ] else ...[
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed:
+                  (topic == null || state.quizSubmitting) ? null : controller.startQuiz,
+              icon: const Icon(Icons.quiz_outlined),
+              label: const Text('Start 5-question mastery quiz'),
+            ),
+          ),
+          const SizedBox(height: EklavyaSpacing.space3),
+        ],
         if (state.quizError != null)
           Padding(
             padding: const EdgeInsets.only(bottom: EklavyaSpacing.space2),
             child: ErrorState(
               title: 'Quiz attempt failed',
               message: state.quizError!,
-              onRetry: controller.submitQuiz,
+              onRetry: state.quizPhase == MasteryQuizPhase.running
+                  ? controller.submitQuizAnswers
+                  : controller.startQuiz,
             ),
           ),
-        GlassButton(
-          text: 'Submit Mastery Attempt',
-          variant: GlassButtonVariant.primary,
-          icon: Icons.fact_check_rounded,
-          isLoading: state.quizSubmitting,
-          onPressed:
-              topic == null || state.quizSubmitting ? null : controller.submitQuiz,
-        ),
+        // GAP-016: the old client-score submission button is gone — grading
+        // flows through startQuiz → submitQuizAnswers above.
         if (result != null) ...[
           const SizedBox(height: EklavyaSpacing.space4),
           GlassCard(

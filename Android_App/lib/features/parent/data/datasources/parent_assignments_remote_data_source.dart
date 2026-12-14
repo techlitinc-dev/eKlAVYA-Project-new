@@ -2,6 +2,10 @@ import 'package:dio/dio.dart';
 
 /// DTOs + remote data source for parent homework assignments (Phase 17 /
 /// FR-J8). Contracts verified live in Phase 05/06.
+///
+/// GAP-015 (Phase 3): assignment CREATION is SuperAdmin-only by approved
+/// policy — the parent create path and its DTO were removed; parents view
+/// role-scoped submissions and classroom analytics instead.
 
 int _toInt(dynamic v) {
   if (v is int) return v;
@@ -14,38 +18,6 @@ double _toDouble(dynamic v) {
   if (v is num) return v.toDouble();
   if (v is String) return double.tryParse(v) ?? 0;
   return 0;
-}
-
-/// Result of POST `/api/assignment/teacher/create`.
-class AssignmentCreatedDto {
-  const AssignmentCreatedDto({
-    required this.assignmentId,
-    required this.joinCode,
-    required this.shareUrl,
-    required this.title,
-    required this.questionCount,
-    required this.timeLimitMinutes,
-    required this.dueDate,
-  });
-
-  final String assignmentId;
-  final String joinCode;
-  final String shareUrl;
-  final String title;
-  final int questionCount;
-  final int timeLimitMinutes;
-  final String dueDate;
-
-  factory AssignmentCreatedDto.fromJson(Map<String, dynamic> json) =>
-      AssignmentCreatedDto(
-        assignmentId: json['assignmentId']?.toString() ?? '',
-        joinCode: json['joinCode']?.toString() ?? '',
-        shareUrl: json['shareUrl']?.toString() ?? '',
-        title: json['title']?.toString() ?? '',
-        questionCount: _toInt(json['questionCount']),
-        timeLimitMinutes: _toInt(json['timeLimitMinutes']),
-        dueDate: json['dueDate']?.toString() ?? '',
-      );
 }
 
 class QuestionErrorRateDto {
@@ -145,17 +117,9 @@ class ClassroomAnalyticsDto {
       );
 }
 
-/// Remote data source for parent homework management.
+/// Remote data source for parent homework management (viewing only — see
+/// GAP-015: creation is SuperAdmin-only).
 abstract interface class ParentAssignmentsRemoteDataSource {
-  /// POST `/api/assignment/teacher/create`
-  Future<AssignmentCreatedDto> createAssignment({
-    required String title,
-    required String subjectId,
-    required List<String> questionIds,
-    required String dueDate,
-    required int timeLimitMinutes,
-  });
-
   /// GET `/api/assignment/student/id/{code}/analysis`
   Future<ClassroomAnalyticsDto> getAnalysis(String code);
 }
@@ -165,27 +129,6 @@ class ParentAssignmentsRemoteDataSourceImpl
   ParentAssignmentsRemoteDataSourceImpl({required Dio dio}) : _dio = dio;
 
   final Dio _dio;
-
-  @override
-  Future<AssignmentCreatedDto> createAssignment({
-    required String title,
-    required String subjectId,
-    required List<String> questionIds,
-    required String dueDate,
-    required int timeLimitMinutes,
-  }) async {
-    final response = await _dio.post<Map<String, dynamic>>(
-      '/api/assignment/teacher/create',
-      data: {
-        'title': title,
-        'subjectId': subjectId,
-        'questionIds': questionIds,
-        'dueDate': dueDate,
-        'timeLimitMinutes': timeLimitMinutes,
-      },
-    );
-    return AssignmentCreatedDto.fromJson(response.data ?? const {});
-  }
 
   @override
   Future<ClassroomAnalyticsDto> getAnalysis(String code) async {

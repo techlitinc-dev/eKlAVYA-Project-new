@@ -24,6 +24,7 @@ from typing import List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from middleware.auth_middleware import get_current_user
+from middleware.testing_auth import get_verified_principal
 from models.hermes_models import (
     GamificationState,
     GenerateSummaryRequest,
@@ -32,6 +33,10 @@ from models.hermes_models import (
     HermesMessage,
     HermesProgress,
     HermesSessionInfo,
+    MasteryQuizIssueRequest,
+    MasteryQuizIssueResponse,
+    MasteryQuizSubmitRequest,
+    MasteryQuizSubmitResponse,
     MicroTopicItem,
     ParentOverview,
     ParentWeeklyReport,
@@ -44,6 +49,7 @@ from models.hermes_models import (
 )
 from services.feature_gating_service import FeatureGatingService
 from services.hermes_agent_service import HermesAgentService
+from services.ai_contract import AIProviderUnavailableError
 from services.hermes_gamification_service import HermesGamificationService
 from services.hermes_insights_service import HermesInsightsService
 from services.hermes_summary_service import HermesSummaryService
@@ -119,15 +125,12 @@ def resolve_child_access(user_id: str, child_id_param: Optional[str]) -> Tuple[s
         return user_id, "student"
     parent_doc = db.collection("parents").document(user_id).get()
     if not parent_doc.exists:
-        if user_id in ("admin@eklavya.ai", "superadmin_demo"):
-            return child_id_param or "child_demo_aarav", "parent"
+        # GAP-017/049: no demo identity substitution — unknown users are denied.
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unknown user")
     if not child_id_param:
         children_docs = list(db.collection("children").where("parent_id", "==", user_id).stream())
         if children_docs:
             child_id_param = children_docs[0].id
-        elif user_id in ("parent_demo_eklavya", "parent_demo_rajesh"):
-            child_id_param = "child_demo_aarav"
         else:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -135,8 +138,6 @@ def resolve_child_access(user_id: str, child_id_param: Optional[str]) -> Tuple[s
             )
     child_doc = db.collection("children").document(child_id_param).get()
     if not child_doc.exists or (child_doc.to_dict() or {}).get("parent_id") != user_id:
-        if user_id in ("parent_demo_eklavya", "parent_demo_rajesh") and child_id_param == "child_demo_aarav":
-            return child_id_param, "parent"
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have access to this child",
@@ -169,13 +170,20 @@ async def chat(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only the student can chat with the mentor",
         )
-    return await service.chat(
-        child_id=resolved_child_id,
-        message=request.message,
-        session_id=request.session_id,
-        micro_topic_id=request.micro_topic_id,
-        language_override=request.language,
-    )
+    try:
+        return await service.chat(
+            child_id=resolved_child_id,
+            message=request.message,
+            session_id=request.session_id,
+            micro_topic_id=request.micro_topic_id,
+            language_override=request.language,
+        )
+    except AIProviderUnavailableError as exc:
+        # GAP-017: honest typed failure — no fabricated assistant content.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        )
 
 
 @router.get(
@@ -227,8 +235,14 @@ def end_session(
 @router.post(
     "/quiz/attempt",
     response_model=QuizAttemptResult,
-    summary="Record a quiz attempt and update Micro-State",
-    description="Drives UNTOUCHED -> LEARNING -> MASTERED and the Concept Wall.",
+    deprecated=True,
+    summary="Record a quiz attempt (DEPRECATED — client-computed scores are not accepted)",
+    description="""
+    **Deprecated (GAP-016).** Mastery state can no longer change from a
+    client-computed score. Use `POST /api/hermes/quiz/issue` to obtain a
+    server-graded question set and `POST /api/hermes/quiz/submit` to grade
+    it. This endpoint returns HTTP 410 Gone.
+    """,
 )
 def record_quiz_attempt(
     request: QuizAttemptRequest,
@@ -236,12 +250,51 @@ def record_quiz_attempt(
     current_user: str = Depends(get_current_user),
     service: MicroTopicService = Depends(get_topic_service),
 ):
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Client-computed mastery scores are not accepted. Use POST /api/hermes/quiz/issue then POST /api/hermes/quiz/submit.",
+    )
+
+
+@router.post(
+    "/quiz/issue",
+    response_model=MasteryQuizIssueResponse,
+    summary="Issue a server-graded mastery quiz",
+    description="Samples published questions for the micro-topic and returns them without answers (GAP-016).",
+)
+def issue_mastery_quiz(
+    request: MasteryQuizIssueRequest,
+    child_id: Optional[str] = Query(default=None),
+    current_user: str = Depends(get_current_user),
+):
+    from services import mastery_quiz_service
+
     resolved_child_id, _ = resolve_child_access(current_user, child_id)
-    return service.record_quiz_attempt(
+    return mastery_quiz_service.issue_quiz(
         child_id=resolved_child_id,
         micro_topic_id=request.micro_topic_id,
-        score_pct=request.score_pct,
-        total_questions=request.total_questions,
+        count=request.count,
+    )
+
+
+@router.post(
+    "/quiz/submit",
+    response_model=MasteryQuizSubmitResponse,
+    summary="Submit answers for server grading",
+    description="Grades the attempt server-side, derives score_pct, and applies the idempotent state transition (GAP-016).",
+)
+def submit_mastery_quiz(
+    request: MasteryQuizSubmitRequest,
+    child_id: Optional[str] = Query(default=None),
+    current_user: str = Depends(get_current_user),
+):
+    from services import mastery_quiz_service
+
+    resolved_child_id, _ = resolve_child_access(current_user, child_id)
+    return mastery_quiz_service.submit_quiz(
+        child_id=resolved_child_id,
+        attempt_id=request.attempt_id,
+        answers=[a.model_dump() for a in request.answers],
     )
 
 
@@ -280,9 +333,14 @@ def get_progress(
 )
 def seed_topics(
     force: bool = Query(default=False),
-    current_user: str = Depends(get_current_user),
+    principal=Depends(get_verified_principal),
     service: MicroTopicService = Depends(get_topic_service),
 ):
+    if principal.get("role") not in ("parent", "superadmin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only parent or SuperAdmin accounts may seed syllabus topics.",
+        )
     return service.seed_micro_topics(force=force)
 
 

@@ -76,6 +76,10 @@ from utils.schedule_context_builder import build_complete_context
 from utils.schedule_parser import parse_schedule_json
 from utils.firebase_config import get_firestore_client
 
+# Rolling-plan window: both the Gemini path and the deterministic fallback
+# generate at most this many days per request.
+PLAN_WINDOW_DAYS = 14
+
 # Configure logging
 logger = logging.getLogger(__name__)
 
@@ -107,6 +111,16 @@ class StudentNotFoundError(ScheduleServiceError):
 
 class ScheduleGenerationError(ScheduleServiceError):
     """Exception raised when schedule generation fails."""
+    pass
+
+
+class SchedulerAIUnavailableError(ScheduleServiceError):
+    """Raised when generation is requested without a configured AI provider.
+
+    Read-only schedule endpoints work without any AI configuration (GAP-038);
+    only generation/regeneration requires credentials, and a missing key is a
+    documented 503 — never a silent synthesized schedule.
+    """
     pass
 
 
@@ -361,14 +375,35 @@ class ScheduleService:
             gemini_api_key: Optional Google API key for Gemini
         """
         logger.info("Initializing ScheduleService")
-        
-        # Initialize Gemini service
-        self.gemini_service = GeminiSchedulerService(api_key=gemini_api_key)
-        
+
+        # Lazily initialize the AI adapter so read-only schedule endpoints do
+        # not require provider credentials or perform provider setup.
+        self._gemini_api_key = gemini_api_key
+        self._gemini_service = None
+
         # Priority calculator will be initialized per request based on exam type
         self.priority_calculator = None
-        
+
         logger.info("ScheduleService initialized successfully")
+
+    @property
+    def gemini_service(self) -> GeminiSchedulerService:
+        if self._gemini_service is None:
+            self._gemini_service = GeminiSchedulerService(api_key=self._gemini_api_key)
+        return self._gemini_service
+
+    def _require_ai_configuration(self) -> None:
+        """Fail generation honestly when no AI provider key is configured.
+
+        GAP-038: reads must work with AI disabled; generation must return a
+        documented 503 instead of a silently synthesized schedule.
+        """
+        import os as _os
+        if not (self._gemini_api_key or _os.getenv("GOOGLE_API_KEY")):
+            raise SchedulerAIUnavailableError(
+                "Schedule generation requires a configured AI provider. "
+                "Set the GOOGLE_API_KEY environment variable."
+            )
     
     def validate_schedule_request(
         self,
@@ -464,6 +499,11 @@ class ScheduleService:
             f"Starting schedule generation for student {request.student_id}, "
             f"exam: {request.exam_type}, date: {request.exam_date}"
         )
+
+        # GAP-038 preflight: generation requires a configured AI provider. A
+        # missing key is a documented 503, not a silently synthesized schedule.
+        self._require_ai_configuration()
+
         
         start_time = datetime.now()
         
@@ -551,13 +591,26 @@ class ScheduleService:
                 logger.warning(f"Schedule may not be feasible: {deficit}h deficit")
                 logger.warning(f"Recommendations: {recommendations}")
             
+            # The plan is a rolling window: at most PLAN_WINDOW_DAYS days are
+            # produced per generation (the deterministic fallback uses the
+            # same cap below). Asking the model to emit the entire exam
+            # horizon (frequently 100+ days) in a single response reliably
+            # failed validation — its metadata total_days never matched the
+            # handful of days actually generated.
+            plan_window_days = min(available_days, PLAN_WINDOW_DAYS)
+            plan_window_hours = calculate_total_study_hours(
+                plan_window_days,
+                request.daily_study_hours,
+                apply_buffer=True
+            )
+
             constraints = {
-                "total_days": available_days,
+                "total_days": plan_window_days,
                 "daily_hours": request.daily_study_hours,
-                "total_hours": total_hours,
-                "revision_days": revision_days,
-                "practice_test_days": practice_test_days,
-                "buffer_days": buffer_days,
+                "total_hours": plan_window_hours,
+                "revision_days": calculate_revision_days(plan_window_days),
+                "practice_test_days": calculate_practice_test_days(plan_window_days),
+                "buffer_days": calculate_buffer_days(plan_window_days),
                 "must_cover_critical": True,
                 "balance_subjects": True
             }
@@ -681,7 +734,7 @@ class ScheduleService:
         """
         from datetime import timezone
         today = date.today()
-        total_days = min(constraints.get("total_days", 14), 14)
+        total_days = min(constraints.get("total_days", PLAN_WINDOW_DAYS), PLAN_WINDOW_DAYS)
         daily_study_hours = float(request.daily_study_hours)
         exam_date = request.exam_date
         schedule_id = f"schedule_{request.student_id}_{int(datetime.now().timestamp())}"
@@ -873,21 +926,22 @@ class ScheduleService:
         
         try:
             db = get_firestore_client()
+            # Single-equality query only: composite where+order_by combinations
+            # require custom indexes in real Firestore. Status filtering and
+            # newest-first sorting happen client-side below (result sets per
+            # student are small, and the sort is applied there anyway).
             query = db.collection(SCHEDULES_COLLECTION).where(
                 "student_id", "==", student_id
             )
-            
-            if status_filter:
-                query = query.where("status", "==", status_filter)
-            
-            # Order by generated_date (newest first)
-            query = query.order_by("generated_date", direction=firestore.Query.DESCENDING)
-            
+
             docs = query.stream()
-            
+
             schedules = []
             for doc in docs:
                 schedule_data = doc.to_dict()
+
+                if status_filter and schedule_data.get("status") != status_filter:
+                    continue
                 
                 # Parse dates
                 if "exam_date" in schedule_data and isinstance(schedule_data["exam_date"], str):

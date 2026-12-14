@@ -50,7 +50,7 @@ export function DataTable<T extends Record<string, any>>({
 
   return (
     <div className={`w-full flex flex-col gap-3 ${className}`}>
-      <div className="w-full overflow-x-auto rounded-2xl glass border border-white/25">
+      <div className="w-full overflow-x-auto rounded-2xl glass border border-white/25" role="region" aria-label={caption || 'Data table'} tabIndex={0}>
         <table className="w-full text-left text-sm border-collapse">
           {caption && <caption className="sr-only">{caption}</caption>}
 

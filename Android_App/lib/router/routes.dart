@@ -110,7 +110,9 @@ abstract final class AppRoutes {
   static const String parentSubscription = '/parent/subscription';
   static const String parentHomeworkBuilder = '/parent/homework-builder';
   static const String parentClassroomAnalytics = '/parent/classroom-analytics';
-  static const String dayDetail = '/schedule/day/:dayNumber';
+  // GAP-033: the schedule id is part of the day deep link so the page can
+  // reload real data when navigation `extra` is absent (refresh / cold open).
+  static const String dayDetail = '/schedule/day/:scheduleId/:dayNumber';
   static const String scheduleHistory = '/parent/schedule/history/:childId';
 
   /// Helper to construct parameterised test AI processing path.
@@ -168,8 +170,10 @@ abstract final class AppRoutes {
   /// Helper to construct parent schedule viewer path for a child.
   static String parentSchedulePath(String childId) => '/parent/schedule/$childId';
 
-  /// Helper to construct schedule day detail path.
-  static String dayDetailPath(int dayNumber) => '/schedule/day/$dayNumber';
+  /// Helper to construct schedule day detail path (GAP-033: includes the
+  /// schedule id so deep links reload from the backend).
+  static String dayDetailPath(String scheduleId, int dayNumber) =>
+      '/schedule/day/$scheduleId/$dayNumber';
 
   /// Helper to construct schedule history path for a child.
   static String scheduleHistoryPath(String childId) => '/parent/schedule/history/$childId';

@@ -1,6 +1,8 @@
 # Phase 09 — Test Taking & Submission Summary
 
-**Status:** Completed & Fully Verified  
+> **HISTORICAL SNAPSHOT (2026-11-17):** Phase-scoped verification at that date; not current cross-portal release verification. Current baseline: [`GAP.md`](../../GAP.md).
+
+**Status (2026-11-17 snapshot):** Completed & Verified for that phase  
 **Date:** 2026-11-17  
 **Branch:** main  
 **Flutter SDK:** Flutter 3.x (Dart 3.x)  

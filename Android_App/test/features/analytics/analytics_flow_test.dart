@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -342,7 +342,10 @@ void main() {
 
     // 2. Tap Continue to Analytics
     await tester.tap(find.text('Continue to Analytics'));
+    // GAP-034: build the pushed route and observe its initial Pending frame
+    // before the processing controller advances its state.
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
 
     // 3. Status page loads and triggers processing
     expect(find.text('Analyzing your performance'), findsOneWidget);

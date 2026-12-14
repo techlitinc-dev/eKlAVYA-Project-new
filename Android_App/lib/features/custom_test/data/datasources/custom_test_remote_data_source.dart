@@ -80,11 +80,11 @@ class CustomTestRemoteDataSourceImpl implements CustomTestRemoteDataSource {
       '/api/custom-test/generate',
       data: {
         'examId': examId,
-        if (title != null) 'title': title,
+        'title': ?title,
         'subjectIds': subjectIds,
         'chapterAllocations': [for (final a in chapterAllocations) a.toJson()],
         'durationMinutes': durationMinutes,
-        if (difficulty != null) 'difficulty': difficulty,
+        'difficulty': ?difficulty,
       },
     );
     return CtgGeneratedTestDto.fromJson(response.data ?? const {});

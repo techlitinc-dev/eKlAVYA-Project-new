@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useStudentIdentity } from '../../context/useStudentIdentity';
 import { childAnalyticsRepository } from '../../services/analyticsRepository';
 import { AnalyticsReport } from '../../types/analytics';
 import { AnalyticsReportViewer } from '../../components/analytics/AnalyticsReportViewer';
 import { GlassCard } from '../../components/glass/GlassCard';
 import { GlassButton } from '../../components/glass/GlassButton';
+import { FEATURE_NAMES } from '../../lib/featureNames';
 import {
   Award,
   Calendar,
@@ -27,8 +29,10 @@ export const ChildResultsPage: React.FC = () => {
   const navigate = useNavigate();
   const { session, user } = useAuth();
 
-  // Child ID from session or fallback
-  const studentId = session?.studentId || session?.userId || 'child_demo_aarav';
+  // GAP-029: never fall back to a demo identity — null until a real student
+  // session exists; the history view below is gated on it. (Detail view
+  // fetches by analytics ID with token auth and needs no studentId.)
+  const studentId = useStudentIdentity();
 
   // Mode: detail if analyticsId is present in URL, otherwise history
   const isDetailMode = Boolean(analyticsId);
@@ -107,7 +111,7 @@ export const ChildResultsPage: React.FC = () => {
 
   // Load history list when in history mode
   useEffect(() => {
-    if (isDetailMode) return;
+    if (isDetailMode || !studentId) return;
 
     let isMounted = true;
     setHistoryLoading(true);
@@ -232,7 +236,7 @@ export const ChildResultsPage: React.FC = () => {
             <Award className="h-6 w-6" aria-hidden="true" />
           </div>
           <div>
-            <h1 className="text-2xl font-black text-[#F5F6FA] tracking-tight">My Test Results & Analytics</h1>
+            <h1 className="text-2xl font-black text-[#F5F6FA] tracking-tight">{FEATURE_NAMES.studentTestResults}</h1>
             <p className="text-xs text-[#F5F6FA]/60">
               Review diagnostic evaluation reports, weak-topic focus areas, and AI insights
             </p>

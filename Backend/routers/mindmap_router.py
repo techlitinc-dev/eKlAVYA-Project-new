@@ -7,6 +7,9 @@ JSON export. All paths are registered under /api/v1.
 
 Author: eKlAVYA Backend
 Version: 1.0.0
+
+INTERNAL-ONLY (GAP-048, Phase 5 scope decision): this surface has no
+approved user-facing portal workflow. Not a complete user feature.
 """
 
 import logging

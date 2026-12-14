@@ -85,7 +85,7 @@ class RevisionRemoteDataSourceImpl implements RevisionRemoteDataSource {
       data: {
         'title': title,
         'colorHex': colorHex,
-        if (subjectId != null) 'subjectId': subjectId,
+        'subjectId': ?subjectId,
       },
     );
     return SmartNotebookDto.fromJson(response.data ?? const {});

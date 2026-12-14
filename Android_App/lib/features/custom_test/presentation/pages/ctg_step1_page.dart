@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -156,7 +156,7 @@ class _CtgStep1PageState extends ConsumerState<CtgStep1Page> {
                               : () async {
                                   final ok = await controller.goToStep2();
                                   if (ok && context.mounted) {
-                                    context.push(AppRoutes.childCtgStep2);
+                                    await context.push(AppRoutes.childCtgStep2);
                                   }
                                 },
                         ),

@@ -446,13 +446,15 @@ class ProgressTrackerService:
             >>> print(f"Current streak: {streak} days")
         """
         try:
-            # Query recent sessions
+            # Query recent sessions. Single-equality query only: equality +
+            # order_by on different fields requires composite indexes in real
+            # Firestore, so recency sorting happens client-side.
             sessions_ref = self.db.collection("learning_sessions")
-            query = sessions_ref.where("student_id", "==", student_id).order_by(
-                "session_date", direction="DESCENDING"
-            )
-            
-            docs = query.limit(30).stream()  # Last 30 days
+            docs = sorted(
+                sessions_ref.where("student_id", "==", student_id).stream(),
+                key=lambda d: str((d.to_dict() or {}).get("session_date") or ""),
+                reverse=True,
+            )[:30]  # Last 30 days
             
             # Extract unique study dates
             study_dates = set()
@@ -509,13 +511,14 @@ class ProgressTrackerService:
             # Get child's progress
             progress_summary = self.get_all_progress(child_id)
             
-            # Get recent sessions for analytics
+            # Get recent sessions for analytics. Single-equality query only;
+            # ordering is applied client-side (no composite index needed).
             sessions_ref = self.db.collection("learning_sessions")
-            query = sessions_ref.where("student_id", "==", child_id).order_by(
-                "start_time", direction="DESCENDING"
-            )
-            
-            docs = query.limit(100).stream()  # Last 100 sessions
+            docs = sorted(
+                sessions_ref.where("student_id", "==", child_id).stream(),
+                key=lambda d: str((d.to_dict() or {}).get("start_time") or ""),
+                reverse=True,
+            )[:100]  # Last 100 sessions
             
             # Analyze study patterns
             total_time_7_days = 0

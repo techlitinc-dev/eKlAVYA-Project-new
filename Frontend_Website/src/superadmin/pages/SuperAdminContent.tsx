@@ -286,7 +286,7 @@ export const SuperAdminContent: React.FC = () => {
           <div>
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
               <Layers className="w-4 h-4 text-violet-400" />
-              RFC Flashcards Ecosystem ({flashcards.length})
+              Revision Flashcards ({flashcards.length})
             </h2>
             <p className="text-xs text-slate-400">
               Rapid formula recall flashcards with mathematical equation support

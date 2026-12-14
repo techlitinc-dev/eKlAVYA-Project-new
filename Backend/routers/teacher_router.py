@@ -1,10 +1,17 @@
 """
-Teacher Router
+Teacher Router — INTERNAL APIs (GAP-032, Phase 3 decision).
 
 Class-scoped teacher endpoints: per-student progress, task creation,
 resource sharing, and scan-answer review resolution. Every endpoint
 verifies class access (teacher in class teacher_ids or admin, else 404).
 All paths are registered under /api/v1 by the eKlAVYA registry.
+
+SCOPE: The Teacher role is OUT OF SCOPE for the supported client portals
+(web/Android ship no teacher login or entrance, and no login path issues a
+teacher principal). These endpoints remain for internal/operator use only —
+do not surface them in client products or documentation as a public
+teacher feature. Access requires a teacher-or-admin principal on the
+`/api/v1` Firebase boundary.
 
 Author: eKlAVYA Backend
 Version: 1.0.0

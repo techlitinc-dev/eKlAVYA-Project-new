@@ -1,13 +1,17 @@
 """
 Test Management Router for Mentor AI Platform.
 
-This module provides FastAPI endpoints for test lifecycle management including
-starting tests, submitting answers, calculating scores, and retrieving results.
+.. deprecated:: Phase 1 (2026-12-12) — GAP-013
+    This legacy router is DEPRECATED and intentionally NOT registered in
+    `main.py`. It duplicated the canonical `diagnostic_test_router` paths
+    (`/api/diagnostic-test/{test_id}/start|submit|results|status`) and was
+    fully shadowed by it; it also contains dead mock-auth and non-persistent
+    scoring code. The module is retained for reference only — do not
+    re-register it. Use `routers/diagnostic_test_router.py` for the supported
+    diagnostic lifecycle.
 
 Example Usage:
-    # In main.py
-    from routers.test_management_router import router as test_management_router
-    app.include_router(test_management_router)
+    # REMOVED — do not register. See routers/diagnostic_test_router.py.
 """
 
 import logging

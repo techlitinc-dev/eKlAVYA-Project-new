@@ -8,7 +8,7 @@ Author: Mentor AI Team
 Version: 1.0.0
 """
 
-from typing import List, Optional, Dict, Literal
+from typing import Any, List, Optional, Dict, Literal
 from pydantic import BaseModel, Field
 
 
@@ -72,6 +72,52 @@ class QuizAttemptRequest(BaseModel):
     micro_topic_id: str = Field(..., min_length=1)
     score_pct: float = Field(..., ge=0, le=100)
     total_questions: int = Field(default=10, ge=1)
+
+
+class MasteryQuizIssueRequest(BaseModel):
+    micro_topic_id: str = Field(..., min_length=1)
+    count: int = Field(default=5, ge=3, le=10)
+
+
+class MasteryQuizAnswerItem(BaseModel):
+    questionId: str
+    selectedOption: Optional[str] = None
+    numericalValue: Optional[float] = None
+
+
+class MasteryQuizSubmitRequest(BaseModel):
+    attempt_id: str = Field(..., min_length=1)
+    answers: List[MasteryQuizAnswerItem] = Field(default_factory=list)
+
+
+class MasteryQuizQuestion(BaseModel):
+    questionId: str
+    statementHtml: str
+    subject: str
+    chapter: str
+    topic: str
+    type: str = "MCQ"
+    options: List[Dict[str, Any]] = Field(default_factory=list)
+    marks: int = 4
+
+
+class MasteryQuizIssueResponse(BaseModel):
+    attempt_id: str
+    micro_topic_id: str
+    expires_in_minutes: int
+    questions: List[MasteryQuizQuestion]
+
+
+class MasteryQuizSubmitResponse(BaseModel):
+    attempt_id: str
+    micro_topic_id: str
+    score_pct: float
+    correct: int
+    total_questions: int
+    details: List[Dict[str, Any]] = Field(default_factory=list)
+    passed: bool
+    state: Optional[str] = None
+    graded_at: str
 
 
 class QuizAttemptResult(BaseModel):

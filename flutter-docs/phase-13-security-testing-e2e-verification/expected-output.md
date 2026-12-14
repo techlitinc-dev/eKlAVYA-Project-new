@@ -1,5 +1,7 @@
 # Phase 13 — Expected Output & Sign-off
 
+> **HISTORICAL SNAPSHOT (2026-11-17):** Checklist reflects the 2026-11-17 pre-production review only and is not current release approval. See [`GAP.md`](../../GAP.md) for current gap statuses and reproducible evidence.
+
 ## Release checklist
 
 ### A. Cross-phase completion

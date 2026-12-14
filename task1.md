@@ -1,6 +1,8 @@
 # Engineering Checklist (`task1.md`)
 ## eKlAVYA / Mentor AI — Flutter Android App Gap Completion (Phases 9–19)
 
+> **HISTORICAL CHECKLIST (Flutter planning snapshot):** Checked boxes reflect planned/implemented code at the time of writing, not current device or release sign-off. See [`GAP.md`](GAP.md) for verified statuses.
+
 > **Granular, file-level checklist for the remaining Flutter program.** Derived from `kiro docs/task.md` (Phases 9–19), `kiro docs/requirements.md`, and `kiro docs/design.md`. Phases 1–8 (backend + React web) are complete — see `task.md`.
 >
 > Every task follows the conventions in `plan.md` §3: feature-first architecture, `dioProvider`, `ApiResult<T>`, glass design system, immutable state with `copyWith`, `Future.wait` for parallel fetches.

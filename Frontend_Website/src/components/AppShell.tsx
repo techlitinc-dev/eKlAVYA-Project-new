@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useAuth, UserRole, UserSession } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
+import { FEATURE_NAMES } from '../lib/featureNames';
 import { LogoutButton } from './LogoutButton';
 import { Navigate } from 'react-router-dom';
 
@@ -60,21 +61,28 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     : user?.role || 'student';
 
   // ── Route guard: every portal path requires a session of that role ──
-  const requiredRole: UserRole | null = location.pathname.startsWith('/superadmin')
+  // GAP-033: shared schedule routes (/schedule/...) are day viewers usable by
+  // a PARENT or a STUDENT session — they previously matched no prefix and
+  // rendered for anonymous users.
+  const isSharedScheduleRoute = location.pathname.startsWith('/schedule');
+  const requiredRole: UserRole | null = isSharedScheduleRoute
+    ? null
+    : location.pathname.startsWith('/superadmin')
     ? 'superadmin'
     : location.pathname.startsWith('/parent')
     ? 'parent'
     : location.pathname.startsWith('/student')
     ? 'student'
     : null;
-  const roleSession =
-    requiredRole === 'parent'
-      ? parentSession
-      : requiredRole === 'student'
-      ? childSession
-      : requiredRole === 'superadmin'
-      ? superadminSession
-      : null;
+  const roleSession = isSharedScheduleRoute
+    ? parentSession ?? childSession // either role may view a schedule day
+    : requiredRole === 'parent'
+    ? parentSession
+    : requiredRole === 'student'
+    ? childSession
+    : requiredRole === 'superadmin'
+    ? superadminSession
+    : null;
   // A demo session must not satisfy the guard while a REAL account is the
   // active identity (that would silently substitute the demo identity). An
   // explicitly activated demo session (landing demo buttons, role switcher)
@@ -121,7 +129,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   }, [activeRole, user?.parent_id, user?.token]);
 
   // Unauthenticated / wrong-role direct URL access -> the appropriate login.
-  if (requiredRole && !loading && !usableRoleSession) {
+  // Shared schedule routes require ANY authenticated parent/student session.
+  const guardApplies = requiredRole !== null || isSharedScheduleRoute;
+  if (guardApplies && !loading && !usableRoleSession) {
     return <Navigate to={requiredRole === 'superadmin' ? '/superadmin/login' : '/login'} replace />;
   }
 
@@ -129,6 +139,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   if (location.pathname.startsWith('/student/exam/')) {
     return <div className="min-h-screen bg-slate-950 text-slate-100">{children}</div>;
   }
+
+  // F104: Escape closes the mobile navigation drawer.
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileOpen]);
 
   const handleRoleSwitch = async (role: UserRole) => {
     setSwitching(true);
@@ -175,37 +195,37 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const studentNav = [
     { to: '/student/dashboard', label: 'Home Hub', icon: LayoutDashboard, badge: 'Live' },
-    { to: '/student/results', label: 'My Results & Analytics', icon: Award, badge: 'AI' },
-    { to: '/student/schedule', label: 'Study Schedule', icon: CalendarDays, badge: 'Phase 11' },
+    { to: '/student/results', label: FEATURE_NAMES.studentTestResults, icon: Award, badge: 'AI' },
+    { to: '/student/schedule', label: 'Personalized Study Schedule', icon: CalendarDays, badge: 'AI' },
     { to: '/student/mentor', label: 'Hermes AI Mentor', icon: Bot, badge: 'Socratic' },
     { to: '/student/pyq', label: 'PYQ & NCERT Bank', icon: BookOpen, badge: '20+ Yrs' },
     { to: '/student/tests', label: 'CBT Tests & Homework', icon: ClipboardCheck },
     { to: '/student/revision', label: 'Flashcards & Notebooks', icon: Sparkles },
-    { to: '/student/tools', label: 'Rank, Cutoffs & OMR', icon: Wrench },
+    { to: '/student/tools', label: 'Rank & Cutoffs', icon: Wrench },
   ];
 
   const parentChildId = user?.child_id || user?.studentId;
 
   const parentNav = [
-    { to: '/parent/dashboard', label: 'Command Center', icon: LayoutDashboard, badge: '7-Day' },
-    { to: '/parent/results', label: 'Diagnostic Results', icon: Award, badge: 'AI' },
+    { to: '/parent/dashboard', label: FEATURE_NAMES.parentOverview, icon: LayoutDashboard, badge: '7-Day' },
+    { to: '/parent/results', label: FEATURE_NAMES.parentChildResults, icon: Award, badge: 'AI' },
     { to: parentChildId ? `/parent/schedule/${parentChildId}` : '/parent/schedule', label: 'Study Schedule', icon: CalendarDays, badge: 'AI' },
-    { to: '/parent/reports', label: 'Bilingual Reports', icon: FileBarChart },
-    { to: '/parent/assignments', label: 'Homework & Analytics', icon: ClipboardCheck },
+    { to: '/parent/reports', label: FEATURE_NAMES.parentWeeklyReports, icon: FileBarChart },
+    { to: '/parent/assignments', label: FEATURE_NAMES.parentHomework, icon: ClipboardCheck },
     { to: '/parent/billing', label: 'Subscription & Plans', icon: CreditCard },
   ];
 
   const superAdminNav = [
-    { to: '/superadmin/dashboard', label: 'Executive Overview', icon: ShieldCheck, badge: 'Root' },
-    { to: '/superadmin/users', label: 'Users & Concept Walls', icon: Users },
-    { to: '/superadmin/questions', label: 'PYQ Question CMS', icon: Database },
-    { to: '/superadmin/content', label: 'Flashcards & Cutoffs', icon: Layers },
-    { to: '/superadmin/assessments', label: 'Assessments', icon: ClipboardCheck },
-    { to: '/superadmin/ai-settings', label: 'Hermes AI & Audit Logs', icon: Settings },
-    { to: '/superadmin/monitoring/tests', label: 'Tests Monitoring', icon: FileBarChart, badge: 'Blocked' },
-    { to: '/superadmin/monitoring/submissions', label: 'Submissions', icon: Inbox, badge: 'Blocked' },
-    { to: '/superadmin/monitoring/ai-results', label: 'AI Results', icon: Brain, badge: 'Blocked' },
-    { to: '/superadmin/monitoring/schedules', label: 'Schedules', icon: CalendarDays, badge: 'Blocked' },
+    { to: '/superadmin/dashboard', label: FEATURE_NAMES.adminDashboard, icon: ShieldCheck, badge: 'Root' },
+    { to: '/superadmin/users', label: FEATURE_NAMES.adminUsers, icon: Users },
+    { to: '/superadmin/questions', label: FEATURE_NAMES.adminQuestions, icon: Database },
+    { to: '/superadmin/content', label: FEATURE_NAMES.adminContent, icon: Layers },
+    { to: '/superadmin/assessments', label: FEATURE_NAMES.adminAssessments, icon: ClipboardCheck },
+    { to: '/superadmin/ai-settings', label: FEATURE_NAMES.adminAiSettings, icon: Settings },
+    { to: '/superadmin/monitoring/tests', label: FEATURE_NAMES.adminTestsMonitoring, icon: FileBarChart, badge: 'Live' },
+    { to: '/superadmin/monitoring/submissions', label: FEATURE_NAMES.adminSubmissionsMonitoring, icon: Inbox, badge: 'Live' },
+    { to: '/superadmin/monitoring/ai-results', label: FEATURE_NAMES.adminAiResultsMonitoring, icon: Brain, badge: 'Live' },
+    { to: '/superadmin/monitoring/schedules', label: FEATURE_NAMES.adminSchedulesMonitoring, icon: CalendarDays, badge: 'Live' },
   ];
 
   const navItems =
@@ -222,7 +242,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <div className="flex items-center gap-3">
           <button
             onClick={() => setMobileOpen(!mobileOpen)}
-            className="lg:hidden p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300"
+            aria-expanded={mobileOpen}
+            aria-controls="app-shell-sidebar"
+            aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            className="lg:hidden p-2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg bg-slate-900 border border-slate-800 text-slate-300"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
@@ -311,6 +334,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       <div className="flex-1 flex">
         {/* Sidebar */}
         <aside
+          id="app-shell-sidebar"
+          aria-label="Portal navigation"
           className={`${
             mobileOpen ? 'fixed inset-y-0 left-0 z-50 w-64 bg-slate-950 pt-16' : 'hidden'
           } lg:flex lg:w-64 lg:flex-col border-r border-slate-800/80 bg-slate-950/60 p-4 justify-between shrink-0`}

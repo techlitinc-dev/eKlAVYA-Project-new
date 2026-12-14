@@ -33,12 +33,15 @@ class RazorpayCancelled extends RazorpayOutcome {
 /// depend on the plugin's event channels directly.
 abstract interface class RazorpayGateway {
   /// Opens the checkout for [orderId]; completes with the outcome.
+  /// [keyId] may carry the order's public key id so client and backend
+  /// environments always match (GAP-039).
   Future<RazorpayOutcome> checkout({
     required String orderId,
     required int amountPaise,
     required String currency,
     required String name,
     required String description,
+    String? keyId,
   });
 }
 
@@ -55,8 +58,19 @@ class RazorpayGatewayImpl implements RazorpayGateway {
     required String currency,
     required String name,
     required String description,
+    String? keyId,
   }) async {
+    // GAP-039: never fall back to a demo key. Missing or placeholder keys
+    // fail deliberately before opening checkout.
+    final effectiveKey = (keyId ?? const String.fromEnvironment('RAZORPAY_KEY_ID')).trim();
+    if (effectiveKey.isEmpty || effectiveKey == 'rzp_test_demo') {
+      return const RazorpayFailure(
+        'Razorpay public key is not configured for this build. Payment was not started.',
+      );
+    }
+
     final completer = _OutcomeCompleter();
+    Timer? timeoutTimer;
     void onSuccess(PaymentSuccessResponse r) => completer.complete(
           RazorpaySuccess(
             paymentId: r.paymentId ?? '',
@@ -71,8 +85,7 @@ class RazorpayGatewayImpl implements RazorpayGateway {
 
     try {
       _razorpay.open({
-        'key': const String.fromEnvironment('RAZORPAY_KEY_ID',
-            defaultValue: 'rzp_test_demo'),
+        'key': effectiveKey,
         'order_id': orderId,
         'amount': amountPaise,
         'currency': currency,
@@ -84,9 +97,21 @@ class RazorpayGatewayImpl implements RazorpayGateway {
       completer.complete(RazorpayFailure(e.toString()));
     }
 
-    final outcome = await completer.future;
-    _razorpay.clear();
-    return outcome;
+    // GAP-039: a user dismissing the checkout sheet without firing success or
+    // error must not hang forever; listener cleanup always runs.
+    timeoutTimer = Timer(const Duration(minutes: 5), () {
+      completer.complete(
+        const RazorpayFailure(
+          'Checkout timed out or was closed. Reconcile the order before paying again.',
+        ),
+      );
+    });
+    try {
+      return await completer.future;
+    } finally {
+      timeoutTimer.cancel();
+      _razorpay.clear();
+    }
   }
 }
 

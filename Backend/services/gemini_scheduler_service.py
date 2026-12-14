@@ -825,7 +825,7 @@ Please regenerate the schedule addressing ALL these issues. Ensure:
             Schedule Pydantic model
         
         Raises:
-            SchedulerError: If schedule generation fails
+            SchedulerParsingError: If schedule generation fails (even after refinement)
         
         Example:
             >>> from utils.schedule_context_builder import build_complete_context
@@ -871,7 +871,9 @@ Please regenerate the schedule addressing ALL these issues. Ensure:
             if refined_schedule:
                 return refined_schedule
             else:
-                raise SchedulerError("Schedule generation failed even after refinement")
+                raise SchedulerParsingError(
+                    "Schedule generation failed even after refinement attempts failed"
+                )
         
         except Exception as e:
             logger.error(f"Schedule generation failed: {str(e)}")

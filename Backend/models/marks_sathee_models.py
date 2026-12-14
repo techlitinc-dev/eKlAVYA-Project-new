@@ -10,7 +10,7 @@ Pydantic data contracts for:
 6. Daily Goals, Monthly Activity Heatmaps, Daily Dose 5-Q Sprint & Weekly Leagues
 7. NEET NCERT Line-by-Line Modules & Revision Zones
 8. AI Hub: Vision OCR, SSE Streaming Doubt Solver, Similar Question Generator,
-   Physical OMR Sheet Grader, AI Rank & Percentile Predictor, College Cutoffs
+   AI Rank & Percentile Predictor, College Cutoffs
 
 Author: Mentor AI Team
 Version: 1.0.0
@@ -472,7 +472,9 @@ class OCRResponse(BaseModel):
     confidence: float
     hasEquations: bool
     detectedSubject: str
-    boundingBoxes: List[Dict[str, Any]]
+    boundingBoxes: List[Dict[str, Any]] = Field(default_factory=list)
+    requestId: Optional[str] = None
+    imageSha256: Optional[str] = None
 
 
 class StreamingDoubtRequest(BaseModel):
@@ -517,6 +519,8 @@ class GenerateSimilarQuestionsResponse(BaseModel):
     success: bool = True
     status: int = 200
     message: str = "Similar questions generated successfully."
+    # GAP-019/049: mock/dev generations are explicitly labeled.
+    mock: bool = False
     questions: List[GeneratedSimilarQuestion] = Field(default_factory=list)
     generatedQuestions: List[GeneratedSimilarQuestion] = Field(default_factory=list)
 
@@ -586,19 +590,3 @@ class RankPredictResponse(BaseModel):
             data["airRange"] = rg
             data["predictedRankRange"] = rg
         return data
-
-
-class OMREvaluateResponse(BaseModel):
-    success: bool = True
-    status: int = 200
-    message: str = "OMR processed successfully."
-    templateId: str
-    detectedRollNumber: str
-    confidenceScore: float
-    totalBubblesDetected: int
-    totalAttempted: int
-    correctCount: int
-    incorrectCount: int
-    marksCalculated: int
-    maxMarks: int
-    scannedAnswers: Dict[str, str]

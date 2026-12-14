@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+!.env.example
+venv
+venv_linux
+__pycache__
+.pytest_cache
+*.pyc
+local_data
+logs
+tests
+*.json.key
+service-account*.json
+firebase-adminsdk*.json

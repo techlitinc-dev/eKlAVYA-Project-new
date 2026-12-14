@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../core/design_system/design_system_catalog_page.dart';
@@ -119,6 +119,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final session = sessionManager.currentSession;
       final isAuthenticated = session != null && !session.isExpired();
+      // GAP-033: role-aware sessions. A parent route requires a PARENT
+      // session (a child session must not enter /parent/*); a child route
+      // requires a STUDENT session (existing resolveChildRedirect below).
+      final isParentSession = isAuthenticated && !session.isStudent;
       final loc = state.matchedLocation;
 
       final isAuthRoute = loc == AppRoutes.parentWelcome ||
@@ -131,12 +135,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final isParentProtectedRoute = loc.startsWith('/parent/') && !isAuthRoute;
 
       // If authenticated parent attempts to visit welcome or login, route to dashboard
-      if (isAuthenticated && (loc == AppRoutes.parentWelcome || loc == AppRoutes.parentLogin)) {
+      if (isParentSession && (loc == AppRoutes.parentWelcome || loc == AppRoutes.parentLogin)) {
         return AppRoutes.parentDashboard;
       }
 
-      // If unauthenticated user attempts to visit protected parent route, route to login
-      if (!isAuthenticated && isParentProtectedRoute) {
+      // If an unauthenticated (or wrong-role) user attempts to visit a
+      // protected parent route, route to the parent login.
+      if (!isParentSession && isParentProtectedRoute) {
+        return AppRoutes.parentLogin;
+      }
+
+      // GAP-033: shared schedule day routes are viewable by either role but
+      // require SOME authenticated session — never render anonymously.
+      final isSharedScheduleRoute = loc.startsWith('/schedule/');
+      if (!isAuthenticated && isSharedScheduleRoute) {
         return AppRoutes.parentLogin;
       }
 
@@ -534,27 +546,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         name: AppRoutes.nameDayDetail,
         path: AppRoutes.dayDetail,
         builder: (context, state) {
+          final scheduleId = state.pathParameters['scheduleId'] ?? '';
           final dayNumber = int.tryParse(state.pathParameters['dayNumber'] ?? '') ?? 1;
           final extra = state.extra as Map<String, dynamic>?;
-          final day = extra?['day'] as ScheduleDay? ??
-              ScheduleDay(dayNumber: dayNumber, scheduleDate: '', totalHours: 0);
-          final schedule = extra?['schedule'] as Schedule? ??
-              const Schedule(
-                scheduleId: '',
-                studentId: '',
-                analyticsId: '',
-                examType: '',
-                examDate: '',
-                generatedDate: '',
-                totalDays: 0,
-                dailyStudyHours: 0,
-              );
-          final isParent = extra?['isParent'] as bool? ?? false;
+          // GAP-033: navigation normally passes the full objects. When extra
+          // is absent (deep link / refresh) the page fetches the schedule by
+          // ID — empty fabricated objects are never shown.
           return DayDetailPage(
+            scheduleId: scheduleId,
             dayNumber: dayNumber,
-            day: day,
-            schedule: schedule,
-            isParent: isParent,
+            day: extra?['day'] as ScheduleDay?,
+            schedule: extra?['schedule'] as Schedule?,
+            isParent: extra?['isParent'] as bool? ?? false,
           );
         },
       ),

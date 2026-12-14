@@ -24,6 +24,7 @@ from firebase_admin.auth import UserNotFoundError, EmailAlreadyExistsError
 from google.cloud.firestore_v1 import SERVER_TIMESTAMP
 
 from utils.firebase_config import get_firestore_client, get_auth_client
+from utils.password_utils import hash_password
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -90,6 +91,7 @@ def register_parent_with_email(
         parent_data = {
             "parent_id": user.uid,
             "email": email,
+            "password_hash": hash_password(password),
             "language": language,
             "role": "parent",
             "created_at": SERVER_TIMESTAMP,

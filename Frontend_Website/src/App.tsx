@@ -1,45 +1,110 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthProvider';
 import { AppShell } from './components/AppShell';
 import { LandingPage, AuthAndOnboardingPage } from './pages/LandingAndAuth';
-import { StudentDashboard } from './pages/student/StudentDashboard';
-import { StudentMentor } from './pages/student/StudentMentor';
-import { StudentPyqAndNcert } from './pages/student/StudentPyqAndNcert';
-import { StudentTestsAndCbt } from './pages/student/StudentTestsAndCbt';
-import { StudentRevisionAndTools } from './pages/student/StudentRevisionAndTools';
-import { AiProcessingStatusPage } from './pages/student/AiProcessingStatusPage';
-import { ChildResultsPage } from './pages/student/ChildResultsPage';
-import { ChildSchedulePage } from './pages/student/ChildSchedulePage';
-import { ParentResultsViewerPage } from './pages/parent/ParentResultsViewerPage';
-import { ScheduleGeneratePage } from './pages/parent/ScheduleGeneratePage';
-import { ParentScheduleViewerPage } from './pages/parent/ParentScheduleViewerPage';
-import { ScheduleHistoryPage } from './pages/parent/ScheduleHistoryPage';
-import { DayDetailPage } from './pages/schedule/DayDetailPage';
-import { ParentPortal } from './pages/ParentPortal';
-import { SuperAdminPortal } from './pages/SuperAdminPortal';
-import { DesignSystemPreview } from './pages/DesignSystemPreview';
 import { PermissionDeniedState } from './components/glass/PermissionDeniedState';
-
-// SuperAdmin Module Components & Pages (Phase 12)
-import { SuperadminPanel } from './superadmin/components/SuperadminPanel';
 import { RequireSuperadmin } from './superadmin/components/RequireSuperadmin';
-import { SuperAdminLogin } from './superadmin/pages/SuperAdminLogin';
-import { SuperAdminDashboard } from './superadmin/pages/SuperAdminDashboard';
-import { SuperAdminUsers } from './superadmin/pages/SuperAdminUsers';
-import { SuperAdminQuestions } from './superadmin/pages/SuperAdminQuestions';
-import { SuperAdminContent } from './superadmin/pages/SuperAdminContent';
-import { SuperAdminAssessments } from './superadmin/pages/SuperAdminAssessments';
-import { SuperAdminAiSettings } from './superadmin/pages/SuperAdminAiSettings';
-import { TestsMonitoring } from './superadmin/pages/monitoring/TestsMonitoring';
-import { SubmissionsMonitoring } from './superadmin/pages/monitoring/SubmissionsMonitoring';
-import { AiResultsMonitoring } from './superadmin/pages/monitoring/AiResultsMonitoring';
-import { SchedulesMonitoring } from './superadmin/pages/monitoring/SchedulesMonitoring';
+
+// GAP-045: route-level code splitting. Landing/auth stay eager for instant
+// first paint; portal routes and heavy math/CBT viewers load on demand.
+const StudentDashboard = lazy(() =>
+  import('./pages/student/StudentDashboard').then((m) => ({ default: m.StudentDashboard }))
+);
+const StudentMentor = lazy(() =>
+  import('./pages/student/StudentMentor').then((m) => ({ default: m.StudentMentor }))
+);
+const StudentPyqAndNcert = lazy(() =>
+  import('./pages/student/StudentPyqAndNcert').then((m) => ({ default: m.StudentPyqAndNcert }))
+);
+const StudentTestsAndCbt = lazy(() =>
+  import('./pages/student/StudentTestsAndCbt').then((m) => ({ default: m.StudentTestsAndCbt }))
+);
+const StudentRevisionAndTools = lazy(() =>
+  import('./pages/student/StudentRevisionAndTools').then((m) => ({ default: m.StudentRevisionAndTools }))
+);
+const AiProcessingStatusPage = lazy(() =>
+  import('./pages/student/AiProcessingStatusPage').then((m) => ({ default: m.AiProcessingStatusPage }))
+);
+const ChildResultsPage = lazy(() =>
+  import('./pages/student/ChildResultsPage').then((m) => ({ default: m.ChildResultsPage }))
+);
+const ChildSchedulePage = lazy(() =>
+  import('./pages/student/ChildSchedulePage').then((m) => ({ default: m.ChildSchedulePage }))
+);
+const ParentResultsViewerPage = lazy(() =>
+  import('./pages/parent/ParentResultsViewerPage').then((m) => ({ default: m.ParentResultsViewerPage }))
+);
+const ScheduleGeneratePage = lazy(() =>
+  import('./pages/parent/ScheduleGeneratePage').then((m) => ({ default: m.ScheduleGeneratePage }))
+);
+const ParentScheduleViewerPage = lazy(() =>
+  import('./pages/parent/ParentScheduleViewerPage').then((m) => ({ default: m.ParentScheduleViewerPage }))
+);
+const ScheduleHistoryPage = lazy(() =>
+  import('./pages/parent/ScheduleHistoryPage').then((m) => ({ default: m.ScheduleHistoryPage }))
+);
+const DayDetailPage = lazy(() =>
+  import('./pages/schedule/DayDetailPage').then((m) => ({ default: m.DayDetailPage }))
+);
+const ParentPortal = lazy(() =>
+  import('./pages/ParentPortal').then((m) => ({ default: m.ParentPortal }))
+);
+const SuperAdminPortal = lazy(() =>
+  import('./pages/SuperAdminPortal').then((m) => ({ default: m.SuperAdminPortal }))
+);
+const DesignSystemPreview = lazy(() =>
+  import('./pages/DesignSystemPreview').then((m) => ({ default: m.DesignSystemPreview }))
+);
+const SuperadminPanel = lazy(() =>
+  import('./superadmin/components/SuperadminPanel').then((m) => ({ default: m.SuperadminPanel }))
+);
+const SuperAdminLogin = lazy(() =>
+  import('./superadmin/pages/SuperAdminLogin').then((m) => ({ default: m.SuperAdminLogin }))
+);
+const SuperAdminDashboard = lazy(() =>
+  import('./superadmin/pages/SuperAdminDashboard').then((m) => ({ default: m.SuperAdminDashboard }))
+);
+const SuperAdminUsers = lazy(() =>
+  import('./superadmin/pages/SuperAdminUsers').then((m) => ({ default: m.SuperAdminUsers }))
+);
+const SuperAdminQuestions = lazy(() =>
+  import('./superadmin/pages/SuperAdminQuestions').then((m) => ({ default: m.SuperAdminQuestions }))
+);
+const SuperAdminContent = lazy(() =>
+  import('./superadmin/pages/SuperAdminContent').then((m) => ({ default: m.SuperAdminContent }))
+);
+const SuperAdminAssessments = lazy(() =>
+  import('./superadmin/pages/SuperAdminAssessments').then((m) => ({ default: m.SuperAdminAssessments }))
+);
+const SuperAdminAiSettings = lazy(() =>
+  import('./superadmin/pages/SuperAdminAiSettings').then((m) => ({ default: m.SuperAdminAiSettings }))
+);
+const TestsMonitoring = lazy(() =>
+  import('./superadmin/pages/monitoring/TestsMonitoring').then((m) => ({ default: m.TestsMonitoring }))
+);
+const SubmissionsMonitoring = lazy(() =>
+  import('./superadmin/pages/monitoring/SubmissionsMonitoring').then((m) => ({ default: m.SubmissionsMonitoring }))
+);
+const AiResultsMonitoring = lazy(() =>
+  import('./superadmin/pages/monitoring/AiResultsMonitoring').then((m) => ({ default: m.AiResultsMonitoring }))
+);
+const SchedulesMonitoring = lazy(() =>
+  import('./superadmin/pages/monitoring/SchedulesMonitoring').then((m) => ({ default: m.SchedulesMonitoring }))
+);
+
+const RouteLoader: React.FC = () => (
+  <div className="min-h-[50vh] flex items-center justify-center bg-slate-950" role="status" aria-live="polite">
+    <div className="h-10 w-10 rounded-full border-4 border-sky-500/20 border-t-sky-500 animate-spin" />
+    <span className="sr-only">Loading page…</span>
+  </div>
+);
 
 export const App: React.FC = () => {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <Suspense fallback={<RouteLoader />}>
         <Routes>
           {/* Development Design System Route (Disabled in production per Phase 03) */}
           <Route
@@ -50,7 +115,7 @@ export const App: React.FC = () => {
               ) : (
                 <PermissionDeniedState
                   title="Development Only"
-                  message="The design system catalog is disabled in release configuration per Phase 03 specifications."
+                  message="The design system catalog is only available in development builds."
                   backLabel="Return to Platform"
                   onBack={() => {
                     window.location.href = '/';
@@ -288,6 +353,7 @@ export const App: React.FC = () => {
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </BrowserRouter>
     </AuthProvider>
   );

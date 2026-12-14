@@ -94,8 +94,8 @@ class PyqRemoteDataSourceImpl implements PyqRemoteDataSource {
       '/api/solving-modes/practice/start',
       data: {
         'questionId': questionId,
-        if (selectedOption != null) 'selectedOption': selectedOption,
-        if (numericalAnswer != null) 'numericalAnswer': numericalAnswer,
+        'selectedOption': ?selectedOption,
+        'numericalAnswer': ?numericalAnswer,
         'timeSpentSeconds': timeSpentSeconds,
       },
     );
@@ -156,7 +156,7 @@ class PyqRemoteDataSourceImpl implements PyqRemoteDataSource {
       data: {
         'questionId': questionId,
         'notebookId': notebookId,
-        if (personalNote != null) 'personalNote': personalNote,
+        'personalNote': ?personalNote,
       },
     );
   }

@@ -334,7 +334,7 @@ class ParentDashboardController extends StateNotifier<ParentDashboardUiState> {
     final parentSession = _sessionManager.currentSession;
     final parentId = parentSession?.actorId;
     if (parentId == null) {
-      return ApiFailure(
+      return const ApiFailure(
         ApiError(
           code: 'UNAUTHENTICATED',
           message: 'Parent session not found',
@@ -358,7 +358,7 @@ class ParentDashboardController extends StateNotifier<ParentDashboardUiState> {
     final parentSession = _sessionManager.currentSession;
     final parentId = parentSession?.actorId;
     if (parentId == null) {
-      return ApiFailure(
+      return const ApiFailure(
         ApiError(
           code: 'UNAUTHENTICATED',
           message: 'Parent session not found',
@@ -377,7 +377,7 @@ class ParentDashboardController extends StateNotifier<ParentDashboardUiState> {
     final parentSession = _sessionManager.currentSession;
     final parentId = parentSession?.actorId;
     if (parentId == null) {
-      return ApiFailure(
+      return const ApiFailure(
         ApiError(
           code: 'UNAUTHENTICATED',
           message: 'Parent session not found',
@@ -400,7 +400,7 @@ class ParentDashboardController extends StateNotifier<ParentDashboardUiState> {
     final parentSession = _sessionManager.currentSession;
     final parentId = parentSession?.actorId;
     if (parentId == null) {
-      return ApiFailure(
+      return const ApiFailure(
         ApiError(
           code: 'UNAUTHENTICATED',
           message: 'Parent session not found',

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../glass_capabilities.dart';
 import '../tokens/colors.dart';
 import '../tokens/motion.dart';

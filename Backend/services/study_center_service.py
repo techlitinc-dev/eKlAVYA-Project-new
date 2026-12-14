@@ -559,15 +559,14 @@ class StudyCenterService:
             Description of recent activity
         """
         try:
-            # Query recent sessions
+            # Query recent sessions. Single-equality query only; recency
+            # sorting applied client-side (no composite index needed).
             sessions_ref = self.db.collection("learning_sessions")
-            query = sessions_ref.where(
-                "student_id", "==", student_id
-            ).order_by(
-                "start_time", direction="DESCENDING"
-            )
-            
-            docs = query.limit(5).stream()
+            docs = sorted(
+                sessions_ref.where("student_id", "==", student_id).stream(),
+                key=lambda d: str((d.to_dict() or {}).get("start_time") or ""),
+                reverse=True,
+            )[:5]
             
             if not docs:
                 return "hasn't started studying yet"

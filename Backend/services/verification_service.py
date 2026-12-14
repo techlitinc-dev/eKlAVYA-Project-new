@@ -47,6 +47,13 @@ def _normalize_code(code: str) -> str:
     return (code or "").strip().upper()
 
 
+def _code_hash(code: str) -> str:
+    """GAP-023: only the SHA-256 of a normalized code is ever stored."""
+    import hashlib
+
+    return hashlib.sha256(_normalize_code(code).encode("utf-8")).hexdigest()
+
+
 def _is_dev_environment() -> bool:
     """OTP values are only ever returned/logged outside production."""
     return os.getenv("ENVIRONMENT", "development").strip().lower() != "production"
@@ -172,67 +179,91 @@ def is_code_expired(created_at: datetime) -> bool:
 def send_email_verification(email: str) -> Dict[str, Any]:
     """
     Send email verification code to parent.
-    
-    Generates a 6-character alphanumeric code and stores it in Firestore.
-    In production, this would also send an actual email to the parent.
-    
-    Args:
-        email: Parent's email address
-    
-    Returns:
-        Dict containing message and code (code field for dev only)
-    
-    Raises:
-        Exception: If code generation or storage fails
-    
-    Example:
-        >>> result = send_email_verification("parent@example.com")
-        >>> print(result['message'])
-        'Verification email sent'
+
+    Generates a 6-character alphanumeric code, stores ONLY its SHA-256 in
+    Firestore, and delivers it through the configured email provider.
+
+    GAP-023: the response is enumeration-safe — an unregistered address
+    receives the same message as a registered one (no code is created or
+    delivered for it). In production a missing/failing provider surfaces an
+    error and the created code is invalidated, so no usable undelivered code
+    exists. In development the code is additionally returned in the response
+    for the no-provider development flow.
     """
     try:
         email = _normalize_email(email)
         logger.info(f"Sending email verification code to: {email}")
-        
+
+        db = get_firestore_client()
+
+        # Enumeration safety: respond identically whether or not the address
+        # is registered; only registered accounts get a real code.
+        auth_client = get_auth_client()
+        account_exists = True
+        try:
+            auth_client.get_user_by_email(email)
+        except UserNotFoundError:
+            account_exists = False
+
+        if not account_exists:
+            return {"message": "Verification email sent"}
+
         # Generate verification code
         code = generate_verification_code()
-        
-        # Get Firestore client
-        db = get_firestore_client()
-        
+
         # Resending invalidates any previous unused codes for this email
         _invalidate_previous_codes(db, "email", email, "email")
-        
+
         # Calculate expiry timestamp
         now = datetime.now(timezone.utc)
         expires_at = now + timedelta(minutes=VERIFICATION_CODE_EXPIRY_MINUTES)
-        
-        # Store verification code in Firestore
+
+        # Store only the hash — plaintext codes never persist.
         verification_data = {
             "email": email,
-            "code": code,
+            "code_hash": _code_hash(code),
             "created_at": now.isoformat(),
             "expires_at": expires_at.isoformat(),
             "used": False,
-            "type": "email"
+            "type": "email",
+            "delivery_status": "pending",
         }
-        
+
         verification_ref = db.collection("verification_codes")
         doc_ref = verification_ref.add(verification_data)
-        
         logger.info(f"Verification code stored successfully. Doc ID: {doc_ref[1].id}")
-        if _is_dev_environment():
-            logger.info(f"[DEV] Verification code for {email}: {code}")
-        
-        # In production, send actual email here
-        # email_service.send_verification_email(email, code)
-        
+
+        # Deliver through the configured provider (GAP-023).
+        from services import delivery_service
+
+        provider = delivery_service.build_email_provider()
+        if provider is not None:
+            try:
+                provider_ref = provider.send(
+                    to=email,
+                    subject="Your eKlAVYA verification code",
+                    body=f"Your eKlAVYA verification code is {code}. It expires in {VERIFICATION_CODE_EXPIRY_MINUTES} minutes.",
+                )
+                doc_ref[1].update({"delivery_status": "sent", "delivery_provider": provider_ref})
+            except delivery_service.DeliveryError as delivery_err:
+                # A configured provider failed: invalidate the undelivered
+                # code so no usable code exists outside the channel.
+                doc_ref[1].update({"used": True, "superseded": True, "delivery_status": "failed"})
+                logger.error(f"Email verification delivery failed for {email}: {delivery_err}")
+                raise Exception("Verification email could not be delivered. Please try again later.")
+        elif not _is_dev_environment():
+            # Production without a delivery provider: never leave a usable
+            # code that cannot reach the user.
+            doc_ref[1].update({"used": True, "superseded": True, "delivery_status": "not_configured"})
+            logger.error("Email delivery provider is not configured in production.")
+            raise Exception("Verification email is temporarily unavailable. Please try again later.")
+
         result: Dict[str, Any] = {"message": "Verification email sent"}
         if _is_dev_environment():
             # Dev/demo convenience only — never exposed in production.
             result["code"] = code
         return result
-    
+
     except Exception as e:
         logger.error(f"Error sending email verification: {e}")
         logger.exception("Full traceback:")
@@ -270,9 +301,9 @@ def confirm_email_verification(email: str, code: str) -> Dict[str, Any]:
         # Get Firestore client
         db = get_firestore_client()
         
-        # Query verification codes
+        # Query verification codes by hash — plaintext codes are never stored.
         verification_ref = db.collection("verification_codes")
-        query = verification_ref.where("email", "==", email).where("code", "==", code).where("type", "==", "email").limit(1)
+        query = verification_ref.where("email", "==", email).where("code_hash", "==", _code_hash(code)).where("type", "==", "email").limit(1)
         docs = list(query.stream())
         
         if not docs:
@@ -362,38 +393,60 @@ def send_password_reset_code(email: str) -> Dict[str, Any]:
 
     Unauthenticated by design (the user cannot log in). Uses the same
     rigor as email verification: normalized email, previous codes
-    superseded, 10-minute expiry, single use, dev-only code exposure.
+    superseded, 10-minute expiry, single use, hash-only storage, and
+    delivery through the configured provider.
+
+    GAP-023: enumeration-safe — an unknown or non-parent address receives
+    the same message and no code is created for it.
     """
     try:
         email = _normalize_email(email)
         auth_client = get_auth_client()
+        uid: Optional[str] = None
         try:
             user = auth_client.get_user_by_email(email)
             uid = user.uid
         except UserNotFoundError:
-            raise ValueError("No account found with this email. Please register first.")
+            uid = None
 
         db = get_firestore_client()
-        if not db.collection("parents").document(uid).get().exists:
-            raise ValueError(
-                "Password reset is available for parent accounts. "
-                "Students: ask your parent to update your password from their dashboard."
-            )
+        is_parent = bool(uid) and db.collection("parents").document(uid).get().exists
+        if not uid or not is_parent:
+            # Identical response for unknown emails and non-parent accounts.
+            return {"message": "Password reset code sent to your email"}
 
         code = generate_verification_code()
         _invalidate_previous_codes(db, "email", email, "password_reset")
         now = datetime.now(timezone.utc)
-        db.collection("verification_codes").add({
+        doc = db.collection("verification_codes").add({
             "email": email,
-            "code": code,
+            "code_hash": _code_hash(code),
             "type": "password_reset",
             "created_at": now.isoformat(),
             "expires_at": (now + timedelta(minutes=VERIFICATION_CODE_EXPIRY_MINUTES)).isoformat(),
             "used": False,
+            "delivery_status": "pending",
         })
-        if _is_dev_environment():
-            logger.info(f"[DEV] Password reset code for {email}: {code}")
-        # In production, send actual email here.
+        from services import delivery_service
+
+        provider = delivery_service.build_email_provider()
+        if provider is not None:
+            try:
+                provider_ref = provider.send(
+                    to=email,
+                    subject="Your eKlAVYA password reset code",
+                    body=f"Your eKlAVYA password reset code is {code}. It expires in {VERIFICATION_CODE_EXPIRY_MINUTES} minutes. If you did not request it, ignore this email.",
+                )
+                doc[1].update({"delivery_status": "sent", "delivery_provider": provider_ref})
+            except delivery_service.DeliveryError as delivery_err:
+                doc[1].update({"used": True, "superseded": True, "delivery_status": "failed"})
+                logger.error(f"Password reset delivery failed for {email}: {delivery_err}")
+                raise Exception("Reset email could not be delivered. Please try again later.")
+        elif not _is_dev_environment():
+            doc[1].update({"used": True, "superseded": True, "delivery_status": "not_configured"})
+            logger.error("Email delivery provider is not configured in production.")
+            raise Exception("Password reset is temporarily unavailable. Please try again later.")
+
         result: Dict[str, Any] = {"message": "Password reset code sent to your email"}
         if _is_dev_environment():
             result["code"] = code
@@ -417,7 +470,7 @@ def reset_password_with_code(email: str, code: str, new_password: str) -> Dict[s
         docs = list(
             db.collection("verification_codes")
             .where("email", "==", email)
-            .where("code", "==", code)
+            .where("code_hash", "==", _code_hash(code))
             .where("type", "==", "password_reset")
             .limit(1)
             .stream()
@@ -457,67 +510,72 @@ def reset_password_with_code(email: str, code: str, new_password: str) -> Dict[s
 def send_phone_otp(phone: str) -> Dict[str, Any]:
     """
     Send OTP to parent's phone number.
-    
-    Generates a 6-digit numeric OTP and stores it in Firestore.
-    In production, this would also send an actual SMS to the phone.
-    
-    Args:
-        phone: Parent's phone number in +91XXXXXXXXXX format
-    
-    Returns:
-        Dict containing message and OTP (OTP field for dev only)
-    
-    Raises:
-        Exception: If OTP generation or storage fails
-    
-    Example:
-        >>> result = send_phone_otp("+919876543210")
-        >>> print(result['message'])
-        'OTP sent'
+
+    Generates a 6-digit numeric OTP, stores ONLY its SHA-256 in Firestore,
+    and delivers it through the configured SMS provider (GAP-023). In
+    production a missing/failing provider surfaces an error and the created
+    OTP is invalidated — no usable undelivered OTP exists. In development
+    the OTP is additionally returned in the response.
     """
     try:
         phone = _normalize_phone(phone)
         logger.info(f"Sending phone OTP to: {phone}")
-        
+
         # Generate OTP
         otp = generate_otp()
-        
+
         # Get Firestore client
         db = get_firestore_client()
-        
+
         # Resending invalidates any previous unused OTPs for this phone
         _invalidate_previous_codes(db, "phone", phone, "phone")
-        
+
         # Calculate expiry timestamp
         now = datetime.now(timezone.utc)
         expires_at = now + timedelta(minutes=VERIFICATION_CODE_EXPIRY_MINUTES)
-        
-        # Store OTP in Firestore
+
+        # Store only the hash — plaintext OTPs never persist.
         otp_data = {
             "phone": phone,
-            "otp": otp,
+            "code_hash": _code_hash(otp),
             "created_at": now.isoformat(),
             "expires_at": expires_at.isoformat(),
             "used": False,
-            "type": "phone"
+            "type": "phone",
+            "delivery_status": "pending",
         }
-        
+
         verification_ref = db.collection("verification_codes")
         doc_ref = verification_ref.add(otp_data)
-        
+
         logger.info(f"OTP stored successfully. Doc ID: {doc_ref[1].id}")
-        if _is_dev_environment():
-            logger.info(f"[DEV] OTP for {phone}: {otp}")
-        
-        # In production, send actual SMS here
-        # sms_service.send_otp_sms(phone, otp)
-        
+
+        # Deliver through the configured SMS provider (GAP-023).
+        from services import delivery_service
+
+        provider = delivery_service.build_sms_provider()
+        if provider is not None:
+            try:
+                provider_ref = provider.send(
+                    to=phone,
+                    body=f"Your eKlAVYA verification code is {otp}. It expires in {VERIFICATION_CODE_EXPIRY_MINUTES} minutes.",
+                )
+                doc_ref[1].update({"delivery_status": "sent", "delivery_provider": provider_ref})
+            except delivery_service.DeliveryError as delivery_err:
+                doc_ref[1].update({"used": True, "superseded": True, "delivery_status": "failed"})
+                logger.error(f"Phone OTP delivery failed for {phone}: {delivery_err}")
+                raise Exception("Verification SMS could not be delivered. Please try again later.")
+        elif not _is_dev_environment():
+            doc_ref[1].update({"used": True, "superseded": True, "delivery_status": "not_configured"})
+            logger.error("SMS delivery provider is not configured in production.")
+            raise Exception("Phone verification is temporarily unavailable. Please try again later.")
+
         result: Dict[str, Any] = {"message": "OTP sent"}
         if _is_dev_environment():
             # Dev/demo convenience only — never exposed in production.
             result["otp"] = otp
         return result
-    
+
     except Exception as e:
         logger.error(f"Error sending phone OTP: {e}")
         logger.exception("Full traceback:")
@@ -555,9 +613,9 @@ def confirm_phone_otp(phone: str, otp: str) -> Dict[str, Any]:
         # Get Firestore client
         db = get_firestore_client()
         
-        # Query verification codes
+        # Query by hash — plaintext OTPs are never stored.
         verification_ref = db.collection("verification_codes")
-        query = verification_ref.where("phone", "==", phone).where("otp", "==", otp).where("type", "==", "phone").limit(1)
+        query = verification_ref.where("phone", "==", phone).where("code_hash", "==", _code_hash(otp)).where("type", "==", "phone").limit(1)
         docs = list(query.stream())
         
         if not docs:

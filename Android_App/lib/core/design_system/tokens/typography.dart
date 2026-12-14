@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'colors.dart';
 
 /// Design tokens for typography specified in Phase 03 text.md §2.6.

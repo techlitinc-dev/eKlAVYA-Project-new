@@ -1,6 +1,8 @@
 # Phase 13 — Security, Testing & End-to-End Verification Summary
 
-**Status:** Completed, Fully Verified & Release Approved  
+> **HISTORICAL SNAPSHOT (2026-11-17) — NOT A CURRENT RELEASE APPROVAL.** Counts and sign-off below describe the 2026-11-17 tree only. The current release baseline is [`GAP.md`](../../GAP.md) and [`artifacts/qa/release_gate_summary.json`](../../artifacts/qa/release_gate_summary.json); real-device and live-provider lanes remain quarantined there.
+
+**Status (2026-11-17 snapshot):** Completed for that snapshot; superseded by `GAP.md`  
 **Date:** 2026-11-17  
 **Branch:** main  
 **Applications:** 
@@ -141,6 +143,6 @@ Phase 13 delivers the final security hardening review, automated test verificati
 
 ## 7. Final Sign-off Decision
 
-All security hardening checks pass, automated test suites are green across both codebases (336 Flutter tests, 7 Web tests, 0 analyze errors, 0 build errors), overall Flutter line coverage is 73.0% (controllers 77.2%), and every step of the 14-step workflow is verified or recorded as an explicit backend blocker in [expected-output.md](file:///c:/Users/admin/Documents/eKlAVYA-Project-main/flutter-docs/phase-13-security-testing-e2e-verification/expected-output.md).
+As of 2026-11-17, the then-current automated suites were green (336 Flutter tests, 7 Web tests, 0 analyze errors, 0 build errors) with 73.0% Flutter line coverage; see [expected-output.md](expected-output.md). Those counts and the sign-off below are retained for history and do **not** approve the current tree.
 
-**Release Sign-off: APPROVED**
+**Release Sign-off (2026-11-17 snapshot only): APPROVED — SUPERSEDED BY `GAP.md`**

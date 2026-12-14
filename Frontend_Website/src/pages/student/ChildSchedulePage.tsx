@@ -19,10 +19,9 @@ import { ScheduleCard } from '../../components/glass/ScheduleCard';
 
 export const ChildSchedulePage: React.FC = () => {
   const navigate = useNavigate();
-  const { session } = useAuth();
-  // The logged-in student's own id (normalizeSession supplies the demo-child
-  // fallback for student sessions); never hardcode another family's child.
-  const studentId = session?.studentId || session?.student_id || session?.child_id || 'child_demo_aarav';
+  const { session, loading: authLoading } = useAuth();
+  // Identity comes only from the hydrated student session — never a demo child.
+  const studentId = session?.studentId || session?.student_id || session?.child_id || '';
 
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [summary, setSummary] = useState<ProgressSummary | null>(null);
@@ -60,8 +59,15 @@ export const ChildSchedulePage: React.FC = () => {
   };
 
   useEffect(() => {
+    if (authLoading) return;
+    if (!studentId) {
+      setSchedule(null);
+      setLoading(false);
+      return;
+    }
     loadScheduleData();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentId, authLoading]);
 
   if (loading) {
     return (

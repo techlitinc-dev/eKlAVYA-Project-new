@@ -97,7 +97,7 @@ class ToolsRemoteDataSourceImpl implements ToolsRemoteDataSource {
       queryParameters: {
         if (exam != null && exam.isNotEmpty) 'exam': exam,
         'category': category,
-        if (studentAir != null) 'studentAir': studentAir,
+        'studentAir': ?studentAir,
       },
     );
     final raw = response.data?['colleges'];

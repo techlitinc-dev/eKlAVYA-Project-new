@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import '../../../../core/network/dio_provider.dart';
+import '../../../../core/session/session_providers.dart';
 import '../../data/datasources/custom_test_remote_data_source.dart';
 import '../../data/repositories/custom_test_repository_impl.dart';
 import '../../domain/repositories/custom_test_repository.dart';
@@ -23,5 +24,9 @@ final customTestRepositoryProvider = Provider<CustomTestRepository>((ref) {
 final ctgControllerProvider =
     StateNotifierProvider.autoDispose<CtgController, CtgState>((ref) {
   final repository = ref.watch(customTestRepositoryProvider);
-  return CtgController(repository: repository);
+  final sessionManager = ref.watch(sessionManagerProvider);
+  return CtgController(
+    repository: repository,
+    ownerId: sessionManager.currentSession?.actorId,
+  );
 });

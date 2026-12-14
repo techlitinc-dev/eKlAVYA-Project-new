@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/design_system/components/error_state.dart';
@@ -117,7 +117,7 @@ class _ReportBody extends ConsumerWidget {
                     child: _metric('Accuracy', '${a.accuracy.toStringAsFixed(1)}%'),
                   ),
                   Expanded(
-                    child: _metric('Percentile', '${a.percentile.toStringAsFixed(2)}'),
+                    child: _metric('Percentile', a.percentile.toStringAsFixed(2)),
                   ),
                 ],
               ),

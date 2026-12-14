@@ -12,12 +12,21 @@ import {
   Flag,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useStudentIdentity } from '../../context/useStudentIdentity';
 import { apiFetch } from '../../lib/api';
 import { LatexRenderer } from '../../components/LatexRenderer';
 
+// F042: 60-second client cache for PYQ question pages (keyed by the full
+// filter+page signature). Prevents redundant network traffic when switching
+// filters back and forth without serving stale data beyond 60s.
+const PYQ_PAGE_CACHE = new Map<string, { ts: number; data: any }>();
+const PYQ_CACHE_TTL_MS = 60_000;
+
 export const StudentPyqAndNcert: React.FC = () => {
   const { session } = useAuth();
-  const studentId = session?.studentId || 'child_demo_aarav';
+  // GAP-029: never fall back to a demo identity — null until a real student
+  // session exists; the bookmark flow below is gated on it.
+  const studentId = useStudentIdentity();
 
   const [activeTab, setActiveTab] = useState<'pyq' | 'ncert'>('pyq');
 
@@ -29,6 +38,11 @@ export const StudentPyqAndNcert: React.FC = () => {
   const [zoneFilter, setZoneFilter] = useState<string>('');
   const [yearFilter, setYearFilter] = useState<string>('');
   const [questions, setQuestions] = useState<any[]>([]);
+  // F042: independent filter metadata + 60s client cache + server pagination.
+  const [filterMeta, setFilterMeta] = useState<{ chapters: any[]; years: number[] }>({ chapters: [], years: [] });
+  const [page, setPage] = useState(0);
+  const PAGE_SIZE = 20;
+  const [totalCount, setTotalCount] = useState(0);
   const [pyqStats, setPyqStats] = useState<any>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState('wrong_answer');
@@ -48,7 +62,7 @@ export const StudentPyqAndNcert: React.FC = () => {
   const [ncertSubject, setNcertSubject] = useState<string>('Biology');
   const [ncertModules, setNcertModules] = useState<any[]>([]);
 
-  const loadQuestions = async () => {
+  const loadQuestions = async (useCache = true) => {
     const params = new URLSearchParams();
     if (examFilter) params.set('examId', examFilter);
     if (subjectFilter) params.set('subjectId', subjectFilter);
@@ -56,21 +70,57 @@ export const StudentPyqAndNcert: React.FC = () => {
     if (typeFilter) params.set('qType', typeFilter);
     if (zoneFilter) params.set('revisionZone', zoneFilter);
     if (yearFilter) params.set('years', yearFilter);
-    params.set('limit', '50');
+    params.set('offset', String(page * PAGE_SIZE));
+    params.set('limit', String(PAGE_SIZE));
+
+    const cacheKey = params.toString();
+    const cached = PYQ_PAGE_CACHE.get(cacheKey);
+    if (useCache && cached && Date.now() - cached.ts < PYQ_CACHE_TTL_MS) {
+      setQuestions(cached.data.questions);
+      setTotalCount(cached.data.totalCount);
+      if (cached.data.questions.length > 0) setSelectedQuestion(cached.data.questions[0]);
+      else setSelectedQuestion(null);
+      return;
+    }
 
     try {
-      const res = await apiFetch(`/api/cpyqb/questions?${params.toString()}`);
+      const res = await apiFetch(`/api/cpyqb/questions?${cacheKey}`);
       const list = res?.questions || [];
+      const total = typeof res?.totalCount === 'number' ? res.totalCount : list.length;
+      PYQ_PAGE_CACHE.set(cacheKey, { ts: Date.now(), data: { questions: list, totalCount: total } });
       setQuestions(list);
-      if (list.length > 0 && (!selectedQuestion || !list.some((q: any) => q.id === selectedQuestion.id))) {
+      setTotalCount(total);
+      if (list.length > 0) {
         setSelectedQuestion(list[0]);
-      } else if (list.length === 0) {
+      } else {
         setSelectedQuestion(null);
       }
     } catch (e) {
       console.error(e);
     }
   };
+
+  // F042: filter choices load independently of the current question page.
+  useEffect(() => {
+    if (!studentId) return;
+    const params = new URLSearchParams();
+    if (examFilter) params.set('examId', examFilter);
+    if (subjectFilter) params.set('subjectId', subjectFilter);
+    apiFetch(`/api/cpyqb/filter-metadata?${params.toString()}`)
+      .then((res) => {
+        setFilterMeta({
+          chapters: res?.chapters || [],
+          years: res?.years || [],
+        });
+      })
+      .catch(() => setFilterMeta({ chapters: [], years: [] }));
+  }, [examFilter, subjectFilter, studentId]);
+
+  // Changing any filter returns to page 0; page changes re-fetch.
+  useEffect(() => {
+    setPage(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [examFilter, subjectFilter, chapterFilter, typeFilter, zoneFilter, yearFilter]);
 
   const loadNcertModules = async (subj: string) => {
     try {
@@ -102,21 +152,16 @@ export const StudentPyqAndNcert: React.FC = () => {
   useEffect(() => {
     loadQuestions();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [examFilter, subjectFilter, chapterFilter, typeFilter, zoneFilter, yearFilter]);
+  }, [examFilter, subjectFilter, chapterFilter, typeFilter, zoneFilter, yearFilter, page, studentId]);
 
   useEffect(() => {
     loadNcertModules(ncertSubject);
   }, [ncertSubject]);
 
-  // Distinct chapters for the chapter filter, derived from the loaded list
-  const chapterOptions = Array.from(
-    new Map(questions.map((q: any) => [q.chapterId, q.chapter])).entries()
-  );
-
-  // Distinct exam years for the year-wise filter (from the loaded bank)
-  const yearOptions = Array.from(
-    new Set(questions.map((q: any) => q.year).filter(Boolean))
-  ).sort((a: any, b: any) => b - a) as number[];
+  // F042: chapters/years come from the full-bank metadata endpoint, not just
+  // the currently loaded page.
+  const chapterOptions: [string, string][] = filterMeta.chapters.map((c: any) => [c.chapterId, c.chapter]);
+  const yearOptions: number[] = filterMeta.years || [];
 
   const selectedIndex = selectedQuestion
     ? questions.findIndex((q: any) => q.id === selectedQuestion.id)
@@ -196,7 +241,7 @@ export const StudentPyqAndNcert: React.FC = () => {
   };
 
   const handleBookmarkQuestion = async () => {
-    if (!selectedQuestion) return;
+    if (!selectedQuestion || !studentId) return;
     try {
       const nbRes = await apiFetch(`/api/notebook?studentId=${encodeURIComponent(studentId)}`);
       const defaultNotebookId = nbRes?.notebooks?.[0]?.notebookId || 'nb_default_physics';
@@ -430,6 +475,28 @@ export const StudentPyqAndNcert: React.FC = () => {
                   </button>
                 );
               })}
+              {/* F042: explicit server pagination controls (independent of scroll) */}
+              <div className="sticky bottom-0 pt-2 pb-1 bg-slate-900/95 backdrop-blur-sm border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
+                <button
+                  type="button"
+                  disabled={page === 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  ← Prev
+                </button>
+                <span>
+                  Page {page + 1} of {Math.max(1, Math.ceil(totalCount / PAGE_SIZE))} ({totalCount} total)
+                </span>
+                <button
+                  type="button"
+                  disabled={(page + 1) * PAGE_SIZE >= totalCount}
+                  onClick={() => setPage((p) => p + 1)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Next →
+                </button>
+              </div>
             </div>
 
             {/* Right Interactive Problem Workspace */}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import {
   GraduationCap,
@@ -139,10 +139,10 @@ export const LandingPage: React.FC = () => {
       {/* Live Telemetry Bar from Backend */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
         {[
-          { label: 'Syllabus Micro-Topics', value: kpis?.syllabus_micro_topics ?? 126, accent: 'text-sky-400' },
-          { label: 'Curated LaTeX PYQs', value: kpis?.total_pyq_questions ?? 129, accent: 'text-emerald-400' },
-          { label: 'Formula Flashcards', value: kpis?.total_flashcards ?? 131, accent: 'text-indigo-400' },
-          { label: 'NCERT Line Modules', value: kpis?.total_ncert_modules ?? 83, accent: 'text-amber-400' },
+          { label: 'Syllabus Micro-Topics', value: kpis?.syllabus_micro_topics ?? '—', accent: 'text-sky-400' },
+          { label: 'Curated LaTeX PYQs', value: kpis?.total_pyq_questions ?? '—', accent: 'text-emerald-400' },
+          { label: 'Formula Flashcards', value: kpis?.total_flashcards ?? '—', accent: 'text-indigo-400' },
+          { label: 'NCERT Line Modules', value: kpis?.total_ncert_modules ?? '—', accent: 'text-amber-400' },
           { label: 'IIT/NIT/AIIMS Cutoffs', value: kpis?.total_colleges_tracked ?? 17, accent: 'text-purple-400' },
           { label: 'Active Students', value: kpis?.total_students ?? 10, accent: 'text-rose-400' },
         ].map((stat) => (
@@ -181,7 +181,7 @@ export const LandingPage: React.FC = () => {
               </li>
               <li className="flex items-center gap-2">
                 <CheckCircle2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                3D Flip Flashcards, Smart/Error Notebooks, Rank Predictor & OMR Grader
+                3D Flip Flashcards, Smart/Error Notebooks & Rank Predictor
               </li>
             </ul>
           </div>
@@ -210,7 +210,7 @@ export const LandingPage: React.FC = () => {
               </li>
               <li className="flex items-center gap-2">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                Child Assignment Tracking with 6-Char Join Code (`6X9A21`)
+                Child Assignment Tracking with 6-Character Join Codes
               </li>
               <li className="flex items-center gap-2">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -352,7 +352,7 @@ function extractApiError(err: any, fallback: string): string {  const data = err
 
 export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register' | 'onboarding' }> = ({  initialTab = 'login',
 }) => {
-  const { session, loginWithSession, switchDemoRole } = useAuth();
+  const { session, loginWithSession } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const logoutState = (location.state || {}) as { loggedOut?: boolean; tab?: string };
@@ -531,8 +531,41 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
       }
     }
   }, [session?.role, session?.parent_id]);
+
+  // GAP-022: resume exactly at the first incomplete onboarding step from the
+  // server's persisted status — a refresh must not reset wizard progress.
+  // Runs once per parent identity; later step navigation is user-driven.
+  const onboardingResumeAttempted = useRef<string | null>(null);
+  useEffect(() => {
+    if (mode !== 'onboarding' || !parentId) return;
+    if (onboardingResumeAttempted.current === parentId) return;
+    onboardingResumeAttempted.current = parentId;
+    let cancelled = false;
+    api
+      .get(`/api/onboarding/status?parent_id=${encodeURIComponent(parentId)}`)
+      .then((res) => {
+        if (cancelled) return;
+        const s = res.data || {};
+        if (s.onboarding_complete) {
+          setStep(3);
+          setStatusMsg('Onboarding is already complete for this account.');
+        } else if (!s.preferences_completed) {
+          setStep(1);
+        } else if (!s.child_profile_completed) {
+          setStep(2);
+        } else {
+          setStep(3);
+        }
+      })
+      .catch(() => {
+        // Status is a convenience — the wizard still works from local state.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, parentId]);
   const [language, setLanguage] = useState('en');
-  const [childName, setChildName] = useState('Aarav Sharma');
+  const [childName, setChildName] = useState('');
   const [childUsername, setChildUsername] = useState('');
   const [childGrade, setChildGrade] = useState(12);
   const [examType, setExamType] = useState('JEE_MAIN');  const [onboardingExamDate, setOnboardingExamDate] = useState(() => {
@@ -580,7 +613,10 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
   const [includeChild, setIncludeChild] = useState(true);
   const [childAge, setChildAge] = useState(17);
   const [childLevel, setChildLevel] = useState<'beginner' | 'intermediate' | 'advanced'>('intermediate');
-  const [childPassword, setChildPassword] = useState('StudentPass123!');
+  const [childPassword, setChildPassword] = useState('');
+  // GAP-030: the child password is always parent-entered (registration form or
+  // the onboarding wizard step 2) — a reusable hardcoded credential is never
+  // used or pre-filled.
   const [statusMsg, setStatusMsg] = useState<string | null>(
     logoutState.loggedOut || logoutNoticeRole ? 'Logged out successfully.' : null
   );
@@ -838,14 +874,37 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
                   ? { Physics: 25, Chemistry: 25, Biology: 50 }
                   : { Physics: 35, Chemistry: 30, Mathematics: 35 },
             });
-          } catch {}
+          } catch (examErr: any) {
+            // GAP-022: a failed exam-selection step must be visible, not
+            // silently swallowed — the account is usable and the parent can
+            // finish exam selection from the dashboard.
+            console.warn('Post-registration exam selection failed:', examErr);
+            setErrorMsg(
+              `Account created, but exam selection failed (${extractApiError(examErr, 'unknown error')}). You can complete it from the parent dashboard.`
+            );
+          }
 
+          let seedWarning = '';
           try {
             await api.post('/api/hermes/admin/seed-topics');
-          } catch {}
+          } catch (seedErr) {
+            console.warn('Topic seeding failed:', seedErr);
+            seedWarning = ' (Topic seeding failed — an admin can reseed later.)';
+          }
+
+          // GAP-022: never install a placeholder/non-JWT session. Without a
+          // real login token the session stays unauthenticated and the user
+          // is sent to log in with their new credentials.
+          if (!parentToken) {
+            setStatusMsg(
+              `Parent account created and Child "${childName}" linked! Log in with your email and password to continue.${seedWarning}`
+            );
+            navigate('/login');
+            return;
+          }
 
           loginWithSession({
-            token: parentToken || res.data.token || 'demo-parent-token',
+            token: parentToken,
             refresh_token: parentRefreshToken,
             role: 'parent',
             name: name,
@@ -855,7 +914,7 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
             student_id: newChildId,
           });
 
-          setStatusMsg(`Parent account created and Child "${childName}" linked successfully! Verify your email to finish setup.`);
+          setStatusMsg(`Parent account created and Child "${childName}" linked successfully! Verify your email to finish setup.${seedWarning}`);
           startLinkedVerification({ type: 'dashboard' });
           return;
         }
@@ -887,15 +946,22 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
     setErrorMsg(null);
     try {
       if (step === 1) {
-        await api
-          .post(`/api/onboarding/preferences?parent_id=${parentId}`, {
+        // GAP-022: a failed preferences step must block and surface the error
+        // — never advance silently past a server-side failure.
+        try {
+          await api.post(`/api/onboarding/preferences?parent_id=${parentId}`, {
             language,
             email_notifications: true,
             sms_notifications: true,
             push_notifications: true,
             teaching_involvement: 'high',
-          })
-          .catch(() => {});
+          });
+        } catch (err: any) {
+          setErrorMsg(
+            `Could not save preferences (${extractApiError(err, 'unknown error')}). Please try again.`
+          );
+          return;
+        }
         setStep(2);
       } else if (step === 2) {
         // Client-side checks matching ChildProfileRequest — the server
@@ -908,17 +974,34 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
           setErrorMsg('Student username must be 3–30 characters (letters, numbers, _ allowed).');
           return;
         }
-        const res = await api
-          .post(`/api/onboarding/child?parent_id=${parentId}`, {
+        // GAP-030: the wizard child credential is parent-entered — never a
+        // reusable hardcoded default.
+        if (childPassword.length < 8) {
+          setErrorMsg('Set a student password of at least 8 characters.');
+          return;
+        }
+        let createdChildId = '';
+        try {
+          const res = await api.post(`/api/onboarding/child?parent_id=${parentId}`, {
             name: childName,
             age: 17,
             grade: childGrade,
             current_level: 'intermediate',
             username: childUsername,
-            password: 'StudentPass123!',
-          })
-          .catch(() => ({ data: {} as any }));
-        if (res.data?.child_id) setChildId(res.data.child_id);
+            password: childPassword,
+          });
+          createdChildId = res.data?.child_id || '';
+        } catch (err: any) {
+          // GAP-030: a failed child step must block step 3 — the exam step
+          // needs a real child ID.
+          setErrorMsg(`Could not create the child profile (${extractApiError(err, 'unknown error')}). Please try again.`);
+          return;
+        }
+        if (!createdChildId) {
+          setErrorMsg('The server did not return a child id. Please try again.');
+          return;
+        }
+        setChildId(createdChildId);
         setStep(3);
       } else if (step === 3) {
         const totalW = Object.values(onboardingWeights).reduce((a, b) => a + b, 0);
@@ -936,23 +1019,29 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
             subject_preferences: onboardingWeights,
           }
         );
-        await api.post('/api/hermes/admin/seed-topics').catch(() => {});
+        // GAP-022: seed failure is visible but non-blocking — exam selection
+        // (the critical step) already succeeded.
+        let seedWarning = '';
+        try {
+          await api.post('/api/hermes/admin/seed-topics');
+        } catch (seedErr) {
+          console.warn('Topic seeding failed:', seedErr);
+          seedWarning = ' (Topic seeding failed — an admin can reseed later.)';
+        }
         // Preserve a real registered parent's session (updating it with the
-        // newly created child). switchDemoRole would replace it with the
-        // demo parent account, hiding the new parent's own dashboard.
+        // newly created child). GAP-022: never substitute the demo parent —
+        // a mismatched session is left alone; AppShell sends it to login.
         if (session?.role === 'parent' && session?.token && session.parent_id === parentId) {
           loginWithSession({
             ...session,
             child_id: childId,
             student_id: childId,
           });
-        } else {
-          await switchDemoRole('parent').catch(() => {});
         }
 
         if (res.data?.diagnostic_test_id) {
           setOnboardingSuccessResponse(res.data);
-          setStatusMsg('Diagnostic test assigned and onboarding completed successfully!');
+          setStatusMsg(`Diagnostic test assigned and onboarding completed successfully!${seedWarning}`);
         } else {
           navigate('/parent/dashboard');
         }
@@ -996,7 +1085,7 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
               {mode === 'onboarding' ? '3-Step Parent & Child Onboarding' : 'Sign In / Register'}
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              Connected to real FastAPI & Firestore Auth (`/api/auth/*` & `/api/onboarding/*`)
+              Secure sign-in with role-based account protection
             </p>
           </div>
           <Link to="/" className="text-xs text-sky-400 hover:underline">
@@ -1130,7 +1219,7 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
               <div className="p-3 rounded-xl bg-indigo-950/40 border border-indigo-500/40 text-xs text-indigo-300 space-y-1">
                 <div className="font-bold flex items-center gap-1.5 text-indigo-200">
                   <Sparkles className="w-3.5 h-3.5" />
-                  DEV ONLY — Code Returned by Server (phase-05 §3.3):
+                  DEV ONLY — Verification Code Returned by Server:
                 </div>
                 <div className="font-mono text-base font-black tracking-widest text-white">
                   {devCode}
@@ -1280,7 +1369,7 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
               {step === 1 && (
                 <div className="space-y-4">
                   <label className="block text-xs font-semibold text-slate-300">
-                    Preferred Mentor & Summary Language (`POST /api/onboarding/preferences`)
+                    Preferred Mentor & Summary Language
                   </label>
                   <select
                     value={language}
@@ -1298,7 +1387,7 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
                 <div className="space-y-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Student Full Name (`POST /api/onboarding/child`)
+                      Student Full Name
                     </label>
                     <input
                       value={childName}
@@ -1332,6 +1421,20 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
                       </select>
                     </div>
                   </div>
+                  {/* GAP-030: the student credential is chosen here — never a
+                      reusable hardcoded password. */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Student Password (min. 8 characters)
+                    </label>
+                    <input
+                      type="password"
+                      value={childPassword}
+                      onChange={(e) => setChildPassword(e.target.value)}
+                      placeholder="Choose a password for the student login"
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    />
+                  </div>
                 </div>
               )}
 
@@ -1339,7 +1442,7 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
                 <div className="space-y-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Target Entrance Exam (`GET /api/onboarding/exams/available` → `POST /api/onboarding/exam/select`)
+                      Target Entrance Exam
                     </label>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {availableExams.map((ex) => (

@@ -14,8 +14,8 @@ Version: 1.0.0
 
 import logging
 import uuid
-import random
-import string
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional
 
@@ -186,7 +186,6 @@ class ChildService:
                 "current_level": profile.current_level,
                 "username": profile.username,
                 "email": child_email,  # Store child's email
-                "password": profile.password,
                 "password_hash": hashed_password,
                 "created_at": SERVER_TIMESTAMP,
                 "updated_at": SERVER_TIMESTAMP
@@ -580,9 +579,11 @@ class ChildService:
 
             # Seed demo child if aarav or demo parent has no children
             if not docs and parent_id in ["parent_demo_eklavya", "test_parent_123"]:
-                from routers.superadmin_router import ensure_demo_accounts_seeded
-                ensure_demo_accounts_seeded()
-                docs = list(children_ref.where("parent_id", "==", parent_id).stream())
+                from routers.superadmin_router import demo_seeding_enabled, ensure_demo_accounts_seeded
+
+                if demo_seeding_enabled():
+                    ensure_demo_accounts_seeded()
+                    docs = list(children_ref.where("parent_id", "==", parent_id).stream())
 
             now = datetime.now(timezone.utc)
             children = []
@@ -666,7 +667,6 @@ class ChildService:
                 "current_level": request.current_level or "intermediate",
                 "username": username,
                 "email": student_email,
-                "password": request.password,
                 "password_hash": hashed_pw,
                 "created_at": SERVER_TIMESTAMP,
                 "updated_at": SERVER_TIMESTAMP
@@ -732,9 +732,11 @@ class ChildService:
 
             if not docs:
                 if clean_email in ["aarav@example.com", "aarav@eklavya.ai"]:
-                    from routers.superadmin_router import ensure_demo_accounts_seeded
-                    ensure_demo_accounts_seeded()
-                    docs = list(children_ref.where("username", "==", "aarav_jee2026").limit(1).stream())
+                    from routers.superadmin_router import demo_seeding_enabled, ensure_demo_accounts_seeded
+
+                    if demo_seeding_enabled():
+                        ensure_demo_accounts_seeded()
+                        docs = list(children_ref.where("username", "==", "aarav_jee2026").limit(1).stream())
 
             if not docs:
                 raise HTTPException(
@@ -771,40 +773,48 @@ class ChildService:
             for rc in recent_codes:
                 rc_data = rc.to_dict() or {}
                 created = rc_data.get("created_at")
-                if created and hasattr(created, "timestamp"):
-                    dt = datetime.fromtimestamp(created.timestamp(), tz=timezone.utc)
-                    if (datetime.now(timezone.utc) - dt).total_seconds() < 60:
-                        raise HTTPException(
-                            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                            detail="Please wait 60 seconds before requesting another OTP."
-                        )
+                created_dt = None
+                if isinstance(created, datetime):
+                    created_dt = created if created.tzinfo else created.replace(tzinfo=timezone.utc)
+                elif isinstance(created, str):
+                    try:
+                        parsed_created = datetime.fromisoformat(created.replace("Z", "+00:00"))
+                        created_dt = parsed_created if parsed_created.tzinfo else parsed_created.replace(tzinfo=timezone.utc)
+                    except ValueError:
+                        created_dt = None
+                if created_dt and (datetime.now(timezone.utc) - created_dt).total_seconds() < 60:
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail="Please wait 60 seconds before requesting another OTP."
+                    )
 
-            # Generate random 6-digit numeric OTP
-            otp = ''.join(random.choices(string.digits, k=6))
-            expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+            # Generate a cryptographically random 6-digit numeric OTP and store
+            # only its hash. No environment logs or responses reveal the value.
+            otp = ''.join(secrets.choice("0123456789") for _ in range(6))
+            otp_hash = hashlib.sha256(otp.encode("utf-8")).hexdigest()
+            now = datetime.now(timezone.utc)
+            expires_at = now + timedelta(minutes=10)
 
             verification_data = {
                 "email": clean_email,
-                "code": otp,
+                "code_hash": otp_hash,
                 "parent_id": parent_id,
                 "student_id": student_doc.id,
                 "type": "student_link",
                 "attempts": 0,
-                "created_at": SERVER_TIMESTAMP,
-                "expires_at": expires_at,
+                "created_at": now.isoformat(),
+                "expires_at": expires_at.isoformat(),
                 "used": False
             }
 
             verification_ref.add(verification_data)
-            logger.info(f"Student linking OTP generated successfully for {clean_email}")
-            # DEV logger for test runner
-            logger.info(f"[DEV-TEST] Generated student linking OTP for {clean_email}: {otp}")
+            logger.info(f"Student linking OTP generated and hashed successfully for {clean_email}")
 
             return {
                 "message": f"Verification OTP sent to {clean_email}",
                 "student_email": clean_email,
                 "expires_in_minutes": 10,
-                "dev_code": otp
+                "delivery_status": "pending_provider"
             }
         except HTTPException:
             raise
@@ -829,12 +839,13 @@ class ChildService:
             db = get_firestore_client()
             verification_ref = db.collection("verification_codes")
 
-            # Query active verification codes for this student email
+            # Query active codes bound to both this parent and student email.
             query = (
                 verification_ref
                 .where("email", "==", clean_email)
                 .where("type", "==", "student_link")
                 .where("used", "==", False)
+                .where("parent_id", "==", parent_id)
             )
             docs = list(query.stream())
 
@@ -844,20 +855,19 @@ class ChildService:
                     detail="No active OTP found. Please request a new verification code."
                 )
 
-            # Find matching code document
+            supplied_hash = hashlib.sha256(clean_otp.encode("utf-8")).hexdigest()
             matching_doc = None
             for d in docs:
                 data = d.to_dict() or {}
-                if data.get("code") == clean_otp:
+                if data.get("code_hash") == supplied_hash:
                     matching_doc = d
                     break
 
             if not matching_doc:
-                # Increment attempts on existing docs
                 for d in docs:
                     curr_attempts = (d.to_dict() or {}).get("attempts", 0) + 1
                     if curr_attempts >= 5:
-                        d.reference.update({"used": True})
+                        d.reference.update({"used": True, "locked_at": datetime.now(timezone.utc).isoformat()})
                     else:
                         d.reference.update({"attempts": curr_attempts})
                 raise HTTPException(
@@ -865,26 +875,43 @@ class ChildService:
                     detail="Invalid verification code. Please check the code and try again."
                 )
 
-            # Check expiration
             otp_data = matching_doc.to_dict() or {}
             expires_at = otp_data.get("expires_at")
-            if expires_at:
-                if hasattr(expires_at, "timestamp"):
-                    expiry_dt = datetime.fromtimestamp(expires_at.timestamp(), tz=timezone.utc)
-                elif isinstance(expires_at, datetime):
-                    expiry_dt = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
-                else:
-                    expiry_dt = datetime.now(timezone.utc) + timedelta(minutes=10)
+            expiry_dt = None
+            if isinstance(expires_at, datetime):
+                expiry_dt = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
+            elif isinstance(expires_at, str):
+                try:
+                    parsed = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+                    expiry_dt = parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    expiry_dt = None
+            if expiry_dt is None:
+                created_at = otp_data.get("created_at")
+                if isinstance(created_at, datetime):
+                    created_utc = created_at if created_at.tzinfo else created_at.replace(tzinfo=timezone.utc)
+                    expiry_dt = created_utc + timedelta(minutes=10)
+                elif isinstance(created_at, str):
+                    try:
+                        created_parsed = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+                        created_utc = created_parsed if created_parsed.tzinfo else created_parsed.replace(tzinfo=timezone.utc)
+                        expiry_dt = created_utc + timedelta(minutes=10)
+                    except ValueError:
+                        expiry_dt = None
+            if expiry_dt is None:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Verification code is invalid. Please request a new code.")
 
-                if datetime.now(timezone.utc) > expiry_dt:
-                    matching_doc.reference.update({"used": True})
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Verification code has expired. Please request a new code."
-                    )
+            if datetime.now(timezone.utc) > expiry_dt:
+                matching_doc.reference.update({"used": True, "used_at": datetime.now(timezone.utc).isoformat()})
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Verification code has expired. Please request a new code."
+                )
 
-            # Mark code as used
-            matching_doc.reference.update({"used": True})
+            matching_doc.reference.update({
+                "used": True,
+                "used_at": datetime.now(timezone.utc).isoformat()
+            })
 
             # Retrieve student document and link to parent
             children_ref = db.collection("children")

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Design tokens for radii, elevation, and blur specified in Phase 03 text.md §2.2, §2.3, §2.5.
 abstract final class EklavyaShapes {

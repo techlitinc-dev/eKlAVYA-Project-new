@@ -188,15 +188,33 @@ class CtgController extends StateNotifier<CtgState> {
   CtgController({
     required CustomTestRepository repository,
     CbtLocalStore? localStore,
+    String? ownerId,
   })  : _repository = repository,
-        _localStore = localStore ?? CbtLocalStore(),
+        _ownerId = ownerId,
+        _localStore = localStore ?? CbtLocalStore(ownerId: ownerId),
         super(const CtgState()) {
     loadStep1();
   }
 
   final CustomTestRepository _repository;
   final CbtLocalStore _localStore;
+  // F052/F053: measured per-question elapsed seconds (never a constant).
+  final Map<String, int> _timeSpent = <String, int>{};
+  DateTime _questionStartedAt = DateTime.now().toUtc();
+
+  void _flushQuestionTime() {
+    final test = state.test;
+    if (test == null || state.currentIndex >= test.questions.length) return;
+    final now = DateTime.now().toUtc();
+    final delta = now.difference(_questionStartedAt).inSeconds;
+    _questionStartedAt = now;
+    if (delta <= 0) return;
+    final qid = test.questions[state.currentIndex].id;
+    _timeSpent[qid] = (_timeSpent[qid] ?? 0) + delta;
+  }
+  final String? _ownerId;
   Timer? _timer;
+  DateTime? _deadlineAt;
 
   // ── Wizard ───────────────────────────────────────────────────────────────
 
@@ -330,38 +348,85 @@ class CtgController extends StateNotifier<CtgState> {
     final persisted = await _localStore.restoreTest(testId);
     if (persisted == null) return false;
     final savedState = await _localStore.restorePaletteState(testId);
-    _startRunner(persisted, restoredFromLocal: true);
-    if (savedState != null) {
-      final answers =
-          (savedState['answers'] as Map?)?.cast<String, String>() ?? const {};
-      state = state.copyWith(answers: answers);
-    }
+    _startRunner(persisted, restoredFromLocal: true, savedState: savedState);
+    await retryPendingSubmission(testId);
     return true;
   }
 
-  void _startRunner(CtgGeneratedTestDto test, {required bool restoredFromLocal}) {
+  void _startRunner(
+    CtgGeneratedTestDto test, {
+    required bool restoredFromLocal,
+    Map<String, dynamic>? savedState,
+  }) {
     _timer?.cancel();
-    final palette = <String, CbtPaletteState>{
-      for (var i = 0; i < test.questions.length; i++)
-        test.questions[i].id: i == 0
-            ? CbtPaletteState.unattempted
-            : CbtPaletteState.notVisited,
-    };
+
+    final now = DateTime.now().toUtc();
+    final parsedDeadline = savedState == null
+        ? null
+        : DateTime.tryParse((savedState['deadlineAt'] ?? '').toString());
+    final savedDeadline = parsedDeadline?.toUtc();
+    _deadlineAt = savedDeadline != null && savedDeadline.isAfter(now)
+        ? savedDeadline
+        : now.add(Duration(minutes: test.durationMinutes));
+    final secondsLeft = _deadlineAt!.difference(now).inSeconds.clamp(0, test.durationMinutes * 60);
+
+    final savedPalette = <String, CbtPaletteState>{};
+    final rawPalette = savedState?['palette'];
+    if (rawPalette is Map) {
+      for (final entry in rawPalette.entries) {
+        final parsed = CbtPaletteState.values.asNameMap()[entry.value.toString()];
+        if (parsed != null) savedPalette[entry.key.toString()] = parsed;
+      }
+    }
+    final palette = savedPalette.isNotEmpty
+        ? savedPalette
+        : <String, CbtPaletteState>{
+            for (var i = 0; i < test.questions.length; i++)
+              test.questions[i].id: i == 0
+                  ? CbtPaletteState.unattempted
+                  : CbtPaletteState.notVisited,
+          };
+
+    final savedIndex = savedState == null ? 0 : (savedState['currentIndex'] as num?)?.toInt() ?? 0;
+    final currentIndex = savedIndex >= 0 && savedIndex < test.questions.length ? savedIndex : 0;
+    final answers = savedState == null
+        ? const <String, String>{}
+        : (savedState['answers'] as Map?)?.cast<String, String>() ?? const <String, String>{};
+
+    // F052: restore measured per-question timing across restart.
+    _timeSpent.clear();
+    final rawTimeSpent = savedState?['timeSpent'];
+    if (rawTimeSpent is Map) {
+      for (final e in rawTimeSpent.entries) {
+        final secs = (e.value as num?)?.toInt();
+        if (secs != null && secs >= 0) _timeSpent[e.key.toString()] = secs;
+      }
+    }
+    _questionStartedAt = DateTime.now().toUtc();
+
     state = state.copyWith(
       isGenerating: false,
       test: () => test,
-      answers: const {},
+      answers: answers,
       palette: palette,
-      currentIndex: 0,
-      secondsLeft: test.durationMinutes * 60,
+      currentIndex: currentIndex,
+      secondsLeft: secondsLeft,
       submitResult: () => null,
       submitError: () => null,
       submissionQueuedOffline: false,
       restoredFromLocal: restoredFromLocal,
     );
+
+    if (secondsLeft <= 0) {
+      submitTest();
+      return;
+    }
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
-      final next = state.secondsLeft - 1;
-      state = state.copyWith(secondsLeft: next < 0 ? 0 : next);
+      final remaining = _deadlineAt == null
+          ? state.secondsLeft - 1
+          : _deadlineAt!.difference(DateTime.now().toUtc()).inSeconds;
+      final next = remaining < 0 ? 0 : remaining;
+      state = state.copyWith(secondsLeft: next);
       if (next <= 0) {
         t.cancel();
         submitTest();
@@ -375,6 +440,7 @@ class CtgController extends StateNotifier<CtgState> {
   void goToQuestion(int index) {
     final test = state.test;
     if (test == null || index < 0 || index >= test.questions.length) return;
+    _flushQuestionTime();
     final palette = Map<String, CbtPaletteState>.from(state.palette);
     final qid = test.questions[index].id;
     if (palette[qid] == CbtPaletteState.notVisited) {
@@ -420,6 +486,7 @@ class CtgController extends StateNotifier<CtgState> {
   void _advance({required bool markForReview}) {
     final test = state.test;
     if (test == null) return;
+    _flushQuestionTime();
     final qid = test.questions[state.currentIndex].id;
     final palette = Map<String, CbtPaletteState>.from(state.palette);
     final hasAnswer = (state.answers[qid] ?? '').trim().isNotEmpty;
@@ -446,11 +513,16 @@ class CtgController extends StateNotifier<CtgState> {
     final test = state.test;
     if (test == null) return;
     _localStore.persistPaletteStateDebounced(test.testId, {
+      if (_ownerId != null) 'ownerId': _ownerId,
       'answers': state.answers,
       'palette': {
         for (final e in state.palette.entries) e.key: e.value.name,
       },
       'currentIndex': state.currentIndex,
+      'secondsLeft': state.secondsLeft,
+      'timeSpent': _timeSpent,
+      'deadlineAt': (_deadlineAt ?? DateTime.now().toUtc()).toIso8601String(),
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
     });
   }
 
@@ -462,6 +534,7 @@ class CtgController extends StateNotifier<CtgState> {
     if (test == null || state.isSubmitting) return false;
     _timer?.cancel();
 
+    _flushQuestionTime();
     final responses = [
       for (final q in test.questions)
         CtgResponseItem(
@@ -477,7 +550,7 @@ class CtgController extends StateNotifier<CtgState> {
           status: (state.answers[q.id] ?? '').trim().isEmpty
               ? 'unattempted'
               : 'answered',
-          timeTaken: 60,
+          timeTaken: _timeSpent[q.id] ?? 0,
         ),
     ];
 
@@ -501,11 +574,57 @@ class CtgController extends StateNotifier<CtgState> {
         // Offline-safe queue (NFR-2)
         await _localStore.queueSubmission(test.testId, {
           'testId': test.testId,
+          if (_ownerId != null) 'ownerId': _ownerId,
           'timeTakenSeconds': timeTaken,
           'responses': [for (final r in responses) r.toJson()],
         });
         state = state.copyWith(
           isSubmitting: false,
+          submissionQueuedOffline: true,
+          submitError: () => error.message,
+        );
+        return false;
+    }
+  }
+
+  /// Retries a queued submission after connectivity returns or a restored
+  /// deep-link is opened again. Duplicate server submissions are rejected by
+  /// the backend idempotency guard.
+  Future<bool> retryPendingSubmission(String testId) async {
+    final pending = await _localStore.pendingSubmission(testId);
+    if (pending == null) return false;
+    final responsesRaw = pending['responses'];
+    final responses = responsesRaw is List
+        ? responsesRaw
+            .whereType<Map>()
+            .map((e) => CtgResponseItem(
+                  questionId: e['questionId']?.toString() ?? '',
+                  selectedOption: e['selectedOption']?.toString(),
+                  numericalValue: e['numericalValue'] is num
+                      ? (e['numericalValue'] as num).toDouble()
+                      : double.tryParse((e['numericalValue'] ?? '').toString()),
+                  status: e['status']?.toString() ?? 'answered',
+                  timeTaken: (e['timeTaken'] as num?)?.toInt() ?? 60,
+                ))
+            .toList()
+        : <CtgResponseItem>[];
+    final result = await _repository.submitTest(
+      testId: pending['testId']?.toString() ?? testId,
+      timeTakenSeconds: (pending['timeTakenSeconds'] as num?)?.toInt() ?? 0,
+      responses: responses,
+    );
+    switch (result) {
+      case ApiSuccess(:final data):
+        await _localStore.clearPending(testId);
+        state = state.copyWith(
+          submissionQueuedOffline: false,
+          submitResult: () => data,
+          submitError: () => null,
+        );
+        await loadAnalysis(testId);
+        return true;
+      case ApiFailure(:final error):
+        state = state.copyWith(
           submissionQueuedOffline: true,
           submitError: () => error.message,
         );
@@ -537,9 +656,13 @@ class CtgController extends StateNotifier<CtgState> {
   void onHomeworkCodeChanged(String code) =>
       state = state.copyWith(homeworkCode: code);
 
+  DateTime? _hwStartedAt;
+  final Map<String, DateTime> _hwFirstAnswered = {};
+
   /// Records an answer for a homework question (separate from the CBT runner's
   /// index-based [answerCurrentQuestion]).
   void answerCurrentQuestionForHomework(String questionId, String answer) {
+    _hwFirstAnswered.putIfAbsent(questionId, () => DateTime.now().toUtc());
     final answers = Map<String, String>.from(state.answers)
       ..[questionId] = answer;
     state = state.copyWith(answers: answers);
@@ -564,6 +687,8 @@ class CtgController extends StateNotifier<CtgState> {
           homework: () => data,
           homeworkError: () => null,
         );
+        _hwStartedAt = DateTime.now().toUtc();
+        _hwFirstAnswered.clear();
         return true;
       case ApiFailure(:final error):
         state = state.copyWith(
@@ -577,6 +702,7 @@ class CtgController extends StateNotifier<CtgState> {
   Future<bool> submitHomework() async {
     final assignment = state.homework;
     if (assignment == null || state.isSubmittingHomework) return false;
+    final submittedAt = DateTime.now().toUtc();
     final responses = [
       for (final q in assignment.questions)
         CtgResponseItem(
@@ -592,13 +718,22 @@ class CtgController extends StateNotifier<CtgState> {
           status: (state.answers[q.id] ?? '').trim().isEmpty
               ? 'unattempted'
               : 'answered',
-          timeTaken: 45,
+          timeTaken: (state.answers[q.id] ?? '').trim().isNotEmpty &&
+                  _hwFirstAnswered[q.id] != null
+              ? submittedAt
+                  .difference(_hwFirstAnswered[q.id]!)
+                  .inSeconds
+                  .clamp(5, 900)
+              : 0,
         ),
     ];
+    final totalElapsed = _hwStartedAt != null
+        ? submittedAt.difference(_hwStartedAt!).inSeconds.clamp(1, 36000)
+        : 0;
     state = state.copyWith(isSubmittingHomework: true, submitError: () => null);
     final result = await _repository.submitAssignment(
       code: assignment.joinCode,
-      timeTakenSeconds: responses.length * 45,
+      timeTakenSeconds: totalElapsed,
       responses: responses,
     );
     switch (result) {

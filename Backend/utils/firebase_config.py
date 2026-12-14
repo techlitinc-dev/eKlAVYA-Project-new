@@ -478,12 +478,11 @@ class InMemoryFirestoreClient:
 
     def _update_doc(self, col_path: str, doc_id: str, data: Dict[str, Any]) -> None:
         if col_path not in self._data or doc_id not in self._data[col_path]:
-            self._set_doc(col_path, doc_id, data)
-        else:
-            curr = self._data[col_path][doc_id]
-            processed = self._resolve_transforms(curr, data)
-            curr.update(processed)
-            self._persist()
+            raise KeyError(f"Document not found for update: {col_path}/{doc_id}")
+        curr = self._data[col_path][doc_id]
+        processed = self._resolve_transforms(curr, data)
+        curr.update(processed)
+        self._persist()
 
     def _delete_doc(self, col_path: str, doc_id: str) -> None:
         if col_path in self._data and doc_id in self._data[col_path]:
@@ -522,15 +521,37 @@ class InMemoryFirestoreClient:
                 ref = InMemoryDocumentReference(self, col_path, doc_id)
                 results.append(InMemoryDocumentSnapshot(doc_id, data, exists=True, reference=ref))
 
+        # Apply requested ordering before limit so fallback query semantics match
+        # Firestore. Missing values sort last; string coercion keeps mixed
+        # timestamp formats deterministic.
+        for field, direction in reversed(order_by):
+            reverse = str(direction).upper() == "DESCENDING"
+
+            def _sort_key(snapshot, field=field):
+                value = (snapshot.to_dict() or {}).get(field)
+                return (value is None, "" if value is None else str(value))
+
+            results.sort(key=_sort_key, reverse=reverse)
+
         if limit_val is not None:
             results = results[:limit_val]
         return results
+
+
+def _is_production_environment() -> bool:
+    """True when ENVIRONMENT=production (fail-fast instead of silent fallback)."""
+    return os.getenv("ENVIRONMENT", "development").strip().lower() == "production"
 
 
 def initialize_firebase() -> None:
     """
     Initialize Firebase Admin SDK with service account credentials,
     falling back to InMemoryFirestoreClient and InMemoryAuthClient when credentials JSON is missing.
+
+    Fallback policy:
+    - development: log a loud warning and use the in-memory clients.
+    - production: raise immediately — never run production on the fake
+      in-memory storage, and never let the auth-bypass fallback activate.
     """
     global _firebase_initialized, _in_memory_client, _in_memory_auth_client
 
@@ -538,25 +559,35 @@ def initialize_firebase() -> None:
         logger.info("Firebase Admin SDK is already initialized")
         return
 
-    try:
-        service_account_path = os.getenv("FIREBASE_CREDENTIALS_PATH") or os.getenv("FIREBASE_SERVICE_ACCOUNT_PATH")
+    service_account_path = os.getenv("FIREBASE_CREDENTIALS_PATH") or os.getenv("FIREBASE_SERVICE_ACCOUNT_PATH")
 
-        if not service_account_path or not os.path.exists(service_account_path):
-            logger.warning(
-                f"Firebase service account not found at: '{service_account_path}'. "
-                "Initializing in-memory fallback Firestore and Auth clients for local/demo execution."
+    if not service_account_path or not os.path.exists(service_account_path):
+        message = (
+            f"Firebase service account not found at: '{service_account_path}'. "
+            "In-memory fallback Firestore and Auth clients are for local/demo execution only."
+        )
+        if _is_production_environment():
+            raise RuntimeError(
+                "Firebase is required in production but no usable service account was "
+                f"found ({message})"
             )
-            _in_memory_client, _in_memory_auth_client = _build_in_memory_clients()
-            _firebase_initialized = True
-            return
+        logger.warning(message + " Initializing in-memory fallback for local/demo execution.")
+        _in_memory_client, _in_memory_auth_client = _build_in_memory_clients()
+        _firebase_initialized = True
+        return
 
+    try:
         logger.info(f"Loading Firebase credentials from: {service_account_path}")
         cred = credentials.Certificate(service_account_path)
         firebase_admin.initialize_app(cred)
         _firebase_initialized = True
-        logger.info("Firebase Admin SDK initialized successfully with service account credentials")
-
+        logger.info("STORAGE BACKEND: Google Cloud Firestore (Firebase Admin SDK initialized successfully)")
     except Exception as e:
+        if _is_production_environment():
+            raise RuntimeError(
+                f"Firebase initialization failed in production: {e}. "
+                "Refusing to fall back to in-memory storage."
+            ) from e
         logger.warning(f"Error during Firebase initialization: {e}. Falling back to in-memory Firestore and Auth.")
         _in_memory_client, _in_memory_auth_client = _build_in_memory_clients()
         _firebase_initialized = True
@@ -574,6 +605,11 @@ def get_firestore_client():
         return _in_memory_client
 
     return firestore.client()
+
+
+def is_using_real_firestore() -> bool:
+    """True only when talking to real Google Cloud Firestore (not the fallback)."""
+    return _firebase_initialized and _in_memory_client is None
 
 
 def get_auth_client():
@@ -621,3 +657,9 @@ except Exception as e:
     # Unexpected error - log it but don't crash the application
     logger.error(f"Failed to initialize Firebase on module import: {e}")
     logger.warning("Firebase will attempt to initialize on first use")
+finally:
+    if _in_memory_client is not None:
+        logger.warning(
+            "STORAGE BACKEND: in-memory Firestore fallback (JSON snapshot at "
+            "local_data/in_memory_store.json) — NOT cloud Firestore."
+        )

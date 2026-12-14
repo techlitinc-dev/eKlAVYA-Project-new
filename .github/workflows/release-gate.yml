@@ -1,0 +1,69 @@
+name: release-gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy_staging:
+        description: "Deploy the verified images to staging after all gates pass"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Frontend_Website/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        working-directory: Backend
+        run: |
+          python -m venv venv
+          venv/bin/pip install -r requirements.txt
+      - name: Install frontend dependencies
+        working-directory: Frontend_Website
+        run: npm ci --no-audit --no-fund
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Install Flutter dependencies
+        working-directory: Android_App
+        run: flutter pub get
+      - name: Run unified release gate
+        run: ./scripts/verify_release.sh
+      - name: Upload QA evidence on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase10-qa-evidence
+          path: artifacts/qa/
+          retention-days: 14
+
+  staging:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_staging
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and deploy staging candidate
+        env:
+          RELEASE_VERSION: ${{ github.sha }}
+          STAGING_HOST: ${{ vars.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          test -n "$STAGING_HOST" && test -n "$STAGING_SSH_KEY"
+          ./scripts/deploy_staging.sh --target staging --version "$RELEASE_VERSION"

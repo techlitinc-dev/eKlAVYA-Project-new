@@ -21,12 +21,15 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
+import { FEATURE_NAMES } from '../../lib/featureNames';
 import { LatexRenderer } from '../../components/LatexRenderer';
 import { StatusPill } from '../../components/glass';
 
 export const StudentDashboard: React.FC = () => {
   const { session } = useAuth();
-  const studentId = session?.studentId || 'child_demo_aarav';
+  // GAP-029: never fall back to a demo identity — null until a real student
+  // session exists; every fetch below is gated on isStudentSession.
+  const studentId = session?.studentId ?? null;
   const examType = session?.examType || 'JEE_MAIN';
 
   const [todayData, setTodayData] = useState<any>(null);
@@ -44,49 +47,72 @@ export const StudentDashboard: React.FC = () => {
   const [startTestError, setStartTestError] = useState<string | null>(null);
   const [startTestSuccess, setStartTestSuccess] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // GAP-043: visible per-slice failure state (stale data preserved on retry).
+  const [sliceErrors, setSliceErrors] = useState<string[]>([]);
 
   // Daily Dose Interactive Modal State
   const [showDoseModal, setShowDoseModal] = useState(false);
   const [doseAnswers, setDoseAnswers] = useState<Record<string, string>>({});
+  // GAP-012 honesty: per-question timing is measured from first answer to
+  // submit — never a fabricated constant.
+  const [doseFirstAnsweredAt, setDoseFirstAnsweredAt] = useState<Record<string, number>>({});
   const [doseSubmitted, setDoseSubmitted] = useState(false);
   const [doseResult, setDoseResult] = useState<any>(null);
   const [doseSubmitting, setDoseSubmitting] = useState(false);
 
-  // Target Goal Update State
-  const [goalType, setGoalType] = useState<'questions' | 'minutes'>('questions');
+  const recordDoseAnswer = (questionId: string, value: string) => {
+    setDoseAnswers((prev) => ({ ...prev, [questionId]: value }));
+    setDoseFirstAnsweredAt((prev) =>
+      prev[questionId] ? prev : { ...prev, [questionId]: Date.now() }
+    );
+  };
+
+  // Target Goal Update State (GAP-014: questions/day, bounds 5–200 — the
+  // backend exposes no minutes-based goal field).
   const [goalTarget, setGoalTarget] = useState<number>(25);
   const [goalSavedMsg, setGoalSavedMsg] = useState<string>('');
 
   const loadDashboard = async () => {
+    if (!studentId) {
+      // Incoherent student session — never issue requests with a null/demo ID.
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const now = new Date();
       const monthParam = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      // GAP-043: track per-slice failures visibly instead of silently nulling.
+      const failed: string[] = [];
+      const track = <T,>(label: string, pr: Promise<T>): Promise<T | null> =>
+        pr.catch(() => {
+          failed.push(label);
+          return null;
+        });
       // Entitlements first: Premium-only endpoints are called only when the
       // plan actually includes them (no blind 403s).
-      const entRes = await apiFetch(`/api/hermes/entitlements`).catch(() => null);
-      setEntitlements(entRes);
+      const entRes = await track('Entitlements', apiFetch(`/api/hermes/entitlements`));
+      if (entRes) setEntitlements(entRes);
       const canPredict = Boolean(entRes?.hermes_score_prediction);
       const [todayRes, predRes, doseRes, heatRes, leadRes, diagRes, parentRes] = await Promise.all([
-        apiFetch(`/api/hermes/today`).catch(() => null),
-        canPredict ? apiFetch(`/api/hermes/score-prediction`).catch(() => null) : Promise.resolve(null),
-        apiFetch(`/api/targets/daily-dose?examId=${encodeURIComponent(examType.toLowerCase())}`).catch(() => null),
-        apiFetch(`/api/targets/heatmap?month=${monthParam}`).catch(() => null),
-        apiFetch(`/api/leaderboard/achievements?examType=${encodeURIComponent(examType)}&timeframe=weekly`).catch(
-          () => null
-        ),
-        apiFetch(`/api/diagnostic-test/assigned?student_id=${encodeURIComponent(studentId)}`).catch(() => null),
-        // Verified Parent-Student relationship: the student's own linked parent.
-        apiFetch(`/api/parent/of-child/${encodeURIComponent(studentId)}`).catch(() => null),
+        track('Today plan', apiFetch(`/api/hermes/today`)),
+        canPredict ? track('Score prediction', apiFetch(`/api/hermes/score-prediction`)) : Promise.resolve(null),
+        track('Daily Dose', apiFetch(`/api/targets/daily-dose?examId=${encodeURIComponent(examType.toLowerCase())}`)),
+        track('Heatmap', apiFetch(`/api/targets/heatmap?month=${monthParam}`)),
+        track('League', apiFetch(`/api/leaderboard/achievements?examType=${encodeURIComponent(examType)}&timeframe=weekly`)),
+        track('Assigned tests', apiFetch(`/api/diagnostic-test/assigned?student_id=${encodeURIComponent(studentId)}`)),
+        track('Parent info', apiFetch(`/api/parent/of-child/${encodeURIComponent(studentId)}`)),
       ]);
+      setSliceErrors(failed);
 
-      setTodayData(todayRes);
-      setScorePrediction(predRes);
-      setParentInfo(parentRes);
+      // Preserve prior slice data on transient failures (stale over blank).
+      if (todayRes) setTodayData(todayRes);
+      if (predRes) setScorePrediction(predRes);
+      if (parentRes) setParentInfo(parentRes);
       // Daily Dose nests its payload under `data` (doseId, questions, ...).
-      setDailyDose(doseRes?.data ?? doseRes);
-      setHeatmap(heatRes);
-      setLeaderboard(leadRes);
+      if (doseRes) setDailyDose(doseRes?.data ?? doseRes);
+      if (heatRes) setHeatmap(heatRes);
+      if (leadRes) setLeaderboard(leadRes);
 
       let loadedTests = diagRes?.tests && Array.isArray(diagRes.tests) ? diagRes.tests : [];
       if (loadedTests.length === 0) {
@@ -115,6 +141,7 @@ export const StudentDashboard: React.FC = () => {
   };
 
   const handleStartAssignedTest = async (testId: string) => {
+    if (!studentId) return;
     setStartTestError(null);
     setStartTestSuccess(null);
     setStartingTestId(testId);
@@ -147,11 +174,17 @@ export const StudentDashboard: React.FC = () => {
     setDoseSubmitting(true);
     setDoseSubmitted(true);
     try {
+      const submittedAt = Date.now();
       const responses = dailyDose.questions.map((q: any) => {
         const ans = (doseAnswers[q.id] || '').trim();
+        const firstAnsweredAt = doseFirstAnsweredAt[q.id];
+        const timeTaken =
+          ans && firstAnsweredAt
+            ? Math.min(900, Math.max(5, Math.round((submittedAt - firstAnsweredAt) / 1000)))
+            : 0;
         return q.type === 'MCQ'
-          ? { questionId: q.id, selectedOption: ans || undefined, timeTaken: 45 }
-          : { questionId: q.id, numericalValue: ans ? Number(ans) : undefined, timeTaken: 45 };
+          ? { questionId: q.id, selectedOption: ans || undefined, timeTaken }
+          : { questionId: q.id, numericalValue: ans ? Number(ans) : undefined, timeTaken };
       });
       const res = await apiFetch(`/api/targets/daily-dose/submit`, {
         method: 'POST',
@@ -176,20 +209,32 @@ export const StudentDashboard: React.FC = () => {
 
   const handleSaveGoal = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!studentId) return;
+    // GAP-014: the backend contract is UpdateDailyGoalRequest
+    // { dailyTargetQuestions: int 5–200 }; identity comes from the token.
+    const target = Number(goalTarget);
+    if (!Number.isInteger(target) || target < 5 || target > 200) {
+      setGoalSavedMsg('Error: daily target must be a whole number between 5 and 200.');
+      return;
+    }
     try {
       await apiFetch(`/api/targets/update`, {
         method: 'POST',
-        body: JSON.stringify({
-          studentId,
-          type: goalType,
-          targetCount: Number(goalTarget),
-          currentProgress: dailyDose?.completedCount || 4,
-        }),
+        body: JSON.stringify({ dailyTargetQuestions: target }),
       });
-      setGoalSavedMsg(`Target updated to ${goalTarget} ${goalType}/day!`);
-      setTimeout(() => setGoalSavedMsg(''), 3000);
+      // Refresh server state so the UI reflects the persisted value.
+      const now = new Date();
+      const monthParam = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const [heatRes, todayRes] = await Promise.all([
+        apiFetch(`/api/targets/heatmap?month=${monthParam}`).catch(() => null),
+        apiFetch(`/api/hermes/today`).catch(() => null),
+      ]);
+      if (heatRes) setHeatmap(heatRes);
+      if (todayRes) setTodayData(todayRes);
+      setGoalSavedMsg(`Daily target saved: ${heatRes?.dailyTargetQuestions ?? target} questions/day`);
+      setTimeout(() => setGoalSavedMsg(''), 4000);
     } catch (err: any) {
-      setGoalSavedMsg(`Error: ${err.message}`);
+      setGoalSavedMsg(`Error: ${err?.message || 'Could not save the daily target. Please try again.'}`);
     }
   };
 
@@ -215,7 +260,7 @@ export const StudentDashboard: React.FC = () => {
 
   const doseXpReward = dailyDose?.streakBonusPoints ?? 50;
 
-  if (!isStudentSession) {
+  if (!isStudentSession || !studentId) {
     return (
       <div className="max-w-lg mx-auto py-16">
         <div className="p-8 rounded-3xl bg-slate-900 border border-slate-800 text-center space-y-4">
@@ -238,6 +283,24 @@ export const StudentDashboard: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {sliceErrors.length > 0 && (
+        <div
+          role="alert"
+          aria-live="polite"
+          className="p-3 rounded-xl bg-amber-950/50 border border-amber-500/40 flex flex-wrap items-center justify-between gap-3"
+        >
+          <span className="text-xs text-amber-200">
+            Some panels could not refresh ({sliceErrors.join(', ')}). Existing data is kept while you retry.
+          </span>
+          <button
+            type="button"
+            onClick={loadDashboard}
+            className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-100 text-xs font-bold min-h-[44px]"
+          >
+            Retry failed panels
+          </button>
+        </div>
+      )}
       {/* Concept Wall Banner if active */}
       {conceptWallActive && (
         <div className="rounded-2xl bg-rose-950/70 border border-rose-500/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -389,6 +452,7 @@ export const StudentDashboard: React.FC = () => {
             <button
               onClick={() => {
                 setDoseSubmitted(false);
+                setDoseFirstAnsweredAt({});
                 setShowDoseModal(true);
               }}
               className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
@@ -457,7 +521,7 @@ export const StudentDashboard: React.FC = () => {
           <div>
             <h2 className="text-base font-bold text-white flex items-center gap-2">
               <Activity className="w-5 h-5 text-purple-400" />
-              My Diagnostic Tests
+              {FEATURE_NAMES.studentDiagnosticTests}
             </h2>
             <p className="text-xs text-slate-400">
               Standardized full-syllabus benchmark tests assigned by your parent
@@ -468,7 +532,7 @@ export const StudentDashboard: React.FC = () => {
               to="/student/results"
               className="text-xs font-bold text-sky-400 hover:text-sky-300 flex items-center gap-1"
             >
-              My Results & Analytics <ArrowRight className="w-3.5 h-3.5" />
+              {FEATURE_NAMES.studentTestResults} <ArrowRight className="w-3.5 h-3.5" />
             </Link>
             <Link
               to="/student/tests"
@@ -771,25 +835,18 @@ export const StudentDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* Daily Target Editor */}
+          {/* Daily Target Editor (GAP-014: questions-only — the backend has no
+              minutes field; bounds 5–200 match UpdateDailyGoalRequest) */}
           <form onSubmit={handleSaveGoal} className="mt-4 pt-4 border-t border-slate-800 space-y-2.5">
-            <div className="text-xs font-semibold text-slate-300">Customize Daily Study Target</div>
+            <div className="text-xs font-semibold text-slate-300">Customize Daily Study Target (questions/day)</div>
             <div className="flex gap-2">
-              <select
-                value={goalType}
-                onChange={(e) => setGoalType(e.target.value as 'questions' | 'minutes')}
-                className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
-              >
-                <option value="questions">Questions / Day</option>
-                <option value="minutes">Minutes / Day</option>
-              </select>
               <input
                 type="number"
                 min={5}
-                max={300}
+                max={200}
                 value={goalTarget}
                 onChange={(e) => setGoalTarget(Number(e.target.value))}
-                className="w-20 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                className="w-24 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
               />
               <button
                 type="submit"
@@ -974,7 +1031,7 @@ export const StudentDashboard: React.FC = () => {
                             key={opt.key}
                             type="button"
                             disabled={doseSubmitted}
-                            onClick={() => setDoseAnswers((prev) => ({ ...prev, [q.id]: opt.key }))}
+                            onClick={() => recordDoseAnswer(q.id, opt.key)}
                             className={`text-left p-2.5 rounded-lg border text-xs flex items-center gap-2 transition-colors ${
                               selected
                                 ? 'bg-indigo-600/20 border-indigo-500 text-white'
@@ -993,7 +1050,7 @@ export const StudentDashboard: React.FC = () => {
                       placeholder="Enter numerical value..."
                       disabled={doseSubmitted}
                       value={doseAnswers[q.id] || ''}
-                      onChange={(e) => setDoseAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                      onChange={(e) => recordDoseAnswer(q.id, e.target.value)}
                       className="w-full sm:w-64 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white"
                     />
                   )}

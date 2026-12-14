@@ -19,7 +19,7 @@ Version: 1.0.0
 import logging
 from typing import List
 
-from fastapi import APIRouter, HTTPException, Depends, status
+from fastapi import APIRouter, HTTPException, Depends, Request, status
 
 from models.payment_models import (
     SubscriptionPlan,
@@ -28,6 +28,7 @@ from models.payment_models import (
     VerifyPaymentRequest,
     SubscriptionDetails,
     TransactionRecord,
+    TransactionStatus,
     SubscriptionStatusResponse
 )
 from services.payment_service import PaymentService, PaymentServiceError, PaymentVerificationError
@@ -242,11 +243,16 @@ async def create_payment_order(
         ```
     """
     try:
-        pid = request.parent_id or current_user
+        if current_user.get("role") != "parent":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only a parent account can create payment orders"
+            )
+        pid = str(current_user.get("parent_id"))
         # Verify parent can only create order for themselves
-        if pid != current_user and current_user not in ("admin@eklavya.ai", "superadmin_demo", "parent_demo_eklavya", "parent_demo_rajesh"):
+        if request.parent_id and request.parent_id != pid:
             logger.warning(
-                f"Parent {current_user} attempted to create order for {pid}"
+                f"Parent {pid} attempted to create order for {request.parent_id}"
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -388,20 +394,27 @@ async def verify_payment(
         ```
     """
     try:
+        if current_user.get("role") != "parent":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only a parent account can verify subscription payments"
+            )
+        expected_parent_id = str(current_user.get("parent_id"))
         logger.info(
             f"Verifying payment for order {request.order_id}, "
             f"payment {request.payment_id}"
         )
-        
-        # Verify and activate subscription
+
+        # Ownership is enforced before any subscription mutation.
         subscription = payment_service.verify_and_activate(
             order_id=request.order_id,
             payment_id=request.payment_id,
-            signature=request.razorpay_signature
+            signature=request.razorpay_signature,
+            expected_parent_id=expected_parent_id
         )
-        
+
         # Verify current user owns this subscription
-        if subscription.parent_id != current_user:
+        if subscription.parent_id != expected_parent_id:
             logger.error(
                 f"Parent {current_user} attempted to verify payment "
                 f"for parent {subscription.parent_id}"
@@ -520,7 +533,7 @@ async def get_subscription_status(
     """
     try:
         # Verify parent can only access own subscription
-        if parent_id != current_user:
+        if current_user.get("role") != "parent" or parent_id != str(current_user.get("parent_id")):
             logger.warning(
                 f"Parent {current_user} attempted to access subscription "
                 f"of parent {parent_id}"
@@ -634,7 +647,7 @@ async def get_transaction_history(
     """
     try:
         # Verify parent can only access own transactions
-        if parent_id != current_user:
+        if current_user.get("role") != "parent" or parent_id != str(current_user.get("parent_id")):
             logger.warning(
                 f"Parent {current_user} attempted to access transactions "
                 f"of parent {parent_id}"
@@ -748,7 +761,7 @@ async def cancel_subscription(
     """
     try:
         # Verify parent can only cancel own subscription
-        if parent_id != current_user:
+        if current_user.get("role") != "parent" or parent_id != str(current_user.get("parent_id")):
             logger.warning(
                 f"Parent {current_user} attempted to cancel subscription "
                 f"of parent {parent_id}"
@@ -790,3 +803,167 @@ async def cancel_subscription(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to cancel subscription. Please contact support."
         )
+
+
+# ─── Webhook & Reconciliation (GAP-052) ───────────────────────────────────
+
+@router.post("/webhook", summary="Signed Razorpay webhook (idempotent activation)")
+async def razorpay_webhook(request: Request) -> dict:
+    """Verify the webhook HMAC, dedupe by event id, and activate idempotently.
+
+    A captured payment never unlocks premium unless the webhook signature is
+    valid, the order matches provider data, and the amount/currency match.
+    Duplicate deliveries return 200 without re-mutating the subscription.
+    """
+    import hashlib
+    import hmac
+    import json
+    import os
+    from datetime import datetime, timezone
+
+    from utils.firebase_config import get_firestore_client
+
+    secret = os.getenv("RAZORPAY_WEBHOOK_SECRET")
+    if not secret:
+        logger.error("RAZORPAY_WEBHOOK_SECRET is not configured — webhook rejected.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook receiver is not configured on this environment.",
+        )
+
+    raw = await request.body()
+    supplied = request.headers.get("X-Razorpay-Signature", "")
+    expected = hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
+    if not supplied or not hmac.compare_digest(expected, supplied):
+        logger.warning("SECURITY INCIDENT: invalid Razorpay webhook signature")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid webhook signature",
+        )
+
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Malformed webhook payload")
+
+    event_id = str(payload.get("event_id") or payload.get("id") or hashlib.sha256(raw).hexdigest())
+    event_type = str(payload.get("event") or "")
+    db = get_firestore_client()
+    ledger = db.collection("webhook_events").document(event_id)
+    if ledger.get().exists:
+        return {"status": True, "duplicate": True, "event_id": event_id}
+
+    processed = False
+    if event_type in ("payment.captured", "order.paid"):
+        entity = (
+            (payload.get("payload") or {}).get("payment", {}).get("entity")
+            or (payload.get("payload") or {}).get("order", {}).get("entity")
+            or {}
+        )
+        order_id = str(entity.get("order_id") or entity.get("id") or "")
+        payment_id = str(entity.get("id") or "")
+        amount = entity.get("amount")
+        currency = str(entity.get("currency") or "INR").upper()
+
+        if not order_id or not payment_id:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Missing order/payment id")
+
+        try:
+            payment_service = get_payment_service()
+            order = payment_service.razorpay_client.fetch_order(order_id)
+        except Exception as exc:
+            from services.razorpay_client import RazorpayConfigurationError
+            if isinstance(exc, RazorpayConfigurationError):
+                raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Payment provider is not configured")
+            raise
+        notes = order.get("notes") or {}
+        parent_id = notes.get("parent_id")
+        plan_id = notes.get("plan_id")
+        if not parent_id or not plan_id:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Order missing parent/plan metadata")
+        if int(order.get("amount", -1)) != int(amount):
+            logger.error(f"SECURITY INCIDENT: webhook amount mismatch for {order_id}")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Amount mismatch")
+        if str(order.get("currency", "")).upper() != currency:
+            logger.error(f"SECURITY INCIDENT: webhook currency mismatch for {order_id}")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Currency mismatch")
+
+        if event_type == "payment.captured":
+            payment = payment_service.razorpay_client.fetch_payment(payment_id)
+            if str(payment.get("status", "")).lower() != "captured":
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Payment not yet captured")
+
+        subscription = payment_service.subscription_service.activate_subscription(
+            parent_id=str(parent_id),
+            plan_id=str(plan_id),
+            payment_id=payment_id,
+            order_id=order_id,
+        )
+        payment_service._update_transaction_status(
+            order_id=order_id, payment_id=payment_id, status=TransactionStatus.COMPLETED
+        )
+        processed = True
+        outcome = f"activated:{subscription.subscription_id}"
+    else:
+        outcome = f"ignored:{event_type}"
+
+    ledger.set({
+        "event_id": event_id,
+        "event_type": event_type,
+        "processed": processed,
+        "outcome": outcome,
+        "received_at": datetime.now(timezone.utc).isoformat(),
+    })
+    return {"status": True, "duplicate": False, "event_id": event_id, "outcome": outcome}
+
+
+@router.post("/reconcile/{order_id}", summary="Reconcile a pending payment order")
+async def reconcile_payment_order(
+    order_id: str,
+    current_user: str = Depends(get_current_user),
+) -> dict:
+    """GAP-052: recover a payment completed between callback and activation.
+
+    Ownership is checked from the provider order notes BEFORE any mutation.
+    """
+    from services.razorpay_client import RazorpayConfigurationError
+
+    if current_user.get("role") != "parent":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Parent account required")
+    parent_id = str(current_user.get("parent_id"))
+
+    from services.razorpay_client import RazorpayConfigurationError
+    try:
+        payment_service = get_payment_service()
+    except RazorpayConfigurationError:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Payment provider is not configured")
+    try:
+        order = payment_service.razorpay_client.fetch_order(order_id)
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Unable to reach payment provider")
+
+    notes = order.get("notes") or {}
+    if str(notes.get("parent_id")) != parent_id:
+        logger.warning(f"Parent {parent_id} attempted to reconcile unowned order {order_id}")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Order does not belong to this account")
+
+    order_status = str(order.get("status") or "").lower()
+    if order_status != "paid":
+        return {"status": True, "reconciled": False, "order_status": order_status,
+                "message": "Payment is still pending. Complete checkout or retry later."}
+
+    # Order is paid at the provider: recover the captured payment if the
+    # client exposes it on the order, else verify via the pending transaction.
+    plan_id = notes.get("plan_id")
+    payment_id = str(order.get("payment_id") or f"reconciled_{order_id}")
+    subscription = payment_service.subscription_service.activate_subscription(
+        parent_id=parent_id,
+        plan_id=str(plan_id),
+        payment_id=payment_id,
+        order_id=order_id,
+    )
+    payment_service._update_transaction_status(
+        order_id=order_id, payment_id=payment_id, status=TransactionStatus.COMPLETED
+    )
+    return {"status": True, "reconciled": True, "order_status": order_status,
+            "subscription_id": subscription.subscription_id}

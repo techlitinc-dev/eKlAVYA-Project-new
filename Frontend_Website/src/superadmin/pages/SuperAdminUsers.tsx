@@ -416,7 +416,7 @@ export const SuperAdminUsers: React.FC = () => {
             <button
               type="button"
               disabled
-              title="BACKEND CHANGE REQUIRED (phase-01 §11 gap #2) — POST /api/superadmin/users/action action=reset_child_credentials is PROPOSED, not implemented."
+              title="Credential reset is not available yet."
               className="px-2 py-1 text-xs font-bold rounded-lg bg-slate-800/40 text-slate-600 border border-slate-700/30 cursor-not-allowed opacity-50"
             >
               Reset Credentials
@@ -658,10 +658,10 @@ export const SuperAdminUsers: React.FC = () => {
                 <button
                   type="button"
                   disabled
-                  title="BACKEND CHANGE REQUIRED (phase-01 §11 gap #2) — POST /api/superadmin/users/action action=reset_child_credentials is PROPOSED, not implemented."
+                  title="Credential reset is not available yet."
                   className="w-full py-2 px-3 rounded-xl bg-slate-800/40 text-slate-500 border border-slate-700/40 text-xs font-semibold cursor-not-allowed opacity-50"
                 >
-                  Reset Child Credentials (Backend Change Required)
+                  Reset Child Credentials (Not Available Yet)
                 </button>
               </div>
             </div>

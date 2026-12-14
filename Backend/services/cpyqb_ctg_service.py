@@ -74,6 +74,42 @@ def _try_get_db():
     return None
 
 
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _persist_user_attempt(student_id: str, question_id: str, attempt: Dict[str, Any]) -> None:
+    db = _try_get_db()
+    if db is None:
+        return
+    record = {
+        "student_id": student_id,
+        "question_id": question_id,
+        "status": attempt.get("status", "unattempted"),
+        "selectedOption": attempt.get("selectedOption"),
+        "numericalAnswer": attempt.get("numericalAnswer"),
+        "isStarred": bool(attempt.get("isStarred", False)),
+        "timeSpentSeconds": attempt.get("timeSpentSeconds"),
+        "updatedAt": attempt.get("updatedAt") or _iso_now(),
+        "updated_at": _iso_now(),
+    }
+    db.collection("pyq_attempts").document(f"{student_id}_{question_id}").set(record)
+
+
+def _persist_custom_test(record: Dict[str, Any]) -> None:
+    db = _try_get_db()
+    if db is None:
+        return
+    db.collection("custom_tests").document(record["testId"]).set(record)
+
+
+def _persist_custom_attempt(record: Dict[str, Any]) -> None:
+    db = _try_get_db()
+    if db is None:
+        return
+    db.collection("custom_attempts").document(record["attemptId"]).set(record)
+
+
 def load_pyq_dataset(path: str = DATA_FILE) -> Dict[str, Any]:
     """Load curated PYQ, NCERT module, and college cutoff dataset."""
     try:
@@ -149,7 +185,29 @@ class CPYQBAndCTGService:
         self.ncert_modules: List[Dict[str, Any]] = self.dataset.get("ncert_modules", [])
 
     def _get_student_attempts(self, student_id: str) -> Dict[str, Dict[str, Any]]:
-        return _STATE["user_attempts"].setdefault(student_id, {})
+        student_attempts = _STATE["user_attempts"].setdefault(student_id, {})
+        hydrated = _STATE.setdefault("hydrated_attempt_students", set())
+        if student_id in hydrated:
+            return student_attempts
+
+        db = _try_get_db()
+        if db is not None:
+            try:
+                for doc in db.collection("pyq_attempts").where("student_id", "==", student_id).stream():
+                    data = doc.to_dict() or {}
+                    qid = data.get("question_id")
+                    if not qid:
+                        continue
+                    student_attempts[qid] = {
+                        "status": data.get("status", "unattempted"),
+                        "selectedOption": data.get("selectedOption"),
+                        "numericalAnswer": data.get("numericalAnswer"),
+                        "isStarred": bool(data.get("isStarred", False)),
+                    }
+            except Exception as exc:
+                logger.warning(f"Failed to hydrate PYQ attempts for {student_id}: {exc}")
+        hydrated.add(student_id)
+        return student_attempts
 
     def _to_pyq_item(
         self, q: Dict[str, Any], idx: int, student_attempts: Dict[str, Dict[str, Any]]
@@ -187,6 +245,36 @@ class CPYQBAndCTGService:
         )
 
     # ─── 1. Chapter-wise PYQ Bank ────────────────────────────────────────
+
+    def get_filter_metadata(
+        self,
+        student_id: str,
+        exam_id: Optional[str] = None,
+        subject_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """F042: independent filter metadata across the full filtered bank.
+
+        Chapters and years come from the whole filtered question set — never
+        only from the current page — so pagination cannot hide valid choices.
+        """
+        published = [q for q in self.questions if q.get("published") is not False]
+        if exam_id:
+            published = [q for q in published if q.get("examId") == exam_id]
+        if subject_id:
+            published = [q for q in published if q.get("subjectId") == subject_id]
+
+        chapters: Dict[str, str] = {}
+        for q in published:
+            cid = q.get("chapterId")
+            if cid:
+                chapters.setdefault(cid, q.get("chapter") or cid)
+        years = sorted({int(q["year"]) for q in published if isinstance(q.get("year"), int)}, reverse=True)
+        return {
+            "status": True,
+            "total_questions": len(published),
+            "chapters": [{"chapterId": k, "chapter": v} for k, v in sorted(chapters.items(), key=lambda kv: kv[1])],
+            "years": years,
+        }
 
     def list_questions(
         self,
@@ -387,18 +475,7 @@ class CPYQBAndCTGService:
             logged_error = True
             error_id = err.get("errorId")
 
-        db = _try_get_db()
-        if db:
-            try:
-                db.collection("pyq_attempts").document(f"{student_id}_{q['id']}").set(
-                    {
-                        "student_id": student_id,
-                        "question_id": q["id"],
-                        **student_attempts[q["id"]],
-                    }
-                )
-            except Exception as exc:
-                logger.debug(f"Firestore write skipped for pyq_attempts: {exc}")
+        _persist_user_attempt(student_id, q["id"], student_attempts[q["id"]])
 
         return PracticeAttemptResponse(
             questionId=q["id"],
@@ -546,6 +623,7 @@ class CPYQBAndCTGService:
             "createdAt": datetime.now(timezone.utc).isoformat(),
         }
         _STATE["custom_tests"][test_id] = test_record
+        _persist_custom_test(test_record)
 
         return CTGGeneratedTestResponse(
             testId=test_id,
@@ -557,11 +635,81 @@ class CPYQBAndCTGService:
             questions=items,
         )
 
+    def _load_custom_test(self, test_id: str) -> Optional[Dict[str, Any]]:
+        test_record = _STATE["custom_tests"].get(test_id)
+        if test_record:
+            return test_record
+        db = _try_get_db()
+        if db is None:
+            return None
+        try:
+            snap = db.collection("custom_tests").document(test_id).get()
+            if snap.exists:
+                test_record = snap.to_dict() or {}
+                _STATE["custom_tests"][test_id] = test_record
+                return test_record
+        except Exception as exc:
+            logger.warning(f"Failed to hydrate custom test {test_id}: {exc}")
+        return None
+
+    def _find_attempt_by_test_student(self, test_id: str, student_id: str) -> Optional[Dict[str, Any]]:
+        for attempt in _STATE["custom_attempts"].values():
+            if str(attempt.get("testId")) == test_id and str(attempt.get("studentId")) == student_id:
+                return attempt
+        db = _try_get_db()
+        if db is None:
+            return None
+        try:
+            docs = list(
+                db.collection("custom_attempts")
+                .where("testId", "==", test_id)
+                .where("studentId", "==", student_id)
+                .limit(1)
+                .stream()
+            )
+            if docs:
+                attempt = docs[0].to_dict() or {}
+                _STATE["custom_attempts"][attempt["attemptId"]] = attempt
+                _STATE["custom_attempts"][f"by_test_{test_id}"] = attempt
+                return attempt
+        except Exception as exc:
+            logger.warning(f"Failed to hydrate custom attempt for {test_id}/{student_id}: {exc}")
+        return None
+
+    @staticmethod
+    def _submit_response_from_attempt(attempt: Dict[str, Any]) -> CTGSubmitResponse:
+        return CTGSubmitResponse(
+            attemptId=attempt["attemptId"],
+            testId=attempt["testId"],
+            totalMarks=attempt["totalMarks"],
+            score=attempt["score"],
+            totalQuestions=attempt["totalQuestions"],
+            attempted=attempt["attempted"],
+            correct=attempt["correct"],
+            incorrect=attempt["incorrect"],
+            unattempted=attempt["unattempted"],
+            accuracy=attempt["accuracy"],
+            percentile=attempt["percentile"],
+            subjectBreakdown=attempt["subjectBreakdown"],
+            weakTopics=attempt["weakTopics"],
+            strongTopics=attempt["strongTopics"],
+        )
+
     def submit_custom_test(
         self, student_id: str, request: CTGSubmitRequest
     ) -> CTGSubmitResponse:
-        test_record = _STATE["custom_tests"].get(request.testId)
+        existing = self._find_attempt_by_test_student(request.testId, student_id)
+        if existing:
+            return self._submit_response_from_attempt(existing)
+
+        test_record = self._load_custom_test(request.testId)
         if test_record:
+            owner_id = str(test_record.get("studentId") or "")
+            if owner_id and owner_id != student_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="This custom test belongs to another student.",
+                )
             q_ids = test_record["questionIds"]
             title = test_record["title"]
         else:
@@ -689,39 +837,83 @@ class CPYQBAndCTGService:
         }
         _STATE["custom_attempts"][attempt_id] = attempt_summary
         _STATE["custom_attempts"][f"by_test_{request.testId}"] = attempt_summary
+        _persist_custom_attempt(attempt_summary)
 
-        return CTGSubmitResponse(
-            attemptId=attempt_id,
-            testId=request.testId,
-            totalMarks=total_marks,
-            score=score,
-            totalQuestions=total_questions,
-            attempted=attempted,
-            correct=correct,
-            incorrect=incorrect,
-            unattempted=unattempted,
-            accuracy=accuracy,
-            percentile=percentile,
-            subjectBreakdown=subject_breakdown,
-            weakTopics=weak_topics,
-            strongTopics=strong_topics,
-        )
+        return self._submit_response_from_attempt(attempt_summary)
 
-    def get_custom_test_analysis(self, test_or_attempt_id: str) -> Dict[str, Any]:
+    def _load_custom_attempt(self, test_or_attempt_id: str) -> Optional[Dict[str, Any]]:
         att = (
             _STATE["custom_attempts"].get(test_or_attempt_id)
             or _STATE["custom_attempts"].get(f"by_test_{test_or_attempt_id}")
         )
+        if att:
+            return att
+        db = _try_get_db()
+        if db is None:
+            return None
+        try:
+            snap = db.collection("custom_attempts").document(test_or_attempt_id).get()
+            if snap.exists:
+                att = snap.to_dict() or {}
+            else:
+                docs = list(db.collection("custom_attempts").where("testId", "==", test_or_attempt_id).limit(1).stream())
+                att = docs[0].to_dict() if docs else None
+            if att:
+                _STATE["custom_attempts"][att["attemptId"]] = att
+                _STATE["custom_attempts"][f"by_test_{att['testId']}"] = att
+                return att
+        except Exception as exc:
+            logger.warning(f"Failed to hydrate custom analysis {test_or_attempt_id}: {exc}")
+        return None
+
+    def get_custom_test_analysis_for_requester(
+        self,
+        test_or_attempt_id: str,
+        requester_id: str,
+        requester_role: str,
+    ) -> Dict[str, Any]:
+        att = self._load_custom_attempt(test_or_attempt_id)
         if not att:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Analysis not found for test/attempt: {test_or_attempt_id}",
             )
 
+        owner_id = str(att.get("studentId") or att.get("student_id") or "")
+        if requester_role == "student":
+            allowed = owner_id == str(requester_id)
+        elif requester_role == "parent":
+            try:
+                from services.child_service import ChildService
+                child = ChildService.get_child_by_id(owner_id)
+                allowed = bool(child and child.parent_id == str(requester_id))
+            except Exception:
+                allowed = False
+        elif requester_role == "superadmin":
+            allowed = True
+        else:
+            allowed = False
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not authorized to access this custom-test analysis.",
+            )
+        return self._analysis_payload(att)
+
+    def get_custom_test_analysis(self, test_or_attempt_id: str) -> Dict[str, Any]:
+        att = self._load_custom_attempt(test_or_attempt_id)
+        if not att:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Analysis not found for test/attempt: {test_or_attempt_id}",
+            )
+
+        return self._analysis_payload(att)
+
+    @staticmethod
+    def _analysis_payload(att: Dict[str, Any]) -> Dict[str, Any]:
         total_marks = att["totalMarks"]
-        avg_time = round(
-            att["timeTakenSeconds"] / max(1, att["attempted"]), 1
-        )
+        avg_time = round(att["timeTakenSeconds"] / max(1, att["attempted"]), 1)
         return {
             "status": True,
             "code": 200,

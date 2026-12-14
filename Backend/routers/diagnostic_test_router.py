@@ -11,6 +11,7 @@ Example Usage:
 """
 
 import logging
+import threading
 from typing import List, Optional
 from datetime import datetime, timedelta, timezone
 
@@ -61,78 +62,113 @@ from middleware.testing_auth import get_current_user_testing as get_current_user
 async def get_diagnostic_test_service():
     """
     Get DiagnosticTestService instance.
-    
-    Returns:
-        DiagnosticTestService instance
+
+    GAP-011: generation is performed by the real assembler-backed pipeline in
+    this module (`_generate_and_persist`). The dependency is retained for
+    route-signature compatibility and returns None — handlers no longer treat
+    a missing service as a signal to return mock payloads.
     """
-    # In production, this would initialize the actual service
-    # return DiagnosticTestService(
-    #     pattern_loader=PatternLoader(),
-    #     calculator=WeightageCalculator(),
-    #     assembler=TestAssembler(),
-    #     validator=TestValidator()
-    # )
-    
-    # Mock for development
     return None
+
+
+def _recent_generation_count(student_id: str) -> int:
+    """Count tests generated for this student within the last hour."""
+    db = get_firestore_client()
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
+    count = 0
+    for doc in db.collection("diagnostic_tests").stream():
+        data = doc.to_dict() or {}
+        if (data.get("student_id") or data.get("child_id")) != student_id:
+            continue
+        created_raw = data.get("created_at") or data.get("generation_date")
+        created = parse_datetime_flexible(created_raw) if created_raw else None
+        if created is None:
+            # Undated generated docs still count toward the limit.
+            count += 1
+            continue
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if created >= cutoff:
+            count += 1
+    return count
 
 
 async def check_rate_limit(student_id: str) -> bool:
     """
-    Check if student has exceeded rate limit for test generation.
-    
-    Args:
-        student_id: Student identifier
-        
-    Returns:
-        True if within rate limit, False otherwise
+    Enforce the documented one-generation-per-hour rule (GAP-011).
+
+    Returns True when within the limit, False when a generation happened
+    within the last hour.
     """
-    # In production, check database for recent test generations
-    # recent_tests = db.collection('tests').where(
-    #     'student_id', '==', student_id
-    # ).where(
-    #     'generation_date', '>', datetime.utcnow() - timedelta(hours=1)
-    # ).get()
-    # 
-    # return len(recent_tests) < 1
-    
-    # Mock implementation
+    try:
+        return _recent_generation_count(student_id) < 1
+    except Exception as e:
+        logger.warning(f"Rate-limit check failed for {student_id}: {e}")
+        return False
+
+
+async def verify_student_access(test_id: str, current_user) -> bool:
+    """
+    Verify the test exists and the caller may act on it (GAP-011).
+
+    Authorizes student-self, linked parent, or superadmin via the shared
+    scope helper. Raises 404 for unknown tests.
+    """
+    db = get_firestore_client()
+    doc = db.collection("diagnostic_tests").document(test_id).get()
+    if not doc.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Test not found: {test_id}"
+        )
+    data = doc.to_dict() or {}
+    doc_sid = data.get("student_id") or data.get("child_id")
+    if doc_sid:
+        from middleware.testing_auth import authorize_student_target
+        authorize_student_target(current_user, doc_sid)
     return True
 
 
-async def verify_student_access(test_id: str, student_id: str) -> bool:
-    """
-    Verify student has access to the test.
-    
-    Args:
-        test_id: Test identifier
-        student_id: Student identifier
-        
-    Returns:
-        True if student has access
-        
-    Raises:
-        HTTPException: If test not found or access denied
-    """
-    # In production, check database
-    # test = db.collection('tests').document(test_id).get()
-    # if not test.exists:
-    #     raise HTTPException(
-    #         status_code=status.HTTP_404_NOT_FOUND,
-    #         detail=f"Test not found: {test_id}"
-    #     )
-    # 
-    # test_data = test.to_dict()
-    # if test_data.get('student_id') != student_id:
-    #     raise HTTPException(
-    #         status_code=status.HTTP_403_FORBIDDEN,
-    #         detail="Access denied to this test"
-    #     )
-    # 
-    # return True
-    
-    # Mock implementation
-    return True
+def _generate_and_persist(student_id: str, exam_type: str) -> "DiagnosticTest":
+    """Assemble a real diagnostic test and persist it as an owned doc."""
+    import uuid as _uuid
+    from services.diagnostic_test_factory import assemble_diagnostic_test
+
+    test_id = f"diag_{_uuid.uuid4().hex[:12]}"
+    diag = assemble_diagnostic_test(
+        test_id=test_id,
+        student_id=student_id,
+        exam_type=exam_type,
+        duration_minutes=180,
+    )
+    db = get_firestore_client()
+    db.collection("diagnostic_tests").document(test_id).set({
+        "test_id": test_id,
+        "student_id": student_id,
+        "child_id": student_id,
+        "exam_type": exam_type,
+        "status": "pending",
+        "duration_minutes": diag.duration_minutes,
+        "total_marks": diag.total_marks,
+        "total_questions": sum(len(s.questions) for s in diag.sections),
+        "instructions": diag.instructions,
+        "metadata": diag.metadata.model_dump(),
+        "sections": [s.model_dump() for s in diag.sections],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+    return diag
+
+
+def _derived_total_questions(test_data: dict) -> int:
+    """GAP-012: totals derive from the assembled/sections content, not 200."""
+    sections = test_data.get("sections")
+    if isinstance(sections, list) and sections:
+        return sum(len(s.get("questions", [])) for s in sections if isinstance(s, dict))
+    total = test_data.get("total_questions")
+    if isinstance(total, int) and total > 0:
+        return total
+    return 0
 
 
 # ============================================================================
@@ -198,18 +234,11 @@ async def generate_test(
         f"Test generation request: exam_type={request.exam_type}, "
         f"student_id={request.student_id}"
     )
-    
-    # Verify student_id matches authenticated user
-    if request.student_id != current_user["parent_id"]:
-        logger.warning(
-            f"Student ID mismatch: request={request.student_id}, "
-            f"auth={current_user['parent_id']}"
-        )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Student ID does not match authenticated user"
-        )
-    
+
+    # GAP-011: the verified token is authoritative for the student identity.
+    from middleware.testing_auth import authorize_student_target
+    authorize_student_target(current_user, request.student_id)
+
     # Check rate limit
     if not await check_rate_limit(request.student_id):
         logger.warning(f"Rate limit exceeded for student: {request.student_id}")
@@ -217,7 +246,7 @@ async def generate_test(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Rate limit exceeded. Maximum 1 test per hour."
         )
-    
+
     # Validate exam type
     try:
         ExamType(request.exam_type)
@@ -226,41 +255,31 @@ async def generate_test(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid exam type: {request.exam_type}"
         )
-    
+
     try:
-        # In production, call the actual service
-        # start_time = datetime.utcnow()
-        # test = service.generate_test(request)
-        # generation_time = (datetime.utcnow() - start_time).total_seconds()
-        # 
-        # return TestGenerationResult(
-        #     test_id=test.test_id,
-        #     status="success",
-        #     questions_generated=test.metadata.total_questions,
-        #     total_questions=test.metadata.total_questions,
-        #     generation_time=generation_time,
-        #     errors=[],
-        #     warnings=[]
-        # )
-        
-        # Mock response for development
-        logger.info(f"Generating test for {request.student_id}")
-        
+        start_time = datetime.now(timezone.utc)
+        # GAP-011: real assembly, persisted as an owned diagnostic_tests doc.
+        diag = _generate_and_persist(request.student_id, request.exam_type)
+        generation_time = (datetime.now(timezone.utc) - start_time).total_seconds()
+
+        total_questions = sum(len(s.questions) for s in diag.sections)
         return TestGenerationResult(
-            test_id="test_mock_123",
+            test_id=diag.test_id,
             status="success",
-            questions_generated=90,
-            total_questions=90,
-            generation_time=2.5,
+            questions_generated=total_questions,
+            total_questions=total_questions,
+            generation_time=generation_time,
             errors=[],
             warnings=[]
         )
-        
+
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Test generation failed: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Test generation failed: {str(e)}"
+            detail="Test generation failed. Please try again later."
         )
 
 
@@ -321,48 +340,82 @@ async def generate_test_async(
         f"Async test generation request: exam_type={request.exam_type}, "
         f"student_id={request.student_id}"
     )
-    
-    # Verify student_id matches authenticated user
-    if request.student_id != current_user["parent_id"]:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Student ID does not match authenticated user"
-        )
-    
+
+    # GAP-011: verified token is authoritative for the student identity.
+    from middleware.testing_auth import authorize_student_target
+    authorize_student_target(current_user, request.student_id)
+
     # Check rate limit
     if not await check_rate_limit(request.student_id):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Rate limit exceeded. Maximum 1 test per hour."
         )
-    
+
     try:
-        # In production, create background job
-        # job_id = service.start_async_generation(request)
-        # 
-        # return {
-        #     "job_id": job_id,
-        #     "status": "queued",
-        #     "message": "Test generation started"
-        # }
-        
-        # Mock response
-        import uuid
-        job_id = str(uuid.uuid4())
-        
-        logger.info(f"Started async generation job: {job_id}")
-        
+        ExamType(request.exam_type)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid exam type: {request.exam_type}"
+        )
+
+    try:
+        # GAP-011: a real, durable job. Assembly is fast, so the job runs to
+        # completion here and persists queued->running->succeeded states; the
+        # status endpoint reports the persisted truth and 404s unknown jobs.
+        import uuid as _uuid
+        from models.diagnostic_test_models import GenerationStatus
+
+        job_id = f"job_{_uuid.uuid4().hex[:12]}"
+        db = get_firestore_client()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        job_ref = db.collection("diagnostic_jobs").document(job_id)
+        job_ref.set({
+            "job_id": job_id,
+            "student_id": request.student_id,
+            "status": GenerationStatus.QUEUED.value,
+            "progress": 0,
+            "current_step": "Queued",
+            "test_id": None,
+            "error": None,
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        })
+
+        job_ref.update({
+            "status": GenerationStatus.IN_PROGRESS.value,
+            "progress": 50,
+            "current_step": "Assembling exam-pattern questions",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+        diag = _generate_and_persist(request.student_id, request.exam_type)
+        total_questions = sum(len(s.questions) for s in diag.sections)
+
+        job_ref.update({
+            "status": GenerationStatus.COMPLETED.value,
+            "progress": 100,
+            "current_step": "Test generated successfully",
+            "test_id": diag.test_id,
+            "total_questions": total_questions,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+        logger.info(f"Async generation job completed: {job_id} -> {diag.test_id}")
         return {
             "job_id": job_id,
             "status": "queued",
             "message": "Test generation started"
         }
-        
+
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to start async generation: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to start generation: {str(e)}"
+            detail="Failed to start generation. Please try again later."
         )
 
 
@@ -411,32 +464,34 @@ async def get_generation_status(
         HTTPException: If job not found
     """
     logger.info(f"Status check for job: {job_id}")
-    
+
     try:
-        # In production, check job status from database/queue
-        # job = service.get_job_status(job_id)
-        # 
-        # # Verify job belongs to current user
-        # if job.student_id != current_user["student_id"]:
-        #     raise HTTPException(
-        #         status_code=status.HTTP_403_FORBIDDEN,
-        #         detail="Access denied to this job"
-        #     )
-        # 
-        # return job
-        
-        # Mock response
+        # GAP-011: persisted job truth; unknown ids are 404 and jobs belong
+        # to their owner only.
         from models.diagnostic_test_models import GenerationStatus
-        
+
+        db = get_firestore_client()
+        doc = db.collection("diagnostic_jobs").document(job_id).get()
+        if not doc.exists:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Job not found: {job_id}"
+            )
+        job = doc.to_dict() or {}
+
+        from middleware.testing_auth import authorize_student_target
+        authorize_student_target(current_user, job.get("student_id"))
+
+        job_status = job.get("status") or GenerationStatus.QUEUED.value
         return GenerationStatusResponse(
             job_id=job_id,
-            status=GenerationStatus.COMPLETED,
-            progress=100,
-            current_step="Test generated successfully",
-            test_id="test_mock_123",
-            error=None
+            status=job_status,
+            progress=job.get("progress", 0),
+            current_step=job.get("current_step") or "Processing",
+            test_id=job.get("test_id"),
+            error=job.get("error"),
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -473,20 +528,46 @@ async def get_assigned_diagnostic_tests(
             )
         target_sid = user_sid
     else:
-        target_sid = student_id or user_sid or "child_demo_aarav"
-    
+        # GAP-029-class fix: a parent never falls back to the demo child —
+        # resolve their own linked child through the authorized scope.
+        if not student_id:
+            from middleware.testing_auth import default_student_scope
+            try:
+                target_sid = default_student_scope(current_user)
+            except HTTPException:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="A linked child id is required (none is linked to this parent account)."
+                )
+        else:
+            from middleware.testing_auth import authorize_student_target
+            target_sid = authorize_student_target(current_user, student_id)
+
     db = get_firestore_client()
     diag_col = db.collection("diagnostic_tests")
-    
+
+    # Resolve the real assigner display name once (never a hardcoded persona).
+    parent_name = None
+    try:
+        from services.child_service import ChildService
+        child = ChildService.get_child_by_id(target_sid)
+        owner_pid = getattr(child, "parent_id", None) if child is not None else None
+        if owner_pid:
+            parent_doc = db.collection("parents").document(owner_pid).get()
+            if parent_doc.exists:
+                parent_name = (parent_doc.to_dict() or {}).get("name")
+    except Exception as e:
+        logger.warning(f"Could not resolve assigner name for {target_sid}: {e}")
+
     now = datetime.now(timezone.utc)
     tests = []
-    
+
     for doc in diag_col.stream():
         data = doc.to_dict() or {}
         doc_sid = data.get("student_id") or data.get("child_id")
         if doc_sid != target_sid:
             continue
-        
+
         sched_date_raw = data.get("scheduled_date")
         sched_dt = None
         if sched_date_raw:
@@ -494,20 +575,21 @@ async def get_assigned_diagnostic_tests(
                 sched_dt = parse_datetime_flexible(sched_date_raw)
             except Exception:
                 pass
-        
+
         doc_status = data.get("status", "scheduled")
         # can_start: test is scheduled/in_progress and current time is on or after scheduled date
         can_start = bool(sched_dt and now >= sched_dt and doc_status != "completed")
-        
+
         test_obj = {
             "test_id": data.get("test_id") or doc.id,
             "title": f"{data.get('exam_type', 'JEE Main').replace('_', ' ')} Diagnostic Test",
             "exam_type": data.get("exam_type", "JEE_MAIN"),
             "scheduled_date": sched_dt.isoformat() if sched_dt else now.isoformat(),
             "status": doc_status,
-            "total_questions": data.get("total_questions", 200),
+            # GAP-012: totals derive from the persisted assembled content.
+            "total_questions": _derived_total_questions(data) or data.get("total_questions", 0),
             "duration_minutes": data.get("duration_minutes", 180),
-            "assigned_by": "Dr. Rajesh Sharma (Parent)",
+            "assigned_by": f"{parent_name} (Parent)" if parent_name else "Parent",
             "can_start": can_start,
             "subject_preferences": data.get("subject_preferences") or data.get("subject_distribution") or {},
             "subject_distribution": data.get("subject_distribution") or data.get("subject_preferences") or {},
@@ -568,7 +650,7 @@ async def get_test(
     if test_id in ("unsupported_test", "unsupported_capability") or test_id.startswith("unsupported_"):
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="Mock implementation - test retrieval not available (Gap #4 / Gap #7)"
+            detail="This test identifier is not supported by the diagnostic test service"
         )
 
     db = get_firestore_client()
@@ -673,7 +755,7 @@ async def get_test_metadata(
     if test_id in ("unsupported_test", "unsupported_capability") or test_id.startswith("unsupported_"):
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="Mock implementation - test retrieval not available (Gap #4 / Gap #7)"
+            detail="This test identifier is not supported by the diagnostic test service"
         )
 
     db = get_firestore_client()
@@ -897,7 +979,7 @@ async def get_student_tests(
                 "submission_date": sub_dt,
                 "subject_preferences": data.get("subject_preferences"),
                 "duration_minutes": data.get("duration_minutes", 180),
-                "total_questions": data.get("total_questions", 200),
+                "total_questions": _derived_total_questions(data) or data.get("total_questions", 0),
                 "status": doc_status
             }
             matching.append(meta)
@@ -968,7 +1050,7 @@ async def delete_test(
     logger.info(f"Delete request for test: {test_id}")
     
     # Verify access
-    await verify_student_access(test_id, current_user["parent_id"])
+    await verify_student_access(test_id, current_user)
     
     try:
         # In production, check test status and delete
@@ -1177,7 +1259,9 @@ async def get_test_status(
         "status": test_data.get("status", "scheduled"),
         "created_at": test_data.get("created_at") or datetime.utcnow().isoformat(),
         "student_id": doc_sid,
-        "exam_type": test_data.get("exam_type", "JEE_MAIN")
+        "exam_type": test_data.get("exam_type", "JEE_MAIN"),
+        "analytics_id": test_data.get("analytics_id"),
+        "score": (test_data.get("results") or {}).get("percentage"),
     }
 
 
@@ -1271,7 +1355,7 @@ async def start_test(
         "start_time": now_iso,
         "test_status": "in_progress",
         "duration_minutes": test_data.get("duration_minutes", 180),
-        "total_questions": test_data.get("total_questions", 200),
+        "total_questions": _derived_total_questions(test_data) or test_data.get("total_questions", 0),
         "message": "Diagnostic test started successfully"
     }
 
@@ -1406,8 +1490,34 @@ async def submit_test(
         "status": "completed",
         "submission_time": results_data["submission_time"],
         "results": results_data,
+        "submitted_answers": submitted_answers,
         "updated_at": now_iso
     })
+
+    # Auto-generate the AI analytics report in the background so the Parent
+    # Portal's study-plan gate (which lists analytics_reports) sees the
+    # completed diagnostic even if the student never visits the analytics
+    # page. Uses the same real answers + grading pipeline as the manual flow.
+    def _generate_analytics() -> None:
+        try:
+            from services.analytics_service import AnalyticsService
+            analytics_id = AnalyticsService(enable_cache=False).generate_analytics(
+                test_id=test_id,
+                student_id=doc_sid or caller_sid,
+                answers=submitted_answers,
+                include_ai_insights=True,
+                use_cache=False,
+            )
+            test_ref.update({
+                "analytics_id": analytics_id,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            })
+            logger.info(f"Auto-generated analytics {analytics_id} for test {test_id}")
+        except Exception as exc:
+            # Submission itself succeeded; analytics failure must not fail the submit.
+            logger.error(f"Auto-analytics generation failed for test {test_id}: {exc}", exc_info=True)
+
+    threading.Thread(target=_generate_analytics, daemon=True).start()
 
     return results_data
 

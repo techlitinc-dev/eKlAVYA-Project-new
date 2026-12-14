@@ -10,14 +10,18 @@
       "50 practice questions per month",
       "Standard support",
       "Hermes mentor: 5 chat turns per day",
-      "Syllabus progress tracking"
+      "Syllabus progress tracking",
+      "Similar-question generation (upgrade required)",
+      "AI rank prediction (upgrade required)"
     ],
     "entitlements": {
       "hermes_chat_daily_cap": 5,
       "hermes_daily_summary": false,
       "hermes_score_prediction": false,
       "hermes_weekly_report": false,
-      "hermes_monthly_report": false
+      "hermes_monthly_report": false,
+      "ai_similar_questions": false,
+      "ai_rank_prediction": false
     },
     "currency": "INR",
     "is_active": true,
@@ -39,18 +43,22 @@
       "Hermes mentor: 50 chat turns per day",
       "Daily parent summaries in local language",
       "JEE score prediction",
-      "Weekly parent reports"
+      "Weekly parent reports",
+      "Similar-question generation (AI)",
+      "AI rank prediction & cutoff intelligence"
     ],
     "entitlements": {
       "hermes_chat_daily_cap": 50,
       "hermes_daily_summary": true,
       "hermes_score_prediction": true,
       "hermes_weekly_report": true,
-      "hermes_monthly_report": false
+      "hermes_monthly_report": false,
+      "ai_similar_questions": true,
+      "ai_rank_prediction": true
     },
     "currency": "INR",
     "is_active": true,
-    "description": "Complete access to all premium features - ₹999 per month"
+    "description": "Complete access to all premium features - \u20b9999 per month"
   },
   {
     "plan_id": "premium_yearly",
@@ -62,17 +70,21 @@
       "Priority support",
       "Early access to new features",
       "Dedicated success manager",
-      "Annual progress reports"
+      "Annual progress reports",
+      "Similar-question generation (AI)",
+      "AI rank prediction & cutoff intelligence"
     ],
     "entitlements": {
       "hermes_chat_daily_cap": 50,
       "hermes_daily_summary": true,
       "hermes_score_prediction": true,
       "hermes_weekly_report": true,
-      "hermes_monthly_report": true
+      "hermes_monthly_report": true,
+      "ai_similar_questions": true,
+      "ai_rank_prediction": true
     },
     "currency": "INR",
     "is_active": true,
-    "description": "Best value - ₹9,999 per year (Save ₹2,889 compared to monthly)"
+    "description": "Best value - \u20b99,999 per year (Save \u20b92,889 compared to monthly)"
   }
 ]

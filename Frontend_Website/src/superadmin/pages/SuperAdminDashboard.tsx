@@ -107,9 +107,10 @@ export const SuperAdminDashboard: React.FC = () => {
               try {
                 // Re-runs the demo seeding pipeline (parent + student + premium
                 // subscription + micro-topics) and refreshes telemetry.
-                await api.post('/api/superadmin/demo-session', { role: 'student' });
+                const seedRes = await api.post('/api/superadmin/demo-session', { role: 'student' });
                 await fetchOverview();
-                setSeedMessage('Demo data re-seeded: demo parent, student, Premium subscription & 126 micro-topics verified.');
+                const sid = seedRes.data?.active_session?.student_id || seedRes.data?.active_session?.child_id || 'active';
+                setSeedMessage(`Demo session established (student: ${sid}). Live counts refreshed below.`);
               } catch (err: unknown) {
                 setSeedMessage(`Seed trigger failed: ${toPanelError(err).message}`);
               } finally {

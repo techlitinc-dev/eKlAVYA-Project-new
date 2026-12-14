@@ -10,7 +10,7 @@ Tests all newly added domains from Ref_Docs:
 6. Daily Goals, Monthly Activity Heatmap, Daily Dose 5-Q Sprint & Weekly Leagues
 7. Medical / NEET NCERT Line-by-Line Modules & Revision Zones
 8. SATHEE AI Hub: Vision OCR, SSE Streaming Doubt Solver, Similar Question Generator,
-   AI Rank & Percentile Predictor, College Cutoffs Explorer, Physical OMR Grader
+   AI Rank & Percentile Predictor, College Cutoffs Explorer
 
 Run from Backend/:
     venv/bin/python -m pytest tests/test_marks_and_sathee_endpoints.py -v
@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from main import app  # noqa: E402
 from models.marks_sathee_models import RankPredictRequest  # noqa: E402
 from services.ai_hub_admissions_service import (  # noqa: E402
+    AIHubAdmissionsService,
     compute_rank_prediction,
     detect_subject_from_text,
 )
@@ -59,6 +60,30 @@ def adminauth() -> dict:
     """Bearer headers for a superadmin principal."""
     return {"Authorization": "Bearer " + token_service.generate_superadmin_access_token(admin_id="admin_test_01", email="admin_test@eklavya.ai")}
 
+
+
+def grant_premium_for_child(child_id: str) -> None:
+    """Seed an active Premium subscription for the child's owning parent."""
+    from utils.firebase_config import get_firestore_client
+    from datetime import datetime, timedelta, timezone
+
+    db = get_firestore_client()
+    parent_id = f"parent_premium_for_{child_id}"
+    db.collection("children").document(child_id).set(
+        {"child_id": child_id, "name": child_id, "parent_id": parent_id}, merge=True
+    )
+    db.collection("subscriptions").document(parent_id).set({
+        "subscription_id": f"sub_{parent_id}",
+        "parent_id": parent_id,
+        "plan_id": "premium_yearly",
+        "plan_name": "Premium Yearly",
+        "status": "active",
+        "start_date": datetime.now(timezone.utc).isoformat(),
+        "end_date": (datetime.now(timezone.utc) + timedelta(days=365)).isoformat(),
+        "payment_id": f"pay_seed_{child_id}",
+        "currency": "INR",
+        "amount_paid": 999900,
+    })
 
 
 @pytest.fixture(scope="module")
@@ -113,7 +138,15 @@ class TestPureGradingAndModels:
         assert res.predictedAIR >= 1
         assert res.categoryRank < res.predictedAIR
         assert res.airRange["min"] <= res.predictedAIR <= res.airRange["max"]
-        assert len(res.historicalTrend) == 2
+        # GAP-049: no fabricated year-by-year trend; confidence is a measured
+        # value derived from the predicted range width.
+        assert res.historicalTrend == []
+        spread = res.airRange["max"] - res.airRange["min"]
+        half_spread = spread / 2
+        expected_confidence = round(max(0.3, min(0.9, 1.0 - 3.0 * (half_spread / res.predictedAIR))), 2)
+        assert res.confidenceScore == expected_confidence
+        assert res.confidenceScore < 0.94  # never the old fixed claim
+        assert "statistical estimate" in (res.disclaimer or "").lower()
 
     def test_flashcards_seeded_from_syllabus(self):
         cards = load_all_flashcards()
@@ -383,16 +416,17 @@ class TestUnpublishedQuestionSecurity:
 
 class TestCustomTestGeneratorEndpoints:
     def test_full_ctg_lifecycle(self, client: TestClient):
-        # Step 1: Exams & Subjects
-        r1 = client.get("/api/custom-test/build/step1")
+        # Step 1: Exams & Subjects (Phase 0: requires verified auth)
+        r1 = client.get("/api/custom-test/build/step1", headers=sauth("stu_ctg_01"))
         assert r1.status_code == 200
         exams = {e["id"]: e for e in r1.json()["exams"]}
         assert "jee_main" in exams
         assert "neet" in exams
 
-        # Step 2: Chapters for selected subjects
+        # Step 2: Chapters for selected subjects (Phase 0: requires verified auth)
         r2 = client.post(
             "/api/custom-test/build/step2",
+            headers=sauth("stu_ctg_01"),
             json={"examId": "jee_main", "subjectIds": ["physics", "mathematics"]},
         )
         assert r2.status_code == 200
@@ -459,8 +493,8 @@ class TestCustomTestGeneratorEndpoints:
         assert "Physics" in sub["subjectBreakdown"]
         assert "Mathematics" in sub["subjectBreakdown"]
 
-        # Step 5: Fetch Diagnostic Report Card Analysis
-        r5 = client.get(f"/api/custom-test/analysis/{test_id}")
+        # Step 5: Fetch Diagnostic Report Card Analysis (Phase 0: owner-scoped auth)
+        r5 = client.get(f"/api/custom-test/analysis/{test_id}", headers=sauth("stu_ctg_01"))
         assert r5.status_code == 200
         analysis = r5.json()["data"]
         assert analysis["studentScore"] == 8
@@ -560,6 +594,94 @@ class TestSmartAndErrorNotebooks:
         )
         assert r_star.status_code == 200
         assert r_star.json()["totalCount"] == 1
+
+    def test_create_notebook_jwt_only_survives_memory_reset(self, client: TestClient, monkeypatch):
+        from services import rfc_notebook_assignment_service as svc
+
+        student = "stu_nb_jwt_only"
+        r_create = client.post(
+            "/api/notebook",
+            headers=sauth(student),
+            json={"title": "JWT Only Notebook", "colorHex": "#6366F1", "subjectId": "physics"},
+        )
+        assert r_create.status_code == 201
+        nb_id = r_create.json()["notebookId"]
+
+        # Simulate a backend restart: in-memory cache is empty, Firestore keeps the doc.
+        monkeypatch.setitem(svc._ECOSYSTEM_STATE["notebooks"], student, {})
+        svc._ECOSYSTEM_STATE["notebook_questions"].pop(nb_id, None)
+
+        r_list = client.get("/api/notebook", headers=sauth(student))
+        assert r_list.status_code == 200
+        ids = [n["notebookId"] for n in r_list.json()["notebooks"]]
+        assert nb_id in ids
+
+    def test_create_notebook_cloud_write_failure_returns_503_and_rolls_back(
+        self, client: TestClient, monkeypatch
+    ):
+        from services import rfc_notebook_assignment_service as svc
+        from middleware import auth_middleware
+        from utils import firebase_config
+
+        student = "stu_nb_503"
+        fake_db = svc._notebook_firestore_db()
+        assert fake_db is not None
+
+        # The outage simulation below patches the global Firestore client, which the
+        # session-revocation check also uses. Keep auth functional (not revoked) so the
+        # request reaches the notebook service and observes the simulated write failure.
+        monkeypatch.setattr(auth_middleware, "_token_session_state", lambda token: False)
+
+        class FailingDoc:
+            def set(self, doc):
+                raise RuntimeError("simulated firestore outage")
+
+        class FailingCollection:
+            def document(self, doc_id):
+                return FailingDoc()
+
+        monkeypatch.setattr(fake_db, "collection", lambda name: FailingCollection())
+        monkeypatch.setattr(firebase_config, "is_using_real_firestore", lambda: True)
+
+        r = client.post(
+            "/api/notebook",
+            headers=sauth(student),
+            json={"title": "Must Not Persist", "colorHex": "#6366F1", "subjectId": "physics"},
+        )
+        assert r.status_code == 503
+        assert svc._ECOSYSTEM_STATE["notebooks"].get(student, {}) == {}
+
+        monkeypatch.undo()
+        r_list = client.get("/api/notebook", headers=sauth(student))
+        assert r_list.status_code == 200
+        assert "Must Not Persist" not in [n["title"] for n in r_list.json()["notebooks"]]
+
+    def test_bookmark_after_memory_reset_preserves_stored_notebook(self, client: TestClient, monkeypatch):
+        from services import rfc_notebook_assignment_service as svc
+
+        student = "stu_nb_rehydrate"
+        r_create = client.post(
+            "/api/notebook",
+            headers=sauth(student),
+            json={"title": "My Custom Formulas", "colorHex": "#10B981", "subjectId": "chemistry"},
+        )
+        assert r_create.status_code == 201
+        nb_id = r_create.json()["notebookId"]
+
+        monkeypatch.setitem(svc._ECOSYSTEM_STATE["notebooks"], student, {})
+        svc._ECOSYSTEM_STATE["notebook_questions"].pop(nb_id, None)
+
+        r_bm = client.post(
+            "/api/notebook/question",
+            headers=sauth(student),
+            json={"questionId": "q_jee_2024_ph_01", "notebookIds": [nb_id], "studentNote": "Remember sign"},
+        )
+        assert r_bm.status_code == 200
+
+        r_list = client.get("/api/notebook", headers=sauth(student))
+        match = next(n for n in r_list.json()["notebooks"] if n["notebookId"] == nb_id)
+        assert match["title"] == "My Custom Formulas"
+        assert match["questionCount"] == 1
 
     def test_error_notebook_listing_and_resolution(self, client: TestClient):
         # stu_pyq_01 logged an error earlier in TestCPYQBAndPracticeEndpoints
@@ -730,64 +852,268 @@ class TestGoalsHeatmapLeaguesAndNeet:
 
 # ─── 8. SATHEE AI Hub & Admissions Microservices ─────────────────────────
 
+def _make_test_png(width: int = 64, height: int = 64) -> bytes:
+    import struct
+    import zlib
+
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    raw = b"".join(b"\x00" + b"\xff\xff\xff" * width for _ in range(height))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", zlib.compress(raw))
+        + _chunk(b"IEND", b"")
+    )
+
+
 class TestSatheeAIHubAndAdmissions:
     def test_vision_ocr(self, client: TestClient):
-        # Real upload path: a tiny valid PNG goes through the vision pipeline
-        # (Gemini may be mocked/unavailable in CI, so the student's textHint
-        # is the sanctioned fallback for the extracted text).
-        png = (
-            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
-            b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
-            b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
-        )
-        r = client.post(
-            "/api/ai-hub/vision/ocr",
-            files={"image": ("question.png", png, "image/png")},
-            data={
-                "detectMath": "true",
-                "language": "en",
-                "textHint": "Evaluate $\\int_0^{\\pi/2} \\sin(x) dx = 1$.",
-            },
-        )
+        import hashlib
+        from unittest.mock import patch
+
+        png = _make_test_png(120, 60)
+        extracted = "Evaluate $\\int_0^{\\pi/2} \\sin(x) dx = 1$."
+        with (
+            patch("services.ai_hub_admissions_service.AI_HUB_MOCK", False),
+            patch.object(
+                AIHubAdmissionsService,
+                "_call_gemini_vision",
+                return_value={"readable": True, "confidence": 0.96, "text": extracted},
+            ),
+        ):
+            r = client.post(
+                "/api/ai-hub/vision/ocr",
+                files={"image": ("question.png", png, "image/png")},
+                data={"detectMath": "true", "language": "en"},
+                headers=sauth("child_ocr_1"),
+            )
         assert r.status_code == 200
         body = r.json()
         assert body["success"] is True
         assert body["hasEquations"] is True
         assert body["detectedSubject"] == "Mathematics"
-        assert body["ocrText"]
+        assert body["ocrText"] == extracted
+        assert body["confidence"] == 0.96
+        assert body["boundingBoxes"] == []
+        assert body["requestId"].startswith("ocr_")
+        assert body["imageSha256"] == hashlib.sha256(png).hexdigest()
+
+    def test_vision_ocr_never_uses_stale_text_hint(self, client: TestClient):
+        from unittest.mock import patch
+
+        png = _make_test_png(120, 60)
+        chemistry_q = "When propene (CH3-CH=CH2) reacts with HBr in the absence of peroxide, what is the major product?"
+        with (
+            patch("services.ai_hub_admissions_service.AI_HUB_MOCK", False),
+            patch.object(
+                AIHubAdmissionsService,
+                "_call_gemini_vision",
+                return_value={"readable": True, "confidence": 0.98, "text": chemistry_q},
+            ) as vision_mock,
+        ):
+            r = client.post(
+                "/api/ai-hub/vision/ocr",
+                files={"image": ("chem.png", png, "image/png")},
+                data={
+                    "detectMath": "true",
+                    "language": "en",
+                    "textHint": "A uniform rod of mass M and length L is hinged at one end.",
+                },
+                headers=sauth("child_ocr_2"),
+            )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["ocrText"] == chemistry_q
+        assert "uniform rod" not in body["ocrText"]
+        assert body["detectedSubject"] == "Chemistry"
+        assert vision_mock.call_count == 1
+
+    def test_vision_ocr_rejects_unreadable_or_low_confidence(self, client: TestClient):
+        from unittest.mock import patch
+
+        png = _make_test_png(120, 60)
+        for vision_result in (
+            {"readable": False, "confidence": 0.1, "text": ""},
+            {"readable": True, "confidence": 0.2, "text": "blurry guess"},
+            {"readable": True, "confidence": 0.95, "text": ""},
+        ):
+            with (
+                patch("services.ai_hub_admissions_service.AI_HUB_MOCK", False),
+                patch.object(AIHubAdmissionsService, "_call_gemini_vision", return_value=vision_result),
+            ):
+                r = client.post(
+                    "/api/ai-hub/vision/ocr",
+                    files={"image": ("blurry.png", png, "image/png")},
+                    data={"textHint": "A uniform rod of mass M and length L"},
+                    headers=sauth("child_ocr_3"),
+                )
+            assert r.status_code == 422
+            assert "uniform rod" not in r.text
+            assert "clear" in r.json()["error"]["message"].lower() or "clear" in str(r.json()).lower()
+
+    def test_vision_ocr_rejects_non_image_and_tiny_image(self, client: TestClient):
+        r_text = client.post(
+            "/api/ai-hub/vision/ocr",
+            files={"image": ("fake.png", b"not an image at all, just plain text bytes", "image/png")},
+            headers=sauth("child_ocr_4"),
+        )
+        assert r_text.status_code == 422
+
+        r_tiny = client.post(
+            "/api/ai-hub/vision/ocr",
+            files={"image": ("tiny.png", _make_test_png(1, 1), "image/png")},
+            headers=sauth("child_ocr_4"),
+        )
+        assert r_tiny.status_code == 422
+
+    def test_vision_ocr_requires_auth(self, client: TestClient):
+        r = client.post(
+            "/api/ai-hub/vision/ocr",
+            files={"image": ("question.png", _make_test_png(), "image/png")},
+        )
+        assert r.status_code == 401
 
     def test_vision_ocr_requires_an_image(self, client: TestClient):
-        # No image (or a mangled multipart request where FastAPI cannot parse
-        # the file) must fail loudly with 422 — never a fabricated sample.
         r = client.post(
             "/api/ai-hub/vision/ocr",
             data={"detectMath": "true", "language": "en"},
+            headers=sauth("child_ocr_5"),
         )
         assert r.status_code == 422
         assert "No image received" in str(r.json())
 
     def test_streaming_socratic_doubt_sse(self, client: TestClient):
-        with client.stream(
-            "POST",
-            "/api/ai-hub/chat/stream",
-            json={
-                "query": "A particle moves in a circle under F = -k/r^2. Find total mechanical energy.",
-                "subject": "Physics",
-                "exam": "jee",
-                "mode": "step_by_step",
-            },
-        ) as response:
-            assert response.status_code == 200
-            assert "text/event-stream" in response.headers.get("content-type", "")
-            lines = [line for line in response.iter_lines() if line]
-            assert any("analyzing" in ln for ln in lines)
-            assert any("reasoning" in ln for ln in lines)
-            assert any("solution" in ln for ln in lines)
-            assert lines[-1] == "data: [DONE]"
+        import asyncio
+        from unittest.mock import patch
 
-    def test_generate_similar_questions(self, client: TestClient):
+        answer = (
+            "### Concept Analysis\nA central inverse-square force is conservative.\n\n"
+            "### Step-by-Step Reasoning\nFor a circular orbit, $F = mv^2/r$ gives $K = k/(2r)$.\n\n"
+            "### Solution\n$$E = K + U = -\\frac{k}{2r}$$"
+        )
+        with (
+            patch("services.ai_hub_admissions_service.AI_HUB_MOCK", False),
+            patch(
+                "utils.gemini_client.GeminiClient.generate_content_async",
+                new=lambda self, **kwargs: asyncio.sleep(0, result=answer),
+            ),
+        ):
+            with client.stream(
+                "POST",
+                "/api/ai-hub/chat/stream",
+                json={
+                    "query": "A particle moves in a circle under F = -k/r^2. Find total mechanical energy.",
+                    "subject": "Physics",
+                    "exam": "jee",
+                    "mode": "step_by_step",
+                },
+                headers=sauth("child_stream_1"),
+            ) as response:
+                assert response.status_code == 200
+                assert "text/event-stream" in response.headers.get("content-type", "")
+                lines = [line for line in response.iter_lines() if line]
+                assert any("analyzing" in ln for ln in lines)
+                assert any("reasoning" in ln for ln in lines)
+                assert any("solution" in ln for ln in lines)
+                assert lines[-1] == "data: [DONE]"
+
+    def test_streaming_socratic_doubt_requires_auth(self, client: TestClient):
+        r = client.post(
+            "/api/ai-hub/chat/stream",
+            json={"query": "What is 2+2?", "subject": "Mathematics"},
+        )
+        assert r.status_code == 401
+
+    def test_streaming_socratic_doubt_never_fabricates_fallback(self, client: TestClient, monkeypatch):
+        import asyncio
+        from unittest.mock import patch
+
+        import services.ai_hub_admissions_service as svc
+
+        # The suite pins HERMES_MOCK=true for deterministic offline runs; this
+        # test exercises the live-provider failure path explicitly.
+        monkeypatch.setattr(svc, "AI_HUB_MOCK", False)
+        monkeypatch.setenv("GOOGLE_API_KEY", "test-key-present")
+
+        def _boom(self, prompt):
+            raise RuntimeError("simulated Gemini outage")
+            yield  # pragma: no cover - generator semantics
+
+        with patch("utils.gemini_client.GeminiClient.generate_content_stream", new=_boom):
+            with client.stream(
+                "POST",
+                "/api/ai-hub/chat/stream",
+                json={
+                    "query": "Which organelle is the powerhouse of the cell?",
+                    "subject": "Biology",
+                    "exam": "neet",
+                    "mode": "step_by_step",
+                },
+                headers=sauth("child_stream_2"),
+            ) as response:
+                assert response.status_code == 200
+                lines = [line for line in response.iter_lines() if line]
+                assert any('"stage": "error"' in ln for ln in lines)
+                assert not any("k}{2r}" in ln or "circular orbit" in ln for ln in lines)
+                assert lines[-1] == "data: [DONE]"
+
+    def test_generate_similar_questions(self, client: TestClient, monkeypatch):
+        grant_premium_for_child("child_stream_2")
+        # GAP-019: live path returns validated provider items; failures 503
+        # (never unrelated templates). Mock the provider to a valid payload.
+        import services.ai_hub_admissions_service as svc
+
+        class _FakeClient:
+            def generate_content(self, prompt):
+                assert "infinite ladder" in prompt
+                return json.dumps([
+                    {
+                        "questionText": "Variant: infinite ladder with R = 4 ohm series, 8 ohm shunt.",
+                        "options": [
+                            {"key": "A", "text": "4 ohm"},
+                            {"key": "B", "text": "8 ohm"},
+                            {"key": "C", "text": "6 ohm"},
+                            {"key": "D", "text": "2 ohm"},
+                        ],
+                        "correctOption": "A",
+                        "explanation": "Self-similarity gives a quadratic; the positive root is 4 ohm.",
+                    },
+                    {
+                        "questionText": "Variant: two ladders cascaded, each cell 1 ohm / 2 ohm.",
+                        "options": [
+                            {"key": "A", "text": "1 ohm"},
+                            {"key": "B", "text": "2 ohm"},
+                        ],
+                        "correctOption": "B",
+                        "explanation": "Each ladder resolves to 2 ohm; cascading preserves the value.",
+                    },
+                    {
+                        "questionText": "Variant: ladder terminated by a 3 ohm load.",
+                        "options": [
+                            {"key": "A", "text": "3 ohm"},
+                            {"key": "B", "text": "5 ohm"},
+                        ],
+                        "correctOption": "A",
+                        "explanation": "The termination matches the characteristic impedance.",
+                    },
+                ])
+
+        monkeypatch.setattr(svc, "AI_HUB_MOCK", False)
+        monkeypatch.setenv("GOOGLE_API_KEY", "test-key-present")
+        monkeypatch.setattr(
+            "utils.gemini_client.get_gemini_client", lambda: _FakeClient()
+        )
         r = client.post(
             "/api/ai-hub/qa/generate-similar-questions",
+            headers=sauth("child_stream_2"),
             json={
                 "questionText": "Find the equivalent resistance of an infinite ladder network.",
                 "subject": "Physics",
@@ -799,12 +1125,39 @@ class TestSatheeAIHubAndAdmissions:
         assert r.status_code == 200
         body = r.json()
         assert body["success"] is True
+        assert body.get("mock") is False
         assert len(body["questions"]) == 3
         assert len(body["questions"][0]["options"]) == 4
 
+    def test_generate_similar_questions_provider_failure_is_503(
+        self, client: TestClient, monkeypatch
+    ):
+        grant_premium_for_child("child_stream_2")
+        # GAP-019: no unrelated template content when the provider fails.
+        import services.ai_hub_admissions_service as svc
+
+        class _FailingClient:
+            def generate_content(self, prompt):
+                raise RuntimeError("provider down")
+
+        monkeypatch.setattr(svc, "AI_HUB_MOCK", False)
+        monkeypatch.setenv("GOOGLE_API_KEY", "test-key-present")
+        monkeypatch.setattr(
+            "utils.gemini_client.get_gemini_client", lambda: _FailingClient()
+        )
+        r = client.post(
+            "/api/ai-hub/qa/generate-similar-questions",
+            headers=sauth("child_stream_2"),
+            json={"questionText": "Find the equivalent resistance.", "count": 3},
+        )
+        assert r.status_code == 503
+        assert "capacitor" not in r.text.lower()
+
     def test_rank_predictor_and_college_cutoffs(self, client: TestClient):
+        grant_premium_for_child("child_stream_2")
         r_pred = client.post(
             "/api/ai-hub/rank/predict",
+            headers=sauth("child_stream_2"),
             json={
                 "exam": "jee_main",
                 "rawMarks": 230,
@@ -825,6 +1178,7 @@ class TestSatheeAIHubAndAdmissions:
                 "category": "General",
                 "studentAir": 120,
             },
+            headers=sauth("child_stream_2"),
         )
         assert r_col.status_code == 200
         col = r_col.json()["data"]
@@ -839,6 +1193,7 @@ class TestSatheeAIHubAndAdmissions:
         r = client.get(
             "/api/ai-hub/colleges/cutoffs",
             params={"exam": "mht_cet", "category": "OPEN", "studentPercentile": 99.5},
+            headers=sauth("child_stream_2"),
         )
         assert r.status_code == 200
         colleges = r.json()["colleges"]
@@ -862,6 +1217,7 @@ class TestSatheeAIHubAndAdmissions:
         r2 = client.get(
             "/api/ai-hub/colleges/cutoffs",
             params={"exam": "mht_cet", "category": "SC", "studentPercentile": 99.9},
+            headers=sauth("child_stream_2"),
         )
         assert r2.status_code == 200
         sc_branch = r2.json()["colleges"][0]["branches"][0]
@@ -871,27 +1227,10 @@ class TestSatheeAIHubAndAdmissions:
         r3 = client.get(
             "/api/ai-hub/colleges/cutoffs",
             params={"exam": "jee_main", "category": "General"},
+            headers=sauth("child_stream_2"),
         )
         assert r3.status_code == 200
         assert all(c["exam"] == "jee_main" for c in r3.json()["colleges"])
-
-    def test_physical_omr_sheet_evaluation(self, client: TestClient):
-        scanned = {"1": "A", "2": "C", "3": "B", "4": "A", "5": "B"}  # 4 correct, 1 wrong
-        r = client.post(
-            "/api/ai-hub/omr/evaluate",
-            data={
-                "templateId": "jee_advanced_paper1_2026",
-                "rollNumber": "2026991",
-                "scannedAnswersJson": json.dumps(scanned),
-            },
-        )
-        assert r.status_code == 200
-        body = r.json()
-        assert body["detectedRollNumber"] == "2026991"
-        assert body["totalAttempted"] == 5
-        assert body["correctCount"] == 4
-        assert body["incorrectCount"] == 1
-        assert body["marksCalculated"] == (4 * 4) - 1  # 15
 
 
 # ─── 12. Authentication & Authorization Security (impersonation fix) ─────

@@ -33,3 +33,10 @@ build/
 
 # eKlAVYA local storage (uploaded scan pages, generated mock media)
 local_data/
+Backend/config/firebase-credentials.json
+Backend/.env
+
+# Generated QA artifacts, local snapshots, and editor lock files
+artifacts/
+**/in_memory_store.json
+.~lock*

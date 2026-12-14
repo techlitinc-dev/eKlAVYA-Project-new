@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/design_system/components/glass_button.dart';
@@ -9,22 +9,29 @@ import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
 import '../../data/dto/schedule_dtos.dart';
+import '../providers/schedule_providers.dart';
 import '../widgets/day_completion_sheet.dart';
 
 /// Detailed view of a single study day with topics, subtopics, resources, goals,
 /// milestones, and child completion actions (Phase 11 text.md §5.3).
+///
+/// GAP-033: [day]/[schedule] may be null on a deep link or refresh — the page
+/// then loads the schedule by [scheduleId] from the backend and shows honest
+/// loading / not-found states instead of fabricated empty objects.
 class DayDetailPage extends ConsumerStatefulWidget {
   const DayDetailPage({
     super.key,
+    required this.scheduleId,
     required this.dayNumber,
-    required this.day,
-    required this.schedule,
+    this.day,
+    this.schedule,
     this.isParent = false,
   });
 
+  final String scheduleId;
   final int dayNumber;
-  final ScheduleDay day;
-  final Schedule schedule;
+  final ScheduleDay? day;
+  final Schedule? schedule;
   final bool isParent;
 
   @override
@@ -32,12 +39,56 @@ class DayDetailPage extends ConsumerStatefulWidget {
 }
 
 class _DayDetailPageState extends ConsumerState<DayDetailPage> {
-  late ScheduleDay _day;
+  ScheduleDay? _day;
+  Schedule? _schedule;
+  bool _loading = false;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
     _day = widget.day;
+    _schedule = widget.schedule;
+    if (_day == null || _schedule == null) {
+      _loadFromBackend();
+    }
+  }
+
+  Future<void> _loadFromBackend() async {
+    if (widget.scheduleId.isEmpty) {
+      setState(() => _error = 'No schedule id was provided for this day.');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final result =
+        await ref.read(scheduleRepositoryProvider).getSchedule(widget.scheduleId);
+    if (!mounted) return;
+    result.when(
+      success: (schedule) {
+        ScheduleDay? found;
+        for (final d in schedule.days) {
+          if (d.dayNumber == widget.dayNumber) {
+            found = d;
+            break;
+          }
+        }
+        setState(() {
+          _schedule = schedule;
+          _day = found;
+          _loading = false;
+          _error = found == null
+              ? 'Day ${widget.dayNumber} was not found in this schedule.'
+              : null;
+        });
+      },
+      failure: (error) => setState(() {
+        _loading = false;
+        _error = error.message;
+      }),
+    );
   }
 
   EklavyaStatus _mapPriority(String priority) {
@@ -50,16 +101,19 @@ class _DayDetailPageState extends ConsumerState<DayDetailPage> {
   }
 
   void _openCompletionSheet() {
+    final schedule = _schedule;
+    final day = _day;
+    if (schedule == null || day == null) return;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => DayCompletionSheet(
-        scheduleId: widget.schedule.scheduleId,
-        day: _day,
+        scheduleId: schedule.scheduleId,
+        day: day,
         onProgressUpdated: (update) {
           setState(() {
-            _day = _day.copyWith(
+            _day = day.copyWith(
               completed: update.status == 'completed',
               completionPercentage: update.completionPercentage,
             );
@@ -77,21 +131,69 @@ class _DayDetailPageState extends ConsumerState<DayDetailPage> {
 
   @override
   Widget build(BuildContext context) {
+    final day = _day;
+    final schedule = _schedule;
+
+    if (_loading || (day == null && _error == null)) {
+      return Scaffold(
+        appBar: AppBar(title: Text('Day ${widget.dayNumber}'), elevation: 0),
+        body: const GlassBackground(
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      );
+    }
+
+    if (day == null || schedule == null) {
+      return Scaffold(
+        appBar: AppBar(title: Text('Day ${widget.dayNumber}'), elevation: 0),
+        body: GlassBackground(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(EklavyaSpacing.space4),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(
+                    Icons.event_busy_outlined,
+                    size: 48,
+                    color: EklavyaColors.textSecondary,
+                  ),
+                  const SizedBox(height: EklavyaSpacing.space3),
+                  Text(
+                    _error ?? 'This schedule day could not be loaded.',
+                    textAlign: TextAlign.center,
+                    style: EklavyaTypography.body.copyWith(
+                      color: EklavyaColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: EklavyaSpacing.space3),
+                  GlassButton(
+                    label: 'Retry',
+                    onPressed: _loadFromBackend,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     // Determine day type
-    final isRevision = widget.schedule.revisionDays.contains(_day.dayNumber);
-    final isPractice = widget.schedule.practiceTestDays.contains(_day.dayNumber);
-    final isBuffer = widget.schedule.bufferDays.contains(_day.dayNumber);
+    final isRevision = schedule.revisionDays.contains(day.dayNumber);
+    final isPractice = schedule.practiceTestDays.contains(day.dayNumber);
+    final isBuffer = schedule.bufferDays.contains(day.dayNumber);
 
     String dayType = 'Study Day';
     if (isRevision) dayType = 'Revision Day';
     if (isPractice) dayType = 'Practice Test';
     if (isBuffer) dayType = 'Buffer Day';
 
-    final isDone = _day.completed || _day.completionPercentage >= 100.0;
+    final isDone = day.completed || day.completionPercentage >= 100.0;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Day ${_day.dayNumber}'),
+        title: Text('Day ${day.dayNumber}'),
         backgroundColor: Colors.transparent,
         elevation: 0,
       ),
@@ -119,21 +221,21 @@ class _DayDetailPageState extends ConsumerState<DayDetailPage> {
                             status: EklavyaStatus.completed,
                             label: 'COMPLETED',
                           )
-                        else if (_day.completionPercentage > 0)
+                        else if (day.completionPercentage > 0)
                           StatusPill(
                             status: EklavyaStatus.inProgress,
-                            label: '${_day.completionPercentage.toStringAsFixed(0)}% DONE',
+                            label: '${day.completionPercentage.toStringAsFixed(0)}% DONE',
                           ),
                       ],
                     ),
                     const SizedBox(height: EklavyaSpacing.space2),
                     Text(
-                      'Day ${_day.dayNumber} • ${_day.scheduleDate}',
+                      'Day ${day.dayNumber} • ${day.scheduleDate}',
                       style: EklavyaTypography.h1,
                     ),
                     const SizedBox(height: EklavyaSpacing.space1),
                     Text(
-                      'Total Planned Study: ${_day.totalHours.toStringAsFixed(1)} hours • ${_day.topics.length} topics',
+                      'Total Planned Study: ${day.totalHours.toStringAsFixed(1)} hours • ${day.topics.length} topics',
                       style: EklavyaTypography.caption.copyWith(
                         color: EklavyaColors.secondary,
                       ),
@@ -145,22 +247,22 @@ class _DayDetailPageState extends ConsumerState<DayDetailPage> {
 
               // 2. Topics List
               Text(
-                'Topics to Study (${_day.topics.length})',
+                'Topics to Study (${day.topics.length})',
                 style: EklavyaTypography.h2,
               ),
               const SizedBox(height: EklavyaSpacing.space2),
-              if (_day.topics.isEmpty)
+              if (day.topics.isEmpty)
                 const GlassCard(
                   child: Text('No specific topics planned for this buffer or rest day.'),
                 )
               else
-                for (final topic in _day.topics) ...[
+                for (final topic in day.topics) ...[
                   _buildTopicCard(topic),
                   const SizedBox(height: EklavyaSpacing.space3),
                 ],
 
               // 3. Milestones Section
-              if (_day.milestones.isNotEmpty) ...[
+              if (day.milestones.isNotEmpty) ...[
                 const SizedBox(height: EklavyaSpacing.space2),
                 const Text('Daily Milestones', style: EklavyaTypography.h2),
                 const SizedBox(height: EklavyaSpacing.space2),
@@ -168,7 +270,7 @@ class _DayDetailPageState extends ConsumerState<DayDetailPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final milestone in _day.milestones) ...[
+                      for (final milestone in day.milestones) ...[
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [

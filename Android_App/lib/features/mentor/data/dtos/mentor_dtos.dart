@@ -194,6 +194,86 @@ class MentorQuizResultDto {
       );
 }
 
+/// GAP-016: server-graded mastery quiz contract.
+/// `POST /api/hermes/quiz/issue` → [MasteryQuizIssueResponseDto]
+/// `POST /api/hermes/quiz/submit` → [MasteryQuizSubmitResponseDto]
+/// (the old client-score `quiz/attempt` path is retired server-side).
+class MasteryQuizQuestionDto {
+  const MasteryQuizQuestionDto({
+    required this.questionId,
+    required this.statementHtml,
+    required this.type,
+    required this.options,
+  });
+
+  final String questionId;
+  final String statementHtml;
+  final String type;
+  final List<Map<String, dynamic>> options;
+
+  factory MasteryQuizQuestionDto.fromJson(Map<String, dynamic> json) =>
+      MasteryQuizQuestionDto(
+        questionId: json['questionId']?.toString() ?? '',
+        statementHtml: json['statementHtml']?.toString() ?? '',
+        type: json['type']?.toString() ?? 'MCQ',
+        options: json['options'] is List
+            ? (json['options'] as List).whereType<Map<String, dynamic>>().toList()
+            : const [],
+      );
+}
+
+class MasteryQuizIssueResponseDto {
+  const MasteryQuizIssueResponseDto({
+    required this.attemptId,
+    required this.microTopicId,
+    required this.questions,
+  });
+
+  final String attemptId;
+  final String microTopicId;
+  final List<MasteryQuizQuestionDto> questions;
+
+  factory MasteryQuizIssueResponseDto.fromJson(Map<String, dynamic> json) =>
+      MasteryQuizIssueResponseDto(
+        attemptId: json['attempt_id']?.toString() ?? '',
+        microTopicId: json['micro_topic_id']?.toString() ?? '',
+        questions: json['questions'] is List
+            ? (json['questions'] as List)
+                .whereType<Map<String, dynamic>>()
+                .map(MasteryQuizQuestionDto.fromJson)
+                .toList()
+            : const [],
+      );
+}
+
+class MasteryQuizSubmitResponseDto {
+  const MasteryQuizSubmitResponseDto({
+    required this.attemptId,
+    required this.scorePct,
+    required this.correct,
+    required this.totalQuestions,
+    required this.passed,
+    required this.state,
+  });
+
+  final String attemptId;
+  final double scorePct;
+  final int correct;
+  final int totalQuestions;
+  final bool passed;
+  final String state;
+
+  factory MasteryQuizSubmitResponseDto.fromJson(Map<String, dynamic> json) =>
+      MasteryQuizSubmitResponseDto(
+        attemptId: json['attempt_id']?.toString() ?? '',
+        scorePct: (json['score_pct'] as num?)?.toDouble() ?? 0.0,
+        correct: _toInt(json['correct']),
+        totalQuestions: _toInt(json['total_questions']),
+        passed: json['passed'] == true,
+        state: json['state']?.toString() ?? '',
+      );
+}
+
 /// One SSE event from POST `/api/ai-hub/chat/stream`.
 ///
 /// Wire format: `data: {"id","stage","delta"}\n\n`, terminated by

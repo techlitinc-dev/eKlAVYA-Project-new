@@ -1,6 +1,8 @@
 # Functional Requirements (`requirements.md`)
 ## eKlAVYA / Mentor AI — Web Application, Flutter Android App & FastAPI Backend
 
+> **BASELINE NOTE (2026-12-14):** This file is the historical requirements specification. Per-feature verification statuses and current release evidence are maintained in [`GAP.md`](GAP.md) and `artifacts/qa/`; checked items here are not proof of current browser/device verification.
+
 > **Document Purpose:** Authoritative functional and non-functional requirements for the eKlAVYA platform derived from `userflow.md`. Each requirement is tagged with implementation status per platform. Use this document to identify gaps and prioritise work.
 >
 > **Platforms:**

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -196,7 +196,7 @@ class _CtgStep2PageState extends ConsumerState<CtgStep2Page> {
   Future<void> _generate(BuildContext context, CtgController controller) async {
     final test = await controller.generateTest();
     if (test != null && context.mounted) {
-      context.push('${AppRoutes.childCustomRunner}?testId=${test.testId}');
+      await context.push('${AppRoutes.childCustomRunner}?testId=${test.testId}');
     }
   }
 }

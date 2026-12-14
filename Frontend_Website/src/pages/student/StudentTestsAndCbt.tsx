@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import {
   ClipboardList,
@@ -29,6 +29,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useStudentIdentity } from '../../context/useStudentIdentity';
 import { apiFetch } from '../../lib/api';
 import { LatexRenderer } from '../../components/LatexRenderer';
 import { EmptyState } from '../../components/glass/EmptyState';
@@ -40,7 +41,9 @@ export const StudentTestsAndCbt: React.FC = () => {
   const routeParams = useParams<{ testId?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const studentId = session?.studentId || 'child_demo_aarav';
+  // GAP-029: never fall back to a demo identity — null until a real student
+  // session exists; entry effects below are gated on it.
+  const studentId = useStudentIdentity();
   const examType = session?.examType || 'JEE_MAIN';
 
   // Navigation tab state (Preserves existing Tabs 1–5)
@@ -108,11 +111,15 @@ export const StudentTestsAndCbt: React.FC = () => {
   const currentQuestion = allQuestions[diagCurrentQIdx] || null;
 
   // =========================================================================
-  // ANSWER PERSISTENCE ENGINE (Phase 09 §7.3)
-  // Key: test_in_progress_{test_id}
+  // ANSWER PERSISTENCE ENGINE (Phase 09 §7.3 + Phase 0 user scoping)
+  // Keys are scoped to the authenticated student so two browser accounts can
+  // never restore or submit each other's CBT payload.
   // =========================================================================
-  const getStorageKey = (tid: string) => `test_in_progress_${tid}`;
-  const getSubmittedKey = (tid: string) => `submitted_${tid}`;
+  const storageStudentId = session?.studentId || session?.child_id || 'anonymous';
+  const getStorageKey = (tid: string) => `cbt_progress_${storageStudentId}_${tid}`;
+  const getSubmittedKey = (tid: string) => `cbt_submitted_${storageStudentId}_${tid}`;
+  const getPendingKey = (tid: string) => `cbt_pending_${storageStudentId}_${tid}`;
+  const diagDeadlineRef = useRef<number>(0);
 
   // Save session to localStorage on every answer/flag/nav mutation
   const persistSession = (
@@ -134,6 +141,7 @@ export const StudentTestsAndCbt: React.FC = () => {
         remaining_seconds: secs,
         current_question_idx: qIdx,
         current_section_idx: sIdx,
+        deadline_at: diagDeadlineRef.current ? new Date(diagDeadlineRef.current).toISOString() : null,
         updated_at: new Date().toISOString(),
       };
       localStorage.setItem(getStorageKey(diagTestId), JSON.stringify(payload));
@@ -142,24 +150,65 @@ export const StudentTestsAndCbt: React.FC = () => {
     }
   };
 
+  const queuePendingSubmission = (payload: any) => {
+    if (!diagTestId) return;
+    try {
+      localStorage.setItem(
+        getPendingKey(diagTestId),
+        JSON.stringify({ ...payload, student_id: studentId, queued_at: new Date().toISOString() })
+      );
+    } catch (e) {
+      console.warn('Failed to queue offline submission:', e);
+    }
+  };
+
+  const flushPendingSubmission = async (testId: string) => {
+    const raw = localStorage.getItem(getPendingKey(testId));
+    if (!raw) return false;
+    try {
+      const payload = JSON.parse(raw);
+      await apiFetch(`/api/diagnostic-test/${encodeURIComponent(testId)}/submit`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      localStorage.removeItem(getPendingKey(testId));
+      localStorage.setItem(getSubmittedKey(testId), 'true');
+      return true;
+    } catch (err: any) {
+      if (err?.message?.includes('409') || err?.message?.includes('already submitted')) {
+        localStorage.removeItem(getPendingKey(testId));
+        localStorage.setItem(getSubmittedKey(testId), 'true');
+        return true;
+      }
+      return false;
+    }
+  };
+
+  useEffect(() => {
+    const onOnline = () => {
+      if (!diagTestId) return;
+      void flushPendingSubmission(diagTestId);
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [diagTestId, studentId]);
+
   // Timer countdown while in active runner
   useEffect(() => {
     if (diagMode !== 'runner') return;
     const timer = setInterval(() => {
-      setDiagSecondsLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          // Auto-submit at zero (Phase 09 §7.4)
-          handleFinalSubmit(true);
-          return 0;
-        }
-        const updated = prev - 1;
-        // Periodically sync time every 5 seconds
-        if (updated % 5 === 0 && diagTestId) {
-          persistSession(diagAnswers, diagFlagged, diagVisited, updated, diagCurrentQIdx, diagCurrentSecIdx);
-        }
-        return updated;
-      });
+      const remaining = diagDeadlineRef.current
+        ? Math.max(0, Math.floor((diagDeadlineRef.current - Date.now()) / 1000))
+        : Math.max(0, diagSecondsLeft - 1);
+      setDiagSecondsLeft(remaining);
+      if (remaining <= 0) {
+        clearInterval(timer);
+        handleFinalSubmit(true);
+        return;
+      }
+      if (remaining % 5 === 0 && diagTestId) {
+        persistSession(diagAnswers, diagFlagged, diagVisited, remaining, diagCurrentQIdx, diagCurrentSecIdx);
+      }
     }, 1000);
     return () => clearInterval(timer);
   }, [diagMode, diagTestId, diagAnswers, diagFlagged, diagVisited, diagCurrentQIdx, diagCurrentSecIdx]);
@@ -204,7 +253,7 @@ export const StudentTestsAndCbt: React.FC = () => {
           errMsg.includes('unsupported')
         ) {
           setDiagMode('unavailable');
-          setDiagError(errMsg || 'Diagnostic test service requires a backend change (Gap #4 / Gap #7).');
+          setDiagError(errMsg || 'The diagnostic test service is temporarily unavailable.');
           setDiagLoading(false);
           return;
         }
@@ -222,9 +271,12 @@ export const StudentTestsAndCbt: React.FC = () => {
       if (savedRaw && !forceResume) {
         try {
           const parsed = JSON.parse(savedRaw);
-          if (parsed && parsed.answers && Object.keys(parsed.answers).length > 0) {
+          const belongsToCurrentStudent = !parsed?.student_id || parsed.student_id === studentId;
+          if (parsed && belongsToCurrentStudent && parsed.answers && Object.keys(parsed.answers).length > 0) {
             setHasSavedProgress(true);
             setShowResumeModal(true);
+          } else if (parsed && !belongsToCurrentStudent) {
+            localStorage.removeItem(getStorageKey(testId));
           }
         } catch {}
       }
@@ -245,14 +297,24 @@ export const StudentTestsAndCbt: React.FC = () => {
   };
 
   const resumeSavedSession = (saved: any) => {
+    if (saved?.student_id && saved.student_id !== studentId) {
+      if (diagTestId) localStorage.removeItem(getStorageKey(diagTestId));
+      setDiagMode('instructions');
+      return;
+    }
+    const savedDeadline = saved.deadline_at ? new Date(saved.deadline_at).getTime() : 0;
+    const fallbackDeadline = Date.now() + Number(saved.remaining_seconds || 0) * 1000;
+    const deadline = savedDeadline > Date.now() ? savedDeadline : fallbackDeadline;
+    diagDeadlineRef.current = deadline;
+    const remaining = Math.max(0, Math.floor((deadline - Date.now()) / 1000));
     setDiagAnswers(saved.answers || {});
     setDiagFlagged(saved.flagged || {});
     setDiagVisited(saved.visited || {});
-    setDiagSecondsLeft(saved.remaining_seconds || 180 * 60);
+    setDiagSecondsLeft(remaining);
     setDiagCurrentQIdx(saved.current_question_idx || 0);
     setDiagCurrentSecIdx(saved.current_section_idx || 0);
     setShowResumeModal(false);
-    setDiagMode('runner');
+    setDiagMode(remaining > 0 ? 'runner' : 'instructions');
   };
 
   const discardSavedSession = () => {
@@ -269,7 +331,7 @@ export const StudentTestsAndCbt: React.FC = () => {
 
   // Launch actual runner from instructions screen
   const handleStartExam = async () => {
-    if (!diagTestId || !allDeclarationsChecked) return;
+    if (!diagTestId || !allDeclarationsChecked || !studentId) return;
     setDiagLoading(true);
     try {
       // POST /{testId}/start (Fire-and-forget attempt initiation per Phase 09 §7.1)
@@ -279,6 +341,8 @@ export const StudentTestsAndCbt: React.FC = () => {
       }).catch((err) => console.warn('Start endpoint note:', err));
 
       const durationSecs = (diagTest?.duration_minutes || 180) * 60;
+      const deadline = Date.now() + durationSecs * 1000;
+      diagDeadlineRef.current = deadline;
       setDiagSecondsLeft(durationSecs);
       setDiagStartTime(Date.now());
       setDiagCurrentQIdx(0);
@@ -347,11 +411,12 @@ export const StudentTestsAndCbt: React.FC = () => {
   // SUBMISSION PIPELINE (Phase 09 §4 & §7.4)
   // =========================================================================
   const handleFinalSubmit = async (isAutoSubmit: boolean = false) => {
-    if (!diagTestId || diagMode === 'submitting') return;
+    if (!diagTestId || diagMode === 'submitting' || !studentId) return;
     setShowSubmitModal(false);
     setDiagMode('submitting');
     setDiagLoading(true);
 
+    let submissionPayload: any = null;
     try {
       const timeTakenSecs = Math.max(0, (diagTest?.duration_minutes || 180) * 60 - diagSecondsLeft);
       const payload = {
@@ -361,15 +426,18 @@ export const StudentTestsAndCbt: React.FC = () => {
         time_taken: timeTakenSecs,
         submission_time: new Date().toISOString(),
       };
+      submissionPayload = payload;
 
       const result = await apiFetch(`/api/diagnostic-test/${encodeURIComponent(diagTestId)}/submit`, {
         method: 'POST',
         body: JSON.stringify(payload),
       });
 
-      // Write duplicate prevention flag & delete in-progress blob (§4 step 2)
+      // Write duplicate prevention flag & delete in-progress/blob and queue (§4 step 2)
       localStorage.setItem(getSubmittedKey(diagTestId), 'true');
       localStorage.removeItem(getStorageKey(diagTestId));
+      localStorage.removeItem(getPendingKey(diagTestId));
+      diagDeadlineRef.current = 0;
       // Phase 10 Handoff: retain submitted answers map until terminal analytics state (text.md §8)
       try {
         localStorage.setItem(`submitted_answers_${diagTestId}`, JSON.stringify(diagAnswers));
@@ -383,6 +451,7 @@ export const StudentTestsAndCbt: React.FC = () => {
       if (msg.includes('409') || msg.includes('already submitted') || msg.includes('INVALID_STATE_TRANSITION')) {
         localStorage.setItem(getSubmittedKey(diagTestId), 'true');
         localStorage.removeItem(getStorageKey(diagTestId));
+        localStorage.removeItem(getPendingKey(diagTestId));
         try {
           const res = await apiFetch(`/api/diagnostic-test/${encodeURIComponent(diagTestId)}/results`);
           setDiagResults(res);
@@ -391,6 +460,9 @@ export const StudentTestsAndCbt: React.FC = () => {
         } catch {}
       }
 
+      if (!msg.includes('400') && !msg.includes('403')) {
+        queuePendingSubmission(submissionPayload);
+      }
       setDiagError(msg || 'Submission failed. Your answers are saved on this device.');
       setDiagMode('failed');
     } finally {
@@ -402,6 +474,7 @@ export const StudentTestsAndCbt: React.FC = () => {
   // STEP 3: ROUTING & DEEP LINKING PARSER
   // =========================================================================
   useEffect(() => {
+    if (!studentId) return;
     const targetTestId = routeParams.testId || searchParams.get('testId');
     const targetTab = searchParams.get('tab');
 
@@ -410,7 +483,7 @@ export const StudentTestsAndCbt: React.FC = () => {
     } else if (targetTab === 'assigned') {
       setActiveTab('assigned');
     }
-  }, [routeParams.testId, searchParams]);
+  }, [routeParams.testId, searchParams, studentId]);
 
   // =========================================================================
   // EXISTING FEATURES (Tabs 1–4 & Assigned Tests Queue)
@@ -422,6 +495,7 @@ export const StudentTestsAndCbt: React.FC = () => {
   const [startTestSuccess, setStartTestSuccess] = useState<string | null>(null);
 
   const fetchAssignedTests = async () => {
+    if (!studentId) return;
     setAssignedLoading(true);
     setStartTestError(null);
     try {
@@ -455,10 +529,11 @@ export const StudentTestsAndCbt: React.FC = () => {
   };
 
   useEffect(() => {
+    if (!studentId) return;
     if (activeTab === 'assigned' && diagMode === 'idle') {
       fetchAssignedTests();
     }
-  }, [activeTab, diagMode]);
+  }, [activeTab, diagMode, studentId]);
 
   // Tab 1 & 2 Custom Test Builder State
   const [selectedExam, setSelectedExam] = useState<string>(examType);
@@ -477,11 +552,103 @@ export const StudentTestsAndCbt: React.FC = () => {
   const [secondsLeft, setSecondsLeft] = useState<number>(1200);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [analysisData, setAnalysisData] = useState<any>(null);
+  const customDeadlineRef = useRef<number>(0);
+  // F052/F053: measured per-question elapsed seconds (never a constant).
+  const customTimeSpentRef = useRef<Record<string, number>>({});
+  const customQuestionStartRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    // Flush elapsed time on every question switch; reset the start anchor.
+    const q = activeTest?.questions?.[currentIdx];
+    if (!q) return;
+    customQuestionStartRef.current = Date.now();
+    return () => {
+      const delta = Math.max(0, Math.round((Date.now() - customQuestionStartRef.current) / 1000));
+      if (delta > 0) {
+        customTimeSpentRef.current[q.id] = (customTimeSpentRef.current[q.id] || 0) + delta;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTest?.testId, currentIdx]);
+
+  const questionTimeFor = (qid: string, isCurrent: boolean) => {
+    const base = customTimeSpentRef.current[qid] || 0;
+    const live = isCurrent ? Math.max(0, Math.round((Date.now() - customQuestionStartRef.current) / 1000)) : 0;
+    return base + live;
+  };
+
+  const getCustomStateKey = (testId: string) => `custom_cbt_${storageStudentId}_${testId}`;
+  const getCustomLastKey = () => `custom_cbt_last_${storageStudentId}`;
+
+  const persistCustomSession = (
+    test: any,
+    answersToSave: Record<string, string>,
+    markedToSave: Record<string, boolean>,
+    visitedToSave: Record<string, boolean>,
+    idx: number,
+    secs: number,
+    deadline: number
+  ) => {
+    if (!test?.testId) return;
+    const payload = {
+      student_id: studentId,
+      test,
+      answers: answersToSave,
+      markedReview: markedToSave,
+      visited: visitedToSave,
+      currentIdx: idx,
+      secondsLeft: secs,
+      timeSpent: customTimeSpentRef.current,
+      deadlineAt: deadline ? new Date(deadline).toISOString() : null,
+      updated_at: new Date().toISOString(),
+    };
+    try {
+      localStorage.setItem(getCustomStateKey(test.testId), JSON.stringify(payload));
+      localStorage.setItem(getCustomLastKey(), test.testId);
+    } catch (e) {
+      console.warn('Failed to persist custom CBT state:', e);
+    }
+  };
+
+  const restoreLastCustomSession = () => {
+    const testId = localStorage.getItem(getCustomLastKey());
+    if (!testId) return;
+    const raw = localStorage.getItem(getCustomStateKey(testId));
+    if (!raw) return;
+    try {
+      const saved = JSON.parse(raw);
+      if (saved?.student_id && saved.student_id !== studentId) {
+        localStorage.removeItem(getCustomStateKey(testId));
+        localStorage.removeItem(getCustomLastKey());
+        return;
+      }
+      const savedDeadline = saved.deadlineAt ? new Date(saved.deadlineAt).getTime() : 0;
+      const deadline = savedDeadline > Date.now() ? savedDeadline : Date.now() + Number(saved.secondsLeft || 0) * 1000;
+      const remaining = Math.max(0, Math.floor((deadline - Date.now()) / 1000));
+      customDeadlineRef.current = deadline;
+      customTimeSpentRef.current = { ...(saved.timeSpent || {}) };
+      customQuestionStartRef.current = Date.now();
+      setActiveTest(saved.test);
+      setAnswers(saved.answers || {});
+      setMarkedReview(saved.markedReview || {});
+      setVisited(saved.visited || {});
+      setCurrentIdx(saved.currentIdx || 0);
+      setSecondsLeft(remaining);
+    } catch (e) {
+      console.warn('Failed to restore custom CBT state:', e);
+    }
+  };
 
   // Classroom Homework Assignment State
-  const [joinCode, setJoinCode] = useState<string>('6X9A21');
+  const [joinCode, setJoinCode] = useState<string>('');
   const [assignment, setAssignment] = useState<any>(null);
   const [assignmentAnswers, setAssignmentAnswers] = useState<Record<string, string>>({});
+  const hwStartedAtRef = useRef<number>(0);
+  const hwFirstAnsweredRef = useRef<Record<string, number>>({});
+  const recordHwAnswer = (qid: string, value: string) => {
+    if (!hwFirstAnsweredRef.current[qid]) hwFirstAnsweredRef.current[qid] = Date.now();
+    setAssignmentAnswers((prev: any) => ({ ...prev, [qid]: value }));
+  };
   const [assignmentLoading, setAssignmentLoading] = useState(false);
   const [assignmentError, setAssignmentError] = useState<string | null>(null);
   const [assignmentResult, setAssignmentResult] = useState<any>(null);
@@ -493,6 +660,28 @@ export const StudentTestsAndCbt: React.FC = () => {
     const s = secs % 60;
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
+
+  useEffect(() => {
+    if (!activeTest) restoreLastCustomSession();
+  }, [studentId]);
+
+  useEffect(() => {
+    if (activeTab !== 'cbt' || !activeTest || submitting) return;
+    if (!customDeadlineRef.current) {
+      customDeadlineRef.current = Date.now() + secondsLeft * 1000;
+    }
+    const timer = setInterval(() => {
+      const remaining = Math.max(0, Math.floor((customDeadlineRef.current - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+      persistCustomSession(activeTest, answers, markedReview, visited, currentIdx, remaining, customDeadlineRef.current);
+      if (remaining <= 0) {
+        clearInterval(timer);
+        const submitButton = document.getElementById('custom-cbt-submit');
+        submitButton?.click();
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeTab, activeTest, answers, markedReview, visited, currentIdx, submitting]);
 
   // =========================================================================
   // VIEW: DIAGNOSTIC CAPABILITY GATE / EMPTY STATE (§6)
@@ -512,7 +701,7 @@ export const StudentTestsAndCbt: React.FC = () => {
               Test unavailable — backend change pending
             </h2>
             <p className="text-xs text-slate-400 mt-2 max-w-lg mx-auto leading-relaxed">
-              The diagnostic test service requires a backend change (Gap #4 / Gap #7). Live questions cannot be loaded for test <strong className="text-slate-200">{diagTestId}</strong>.
+              The diagnostic test service is temporarily unavailable, so live questions cannot be loaded for test <strong className="text-slate-200">{diagTestId}</strong>. Please try again later or contact support if the problem persists.
             </p>
           </div>
 
@@ -1198,7 +1387,7 @@ export const StudentTestsAndCbt: React.FC = () => {
               }}
               className="px-6 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold cursor-pointer flex items-center gap-1.5 shadow-lg shadow-purple-600/30"
             >
-              Continue to AI Analytics (Phase 10) <ArrowRight className="w-4 h-4" />
+              Continue to AI Analytics <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -1275,7 +1464,7 @@ export const StudentTestsAndCbt: React.FC = () => {
               activeTab === 'assigned' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
             }`}
           >
-            5. Assigned Diagnostic Tests (Phases 08 &amp; 09)
+            5. Diagnostic Tests
           </button>
         </div>
       </div>
@@ -1304,10 +1493,12 @@ export const StudentTestsAndCbt: React.FC = () => {
                 setCurrentIdx(0);
                 setAnswers({});
                 setMarkedReview({});
-                if (res?.questions?.[0]?.id) {
-                  setVisited({ [res.questions[0].id]: true });
-                }
-                setSecondsLeft((res?.durationMinutes || durationMinutes) * 60);
+                const initialVisited = res?.questions?.[0]?.id ? { [res.questions[0].id]: true } : {};
+                setVisited(initialVisited);
+                const durationSecs = (res?.durationMinutes || durationMinutes) * 60;
+                customDeadlineRef.current = Date.now() + durationSecs * 1000;
+                setSecondsLeft(durationSecs);
+                persistCustomSession(res, {}, {}, initialVisited, 0, durationSecs, customDeadlineRef.current);
                 setActiveTab('cbt');
               })
               .catch(console.error)
@@ -1572,37 +1763,43 @@ export const StudentTestsAndCbt: React.FC = () => {
                   </button>
                 ) : (
                   <button
+                    id="custom-cbt-submit"
                     type="button"
                     disabled={submitting}
                     onClick={() => {
                       setSubmitting(true);
-                      const payloadResponses = (activeTest.questions || []).map((q: any) => {
+                      const payloadResponses = (activeTest.questions || []).map((q: any, idx: number) => {
                         const ans = answers[q.id] || '';
+                        const measured = questionTimeFor(q.id, idx === currentIdx);
                         return q.type === 'MCQ'
                           ? {
                               questionId: q.id,
                               selectedOption: ans || undefined,
                               status: ans ? 'answered' : 'unattempted',
-                              timeTaken: 48,
+                              timeTaken: measured,
                             }
                           : {
                               questionId: q.id,
                               numericalValue: ans ? Number(ans) : undefined,
                               status: ans ? 'answered' : 'unattempted',
-                              timeTaken: 48,
+                              timeTaken: measured,
                             };
                       });
                       apiFetch(`/api/custom-test/submit`, {
                         method: 'POST',
                         body: JSON.stringify({
                           testId: activeTest.testId,
-                          timeTakenSeconds: (Number(durationMinutes) || 20) * 60 - secondsLeft,
+                          timeTakenSeconds: (activeTest.durationMinutes || 20) * 60 - secondsLeft,
                           responses: payloadResponses,
                         }),
                       })
                         .then(() => apiFetch(`/api/custom-test/analysis/${encodeURIComponent(activeTest.testId)}`))
                         .then((res) => {
+                          localStorage.removeItem(getCustomStateKey(activeTest.testId));
+                          localStorage.removeItem(getCustomLastKey());
+                          customDeadlineRef.current = 0;
                           setAnalysisData(res?.data ?? res);
+                          setActiveTest(null);
                           setActiveTab('analysis');
                         })
                         .catch(console.error)
@@ -1709,7 +1906,7 @@ export const StudentTestsAndCbt: React.FC = () => {
       {activeTab === 'assignment' && (
         <div className="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-5">
           <div className="flex items-center gap-2 text-xs font-bold text-amber-400">
-            <KeyRound className="w-4 h-4" /> Join Homework Assignment (GET /api/assignment/student/id/CODE)
+            <KeyRound className="w-4 h-4" /> Join Homework Assignment
           </div>
 
           <form
@@ -1723,6 +1920,8 @@ export const StudentTestsAndCbt: React.FC = () => {
                   const data = res?.data || res;
                   setAssignment(data);
                   setAssignmentAnswers({});
+                  hwStartedAtRef.current = Date.now();
+                  hwFirstAnsweredRef.current = {};
                 })
                 .catch((err: any) => setAssignmentError(err?.message || 'Invalid or expired join code.'))
                 .finally(() => setAssignmentLoading(false));
@@ -1789,9 +1988,7 @@ export const StudentTestsAndCbt: React.FC = () => {
                             <button
                               key={opt.key}
                               type="button"
-                              onClick={() =>
-                                setAssignmentAnswers((prev: any) => ({ ...prev, [q.id]: opt.key }))
-                              }
+                              onClick={() => recordHwAnswer(q.id, opt.key)}
                               className={`text-left p-2.5 rounded-lg border text-xs flex items-center gap-2 cursor-pointer ${
                                 assignmentAnswers[q.id] === opt.key
                                   ? 'bg-amber-600/20 border-amber-500 text-white'
@@ -1808,9 +2005,7 @@ export const StudentTestsAndCbt: React.FC = () => {
                           type="text"
                           placeholder="Numerical answer..."
                           value={assignmentAnswers[q.id] || ''}
-                          onChange={(e) =>
-                            setAssignmentAnswers((prev: any) => ({ ...prev, [q.id]: e.target.value }))
-                          }
+                          onChange={(e) => recordHwAnswer(q.id, e.target.value)}
                           className="w-full sm:w-64 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white"
                         />
                       )}
@@ -1821,15 +2016,25 @@ export const StudentTestsAndCbt: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setAssignmentLoading(true);
+                      const submittedAt = Date.now();
                       const responses = (assignment.questions || []).map((q: any) => {
                         const ans = (assignmentAnswers[q.id] || '').trim();
+                        const firstAt = hwFirstAnsweredRef.current[q.id];
+                        const measured =
+                          ans && firstAt
+                            ? Math.min(900, Math.max(5, Math.round((submittedAt - firstAt) / 1000)))
+                            : 0;
                         return q.type === 'MCQ'
-                          ? { questionId: q.id, selectedOption: ans || undefined, status: ans ? 'answered' : 'unattempted', timeTaken: 45 }
-                          : { questionId: q.id, numericalValue: ans ? Number(ans) : undefined, status: ans ? 'answered' : 'unattempted', timeTaken: 45 };
+                          ? { questionId: q.id, selectedOption: ans || undefined, status: ans ? 'answered' : 'unattempted', timeTaken: measured }
+                          : { questionId: q.id, numericalValue: ans ? Number(ans) : undefined, status: ans ? 'answered' : 'unattempted', timeTaken: measured };
                       });
+                      const totalElapsed = Math.max(
+                        1,
+                        Math.round((submittedAt - (hwStartedAtRef.current || submittedAt)) / 1000)
+                      );
                       apiFetch(`/api/assignment/student/id/${encodeURIComponent(assignment.joinCode)}/submit`, {
                         method: 'POST',
-                        body: JSON.stringify({ timeTakenSeconds: responses.length * 45, responses }),
+                        body: JSON.stringify({ timeTakenSeconds: totalElapsed, responses }),
                       })
                         .then((res) => {
                           setAssignmentResult(res?.data || res);

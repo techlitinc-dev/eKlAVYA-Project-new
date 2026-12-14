@@ -1,0 +1,4 @@
+storeFile=/absolute/path/to/eklavya-upload.jks
+storePassword=REPLACE_VIA_SECRET_MANAGER
+keyAlias=eklavya-upload
+keyPassword=REPLACE_VIA_SECRET_MANAGER

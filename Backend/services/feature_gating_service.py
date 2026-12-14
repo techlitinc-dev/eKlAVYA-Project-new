@@ -33,12 +33,17 @@ PLANS_PATH = os.getenv(
     os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "subscription_plans.json"),
 )
 
+# Central feature-to-plan matrix (GAP-040). Free accounts keep core learning
+# and PYQ access; premium AI generation/prediction features require an active
+# paid plan (including admin-granted premium; expired/revoked -> free).
 DEFAULT_FREE_ENTITLEMENTS = {
     "hermes_chat_daily_cap": 5,
     "hermes_daily_summary": False,
     "hermes_score_prediction": False,
     "hermes_weekly_report": False,
     "hermes_monthly_report": False,
+    "ai_similar_questions": False,
+    "ai_rank_prediction": False,
 }
 
 # Human-readable upgrade hints per feature (surfaced to students/parents)
@@ -47,6 +52,8 @@ FEATURE_LABELS = {
     "hermes_score_prediction": "JEE score prediction",
     "hermes_weekly_report": "Weekly parent reports",
     "hermes_monthly_report": "Monthly progress reports",
+    "ai_similar_questions": "AI similar-question generation",
+    "ai_rank_prediction": "AI rank prediction",
 }
 
 FREE_PLAN_ID = "free"

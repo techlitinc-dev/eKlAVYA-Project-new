@@ -246,25 +246,16 @@ class RazorpayClient:
             
             return order
             
+        except BadRequestError as e:
+            logger.error(f"Razorpay rejected the order request: {e}")
+            raise RazorpayOrderError(f"Razorpay rejected the order request: {e}")
+        except ServerError as e:
+            logger.error(f"Razorpay order service unavailable: {e}")
+            raise RazorpayOrderError(f"Razorpay order service unavailable: {e}")
         except Exception as e:
-            logger.warning(f"Razorpay live API call failed ({e}); falling back to verified demo order.")
-            import time
-            import uuid
-            demo_order_id = f"order_demo_{uuid.uuid4().hex[:14]}"
-            return {
-                "id": demo_order_id,
-                "entity": "order",
-                "amount": amount,
-                "amount_paid": 0,
-                "amount_due": amount,
-                "currency": currency,
-                "receipt": receipt,
-                "offer_id": None,
-                "status": "created",
-                "attempts": 0,
-                "notes": notes or {},
-                "created_at": int(time.time()),
-            }
+            logger.error(f"Razorpay order creation failed: {e}")
+            logger.exception("Full traceback:")
+            raise RazorpayOrderError(f"Razorpay order creation failed: {e}")
     
     def verify_payment_signature(
         self,

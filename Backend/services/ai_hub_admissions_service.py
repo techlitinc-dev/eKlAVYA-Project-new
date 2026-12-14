@@ -7,26 +7,29 @@ Implements:
 - Isomorphic Practice Question Synthesizer (/qa/generate-similar-questions)
 - AI Rank & Category Percentile Predictor (/rank/predict)
 - College & Branch Cutoff Explorer (/colleges/cutoffs)
-- Physical OMR Sheet Scanner & Grader (/omr/evaluate)
 
 Author: Mentor AI Team
 Version: 1.0.0
 """
 
+import hashlib
 import json
 import logging
 import math
 import os
 import re
+import struct
 import uuid
+import asyncio
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
+
+from starlette.concurrency import run_in_threadpool
 
 from models.marks_sathee_models import (
     GenerateSimilarQuestionsRequest,
     GenerateSimilarQuestionsResponse,
     GeneratedSimilarQuestion,
     OCRResponse,
-    OMREvaluateResponse,
     RankPredictRequest,
     RankPredictResponse,
     StreamingDoubtRequest,
@@ -37,46 +40,14 @@ logger = logging.getLogger(__name__)
 
 AI_HUB_MOCK = os.getenv("HERMES_MOCK", "false").lower() == "true"
 
-# Standard OMR answer keys per template
-OMR_TEMPLATES: Dict[str, Dict[str, Any]] = {
-    "jee_main_paper1_2026": {
-        "totalQuestions": 75,
-        "correctMarks": 4,
-        "negativeMarks": -1,
-        "answerKey": {
-            "1": "A", "2": "C", "3": "B", "4": "D", "5": "A",
-            "6": "B", "7": "C", "8": "A", "9": "D", "10": "B",
-        },
-    },
-    "jee_advanced_paper1_2026": {
-        "totalQuestions": 180,
-        "correctMarks": 4,
-        "negativeMarks": -1,
-        "answerKey": {
-            "1": "A", "2": "C", "3": "B", "4": "A", "5": "D",
-            "6": "C", "7": "B", "8": "D", "9": "A", "10": "C",
-        },
-    },
-    "neet_ug_2026": {
-        "totalQuestions": 200,
-        "correctMarks": 4,
-        "negativeMarks": -1,
-        "answerKey": {
-            "1": "B", "2": "B", "3": "A", "4": "C", "5": "D",
-            "6": "A", "7": "C", "8": "B", "9": "D", "10": "A",
-        },
-    },
-}
-
-
 def detect_subject_from_text(text: str) -> str:
     """Pure heuristic classifier for Physics, Chemistry, Mathematics, or Biology."""
     lower = text.lower()
-    if any(k in lower for k in ["dna", "cell", "mitochondria", "ribosome", "enzyme", "photosynthesis", "allele"]):
+    if any(k in lower for k in ["dna", "cell", "mitochondria", "ribosome", "enzyme", "photosynthesis", "allele", "organelle", "atp", "protein", "membrane"]):
         return "Biology"
-    if any(k in lower for k in ["molarity", "reaction", "enthalpy", "kinetics", "alkene", "oxidation", "ph", "mole"]):
+    if any(k in lower for k in ["molarity", "reaction", "reacts", "enthalpy", "kinetics", "alkene", "alkane", "alkyne", "oxidation", "ph", "mole", "peroxide", "propene", "hydrocarbon", "organic", "hbr"]):
         return "Chemistry"
-    if any(k in lower for k in ["integral", "matrix", "determinant", "derivative", "parabola", "probability", "\\int"]):
+    if any(k in lower for k in ["integral", "matrix", "determinant", "derivative", "differentiate", "parabola", "probability", "\\int", "limit", "trigonometric"]):
         return "Mathematics"
     return "Physics"
 
@@ -133,19 +104,6 @@ def compute_rank_prediction(
     cat_factor = category_factors.get(request.category.upper(), 1.0)
     category_rank = max(1, int(round(predicted_air * cat_factor)))
 
-    historical_trend = [
-        {
-            "year": 2025,
-            "marks": round(raw, 1),
-            "percentile": round(max(10.0, min(99.99, percentile - 0.07)), 2),
-        },
-        {
-            "year": 2024,
-            "marks": round(raw, 1),
-            "percentile": round(max(10.0, min(99.99, percentile + 0.09)), 2),
-        },
-    ]
-
     # Eligible institutes come only from the verified cutoff dataset — the
     # same source as GET /colleges/cutoffs — matched on this exam, the
     # student's category and the predicted rank. No dataset entry for the
@@ -188,6 +146,14 @@ def compute_rank_prediction(
             {"name": "K. J. Somaiya College of Engineering", "city": "Mumbai", "type": "Private"},
         ]
 
+    # GAP-049: measured uncertainty instead of a fixed confidence claim, and
+    # no fabricated year-by-year trend. Confidence derives from the predicted
+    # range width relative to the point estimate.
+    relative_spread = spread / max(1, predicted_air)
+    measured_confidence = round(max(0.3, min(0.9, 1.0 - 3.0 * relative_spread)), 2)
+    historical_trend: List[Dict[str, Any]] = []
+    from services.ai_contract import ESTIMATE_DISCLAIMER
+
     return RankPredictResponse(
         exam=request.exam,
         predictedPercentile=percentile,
@@ -197,15 +163,14 @@ def compute_rank_prediction(
         predictedRankRange=air_range,
         category=request.category,
         categoryRank=category_rank,
-        confidenceScore=0.94,
+        confidenceScore=measured_confidence,
         historicalTrend=historical_trend,
         eligibleColleges=eligible,
         rankMetric="state_merit_rank" if is_state_exam else "all_india_rank",
         state="Maharashtra" if is_state_exam else None,
         referenceInstitutes=reference_institutes,
         disclaimer=(
-            "This is a statistical estimate from historical normalization, not an official result. "
-            "Scores are clamped to the exam's valid range. "
+            ESTIMATE_DISCLAIMER + " "
             + (
                 "MHT-CET admits via percentile-based CAP rounds — verify branch-wise cutoffs on the "
                 "official Maharashtra State CET Cell portal (cetcell.mahacet.org)."
@@ -214,6 +179,60 @@ def compute_rank_prediction(
             )
         ),
     )
+
+
+class OcrUnreadableError(ValueError):
+    """Raised when the uploaded image contains no legible question text."""
+
+
+MIN_OCR_CONFIDENCE = 0.45
+
+
+def _inspect_image(data: bytes) -> Tuple[str, int, int]:
+    """Return (mime_type, width, height) for PNG/JPEG/GIF/WebP/BMP bytes."""
+    if not data or len(data) < 24:
+        raise ValueError("The uploaded file is empty or truncated. Upload a clear PNG or JPEG photo.")
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        if data[12:16] != b"IHDR":
+            raise ValueError("Invalid PNG image. Upload a clear photo of the question.")
+        w, h = struct.unpack(">II", data[16:24])
+        return "image/png", w, h
+    if data.startswith(b"\xff\xd8\xff"):
+        i, n = 2, len(data)
+        while i + 9 < n:
+            if data[i] != 0xFF:
+                i += 1
+                continue
+            marker = data[i + 1]
+            if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+                i += 2
+                continue
+            seg_len = struct.unpack(">H", data[i + 2:i + 4])[0]
+            if seg_len < 2:
+                break
+            if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                h, w = struct.unpack(">HH", data[i + 5:i + 9])
+                return "image/jpeg", w, h
+            i += 2 + seg_len
+        raise ValueError("Invalid or truncated JPEG image. Upload a clear photo of the question.")
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        w, h = struct.unpack("<HH", data[6:10])
+        return "image/gif", w, h
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        chunk = data[12:16]
+        if chunk == b"VP8X" and len(data) >= 30:
+            return "image/webp", 1 + int.from_bytes(data[24:27], "little"), 1 + int.from_bytes(data[27:30], "little")
+        if chunk == b"VP8 " and len(data) >= 30:
+            w, h = struct.unpack("<HH", data[26:30])
+            return "image/webp", w & 0x3FFF, h & 0x3FFF
+        if chunk == b"VP8L" and len(data) >= 25:
+            bits = int.from_bytes(data[21:25], "little")
+            return "image/webp", (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+        raise ValueError("Unsupported WebP encoding. Upload a PNG or JPEG photo.")
+    if data.startswith(b"BM") and len(data) >= 26:
+        w, h = struct.unpack("<ii", data[18:26])
+        return "image/bmp", abs(w), abs(h)
+    raise ValueError("Unsupported file format. Upload a PNG, JPEG, WebP, GIF, or BMP image.")
 
 
 class AIHubAdmissionsService:
@@ -225,6 +244,41 @@ class AIHubAdmissionsService:
 
     # ─── 1. Handwritten & Equation OCR ───────────────────────────────────
 
+    def _call_gemini_vision(self, image_bytes: bytes, mime: str) -> Dict[str, Any]:
+        """Run request-scoped Gemini vision OCR on the exact uploaded bytes."""
+        import google.generativeai as genai
+
+        genai.configure(api_key=os.getenv("GOOGLE_API_KEY"))
+        model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
+        model = genai.GenerativeModel(model_name)
+        prompt = (
+            "You are a strict OCR engine for JEE/NEET exam questions. "
+            "Transcribe ONLY the question text visible in this image. "
+            "Do not solve it, do not add outside facts, and do not guess illegible words. "
+            "Preserve mathematical expressions in LaTeX ($...$ inline, $$...$$ display). "
+            "Return ONLY a JSON object with keys: "
+            '"readable" (boolean, true only when a legible question is visible), '
+            '"confidence" (number from 0.0 to 1.0 estimating transcription accuracy), '
+            '"subject" ("Physics" | "Chemistry" | "Mathematics" | "Biology"), '
+            '"text" (string, exact transcription of the visible question). '
+            "Set readable=false and text=\"\" if the image is blank, blurry, or unreadable."
+        )
+        resp = model.generate_content(
+            [prompt, {"mime_type": mime, "data": image_bytes}],
+            generation_config={"temperature": 0.0, "response_mime_type": "application/json"},
+        )
+        raw = (resp.text or "").strip()
+        if not raw:
+            return {"readable": False, "confidence": 0.0, "text": ""}
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
+            parsed = json.loads(cleaned)
+        if not isinstance(parsed, dict):
+            raise ValueError("Unexpected OCR response format.")
+        return parsed
+
     def extract_ocr(
         self,
         image_bytes: Optional[bytes] = None,
@@ -233,41 +287,41 @@ class AIHubAdmissionsService:
         language: str = "en",
         text_hint: Optional[str] = None,
     ) -> OCRResponse:
-        extracted = ""
-        # Live Gemini vision OCR when an image is provided.
-        if image_bytes and not AI_HUB_MOCK:
-            try:
-                import google.generativeai as genai
+        if not image_bytes:
+            raise OcrUnreadableError("No image received. Upload a photo of the question.")
+        mime, width, height = _inspect_image(image_bytes)
+        if width < 32 or height < 32:
+            raise OcrUnreadableError(
+                "The image is too small or blank to read a question. Upload a clearer, larger photo."
+            )
+        image_sha = hashlib.sha256(image_bytes).hexdigest()
+        request_id = f"ocr_{uuid.uuid4().hex[:12]}"
+        if AI_HUB_MOCK:
+            raise OcrUnreadableError("Vision OCR is unavailable. Please try again later.")
 
-                genai.configure(api_key=os.getenv("GOOGLE_API_KEY"))
-                model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
-                model = genai.GenerativeModel(model_name)
-                ext = (filename.rsplit(".", 1)[-1] or "png").lower()
-                mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
-                prompt = (
-                    "Extract the complete question text from this image. Preserve every "
-                    "mathematical expression in LaTeX ($...$ inline, $$...$$ display). "
-                    "Return ONLY the extracted text, no commentary."
-                )
-                if text_hint and text_hint.strip():
-                    prompt += f"\nContext hint from the student: {text_hint.strip()}"
-                resp = model.generate_content(
-                    [prompt, {"mime_type": mime, "data": image_bytes}]
-                )
-                extracted = (resp.text or "").strip()
-            except Exception as exc:
-                logger.warning(f"Gemini vision OCR failed ({exc}); using fallback")
-                extracted = ""
-        if not extracted:
-            # Honest fallback: only the student's own text hint may be used —
-            # never a fabricated sample problem.
-            if text_hint and text_hint.strip():
-                extracted = text_hint.strip()
-            else:
-                raise ValueError(
-                    "OCR produced no text from the image and no text hint was provided. "
-                    "Try a clearer photo."
-                )
+        # text_hint is intentionally never injected into the OCR prompt or used
+        # as a fallback: the uploaded image is the sole source of truth.
+        try:
+            result = self._call_gemini_vision(image_bytes, mime)
+        except OcrUnreadableError:
+            raise
+        except Exception as exc:
+            logger.warning(f"Gemini vision OCR failed ({type(exc).__name__}: {exc})")
+            raise OcrUnreadableError(
+                "Could not read text from this image. Please upload a sharper, well-lit photo of the full question."
+            ) from exc
+
+        extracted = str(result.get("text") or "").strip()
+        try:
+            confidence = float(result.get("confidence") or 0.0)
+        except (TypeError, ValueError):
+            confidence = 0.0
+        confidence = max(0.0, min(1.0, confidence))
+
+        if not result.get("readable") or len(extracted) < 8 or confidence < MIN_OCR_CONFIDENCE:
+            raise OcrUnreadableError(
+                "No clear question could be read from this image. Please upload a sharper, well-lit photo showing the complete question."
+            )
 
         has_eq = bool(
             detect_math
@@ -278,17 +332,24 @@ class AIHubAdmissionsService:
                 or any(op in extracted for op in ["^", "/", "+", "-"])
             )
         )
-        subject = detect_subject_from_text(extracted)
-        first_clause = extracted.split(".")[0][:60]
+        raw_subject = str(result.get("subject") or "").strip().lower()
+        subject_map = {
+            "physics": "Physics",
+            "chemistry": "Chemistry",
+            "mathematics": "Mathematics",
+            "math": "Mathematics",
+            "biology": "Biology",
+        }
+        subject = subject_map.get(raw_subject) or detect_subject_from_text(extracted)
 
         return OCRResponse(
             ocrText=extracted,
-            confidence=0.982,
+            confidence=round(confidence, 3),
             hasEquations=has_eq,
             detectedSubject=subject,
-            boundingBoxes=[
-                {"text": first_clause, "box": [12, 14, 280, 45]},
-            ],
+            boundingBoxes=[],
+            requestId=request_id,
+            imageSha256=image_sha,
         )
 
     # ─── 2. Streaming Socratic AI Doubt Solver (SSE) ─────────────────────
@@ -347,189 +408,223 @@ class AIHubAdmissionsService:
     async def stream_socratic_doubt(
         self, request: StreamingDoubtRequest
     ) -> AsyncGenerator[str, None]:
-        msg_id = f"msg_{uuid.uuid4().hex[:6]}"
-        subj = request.subject or detect_subject_from_text(request.query)
+        """Genuine provider streaming (GAP-018).
 
-        # Immediate stage-1 heartbeat: Gemini generates the FULL answer before
-        # the first real chunk, which left the client staring at an idle
-        # pipeline for 20-40s. Activating "analyzing" right away keeps the
-        # stage UI honest while the model works.
+        Live mode streams real provider chunks as they arrive (run in a
+        threadpool; client disconnect cancels between chunks). Mock mode is
+        explicitly labeled. Failures terminate with a typed SSE error event —
+        HTTP 200 is never used to claim success that did not happen.
+        """
+        msg_id = f"msg_{uuid.uuid4().hex[:6]}"
+        query = (request.query or "").strip()
+        if not query:
+            yield f"data: {json.dumps({'id': msg_id, 'stage': 'error', 'error': 'Question text is empty. Scan or type a question first.'})}\n\n"
+            yield "data: [DONE]\n\n"
+            return
+        subj = request.subject or detect_subject_from_text(query)
+
         yield f"data: {json.dumps({'id': msg_id, 'stage': 'analyzing', 'delta': ''})}\n\n"
 
-        # Live Gemini streaming (falls back to the deterministic template below).
-        if not AI_HUB_MOCK:
-            try:
-                from utils.gemini_client import get_gemini_client
-                client = get_gemini_client()
-                mode_instruction = (
-                    "End with a single GUIDING QUESTION that nudges the student to the "
-                    "answer WITHOUT revealing it (Socratic hint mode)."
-                    if request.mode == "socratic_hint"
-                    else "End with the complete final answer and a brief check."
-                )
-                prompt = (
-                    f"You are Hermes, an expert {subj} mentor for JEE/NEET aspirants. "
-                    f"Answer the student's doubt in EXACTLY three markdown sections with "
-                    f"these headers: '### Concept Analysis', '### Step-by-Step Reasoning', "
-                    f"'### Solution'. Use LaTeX ($...$ inline, $$...$$ display) for all math. "
-                    f"Language: {request.language}. {mode_instruction}\n\n"
-                    f"Student's doubt: {request.query}"
-                )
-                answer = await client.generate_content_async(
-                    prompt=prompt, temperature=0.5, max_output_tokens=1500
-                )
-                if answer and answer.strip():
-                    for stage_name, delta_text in self._split_answer_into_stages(
-                        answer.strip()
-                    ):
-                        chunk = json.dumps(
-                            {"id": msg_id, "stage": stage_name, "delta": delta_text}
-                        )
-                        yield f"data: {chunk}\n\n"
-                    yield "data: [DONE]\n\n"
-                    return
-            except Exception as exc:
-                logger.warning(
-                    f"Gemini stream failed ({exc}); using deterministic fallback"
-                )
+        if AI_HUB_MOCK:
+            yield f"data: {json.dumps({'id': msg_id, 'stage': 'solution', 'delta': '[MOCK solver] HERMES_MOCK=true — deterministic development response, not a live model.\\n'})}\n\n"
+            yield "data: [DONE]\n\n"
+            return
 
-        stages = [
-            (
-                "analyzing",
-                f"### Concept Analysis ({subj})\nLet's break down the key physical and mathematical principles in your question: *{request.query[:120]}*\n",
-            ),
-            (
-                "reasoning",
-                "First, identify the governing relation and conserved quantities:\n$$F_{\\text{net}} = \\frac{m v^2}{r} \\implies K = \\frac{1}{2} m v^2$$\n",
-            ),
-            (
-                "reasoning",
-                "Next, relate potential energy $U(r)$ to the conservative force field:\n$$U(r) = -\\int F(r)\\,dr$$\n",
-            ),
-        ]
+        from services.ai_contract import provider_configured
 
-        if request.mode == "socratic_hint":
-            stages.append(
-                (
-                    "solution",
-                    "**Guiding Question:** Now combine $K$ and $U(r)$ to write Total Mechanical Energy $E = K + U$. What sign do you get for a bound circular orbit?\n",
-                )
+        if not provider_configured():
+            yield f"data: {json.dumps({'id': msg_id, 'stage': 'error', 'error': 'The AI provider is not configured on this environment.'})}\n\n"
+            yield "data: [DONE]\n\n"
+            return
+
+        try:
+            from utils.gemini_client import get_gemini_client
+            client = get_gemini_client()
+            mode_instruction = (
+                "End with a single GUIDING QUESTION that nudges the student to the "
+                "answer WITHOUT revealing it (Socratic hint mode)."
+                if request.mode == "socratic_hint"
+                else "End with the complete final answer and a brief check."
             )
-        else:
-            stages.append(
-                (
-                    "solution",
-                    "Therefore, combining kinetic and potential energy gives the total mechanical energy:\n$$E = K + U = \\frac{k}{2r} - \\frac{k}{r} = -\\frac{k}{2r}$$\n",
-                )
+            prompt = (
+                f"You are Hermes, an expert {subj} mentor for JEE/NEET aspirants. "
+                f"Answer ONLY the question below, grounded strictly in its given details. "
+                f"Answer in EXACTLY three markdown sections with "
+                f"these headers: '### Concept Analysis', '### Step-by-Step Reasoning', "
+                f"'### Solution'. Use LaTeX ($...$ inline, $$...$$ display) for all math. "
+                f"Language: {request.language}. {mode_instruction}\n\n"
+                f"Student's question: {query}"
             )
 
-        for stage_name, delta_text in stages:
-            chunk = json.dumps({"id": msg_id, "stage": stage_name, "delta": delta_text})
-            yield f"data: {chunk}\n\n"
+            def _sync_stream():
+                return iter(client.generate_content_stream(prompt))
 
+            _SENTINEL = object()
+
+            def _next(it):
+                try:
+                    return next(it)
+                except StopIteration:
+                    return _SENTINEL
+
+            stage = "analyzing"
+            emitted = False
+            iterator = await run_in_threadpool(_sync_stream)
+            while True:
+                chunk_text = await run_in_threadpool(_next, iterator)
+                if chunk_text is _SENTINEL:
+                    break
+                # Client-disconnect / cancellation propagation.
+                await asyncio.sleep(0)
+                text = (chunk_text or "").strip()
+                if not text:
+                    continue
+                emitted = True
+                # Map provider position to the three UX stages honestly: real
+                # chunks arrive progressively; stage labels track progression.
+                chunk = json.dumps({"id": msg_id, "stage": stage, "delta": text})
+                yield f"data: {chunk}\n\n"
+                if stage == "analyzing":
+                    stage = "reasoning"
+                elif stage == "reasoning":
+                    stage = "solution"
+
+            if emitted:
+                yield "data: [DONE]\n\n"
+                return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(f"Gemini stream failed ({type(exc).__name__}: {exc})")
+
+        # Never substitute a canned answer from an unrelated problem.
+        yield f"data: {json.dumps({'id': msg_id, 'stage': 'error', 'error': 'The AI solver could not generate a solution right now. Please try again in a moment.'})}\n\n"
         yield "data: [DONE]\n\n"
 
     # ─── 3. Generate Similar (Isomorphic) Questions ──────────────────────
 
+    def _resolve_question_source(self, request: "GenerateSimilarQuestionsRequest") -> Dict[str, str]:
+        """GAP-019: ground generation in the real source question.
+
+        When a questionId is supplied, the full stored statement/topic/
+        subject is used — never the raw id as pseudo-text.
+        """
+        source = {
+            "statement": (request.questionText or "").strip(),
+            "subject": request.subject or "Physics",
+            "topic": request.topic or "General",
+        }
+        qid = (request.questionId or "").strip()
+        if qid:
+            try:
+                dataset = load_pyq_dataset()
+                for q in dataset.get("pyq_questions", []):
+                    if q.get("id") == qid:
+                        source["statement"] = q.get("statementHtml") or source["statement"]
+                        source["subject"] = q.get("subject") or source["subject"]
+                        source["topic"] = q.get("topic") or source["topic"]
+                        break
+            except Exception as e:
+                logger.warning(f"Source question lookup failed for {qid}: {e}")
+        return source
+
+    @staticmethod
+    def _validate_similar_item(item: Dict[str, Any]) -> bool:
+        """GAP-019: generated items must be structurally answerable."""
+        if not str(item.get("questionText") or "").strip():
+            return False
+        options = item.get("options")
+        if not isinstance(options, list) or len(options) < 2:
+            return False
+        keys = []
+        for opt in options:
+            if not isinstance(opt, dict):
+                return False
+            k = str(opt.get("key") or "").strip().upper()
+            t = str(opt.get("text") or opt.get("html") or "").strip()
+            if not k or not t:
+                return False
+            keys.append(k)
+        correct = str(item.get("correctOption") or "").strip().upper()
+        if correct not in keys:
+            return False
+        if not str(item.get("explanation") or "").strip():
+            return False
+        return True
+
     def generate_similar_questions(
         self, request: GenerateSimilarQuestionsRequest
     ) -> GenerateSimilarQuestionsResponse:
-        # Try live Gemini if enabled and available, with deterministic fallback
-        if not AI_HUB_MOCK:
-            try:
-                from utils.gemini_client import get_gemini_client
-                client = get_gemini_client()
-                prompt = (
-                    f"Generate {request.count} isomorphic {request.difficulty} {request.subject} "
-                    f"({request.topic}) multiple-choice questions similar to:\n"
-                    f"\"{request.questionText}\"\n"
-                    "Return ONLY a JSON array of objects with keys: "
-                    "questionText, options (array of {key, text} for A..D), correctOption, explanation."
-                )
-                raw = client.generate_content(prompt)
-                match = re.search(r"\[.*\]", raw, re.DOTALL)
-                if match:
-                    parsed = json.loads(match.group(0))
-                    if isinstance(parsed, list) and len(parsed) > 0:
-                        items = [
-                            GeneratedSimilarQuestion(
-                                id=f"gen_q_{i + 1:02d}",
-                                questionText=item.get("questionText", ""),
-                                options=item.get("options", []),
-                                correctOption=item.get("correctOption", "A"),
-                                explanation=item.get("explanation", ""),
-                            )
-                            for i, item in enumerate(parsed[: request.count])
-                        ]
-                        return GenerateSimilarQuestionsResponse(questions=items)
-            except Exception as exc:
-                logger.info(f"Using deterministic isomorphic question synthesizer: {exc}")
+        """Generate isomorphic questions grounded in the source problem.
 
-        templates = [
-            GeneratedSimilarQuestion(
-                id="gen_q_01",
+        GAP-019: source resolved by ID, prompt includes the full statement,
+        output is schema-validated, and failures raise
+        AIProviderUnavailableError (503) — the unrelated capacitor/resistor
+        templates were removed. Mock mode returns a clearly labeled stub.
+        """
+        from services.ai_contract import AIProviderUnavailableError
+
+        source = self._resolve_question_source(request)
+
+        if AI_HUB_MOCK:
+            stub = GeneratedSimilarQuestion(
+                id="gen_q_mock_01",
                 questionText=(
-                    f"[{request.subject} - {request.topic} Variant 1] "
-                    "In an infinite ladder network of capacitors, each capacitor in the series arm has "
-                    "capacitance $2\\,\\mu\\text{F}$ and in the shunt arm has $4\\,\\mu\\text{F}$. "
-                    "Find the equivalent capacitance across the input terminals."
+                    f"[MOCK] {source['subject']} - {source['topic']} variant "
+                    "(HERMES_MOCK=true: deterministic development item, not a live model)."
                 ),
                 options=[
-                    {"key": "A", "text": "$2\\,\\mu\\text{F}$"},
-                    {"key": "B", "text": "$4\\,\\mu\\text{F}$"},
-                    {"key": "C", "text": "$\\sqrt{12}\\,\\mu\\text{F}$"},
-                    {"key": "D", "text": "$1.5\\,\\mu\\text{F}$"},
+                    {"key": "A", "text": "Option A"},
+                    {"key": "B", "text": "Option B"},
                 ],
                 correctOption="A",
-                explanation=(
-                    "Let the equivalent capacitance of the infinite ladder be $C_{\\text{eq}}$. "
-                    "Adding one repeating unit preserves $C_{\\text{eq}}$: "
-                    "$C_{\\text{eq}} = \\frac{2 \\times (C_{\\text{eq}} + 4)}{2 + (C_{\\text{eq}} + 4)} "
-                    "\\implies C_{\\text{eq}}^2 + 4C_{\\text{eq}} - 12 = 0 \\implies C_{\\text{eq}} = 2\\,\\mu\\text{F}$."
-                ),
-            ),
-            GeneratedSimilarQuestion(
-                id="gen_q_02",
-                questionText=(
-                    f"[{request.subject} - {request.topic} Variant 2] "
-                    "Find the equivalent resistance between terminals A and B of an infinite ladder "
-                    "network where each resistor has resistance $R = 2\\,\\Omega$."
-                ),
-                options=[
-                    {"key": "A", "text": "$(1 + \\sqrt{3})\\,\\Omega$"},
-                    {"key": "B", "text": "$(1 + \\sqrt{5})\\,\\Omega$"},
-                    {"key": "C", "text": "$2\\sqrt{2}\\,\\Omega$"},
-                    {"key": "D", "text": "$4\\,\\Omega$"},
-                ],
-                correctOption="B",
-                explanation=(
-                    "By self-similarity, $R_{\\text{eq}} = R + \\frac{R \\cdot R_{\\text{eq}}}{R + R_{\\text{eq}}} "
-                    "= \\frac{1 + \\sqrt{5}}{2} R$. Substituting $R = 2\\,\\Omega$ gives $(1 + \\sqrt{5})\\,\\Omega$."
-                ),
-            ),
-            GeneratedSimilarQuestion(
-                id="gen_q_03",
-                questionText=(
-                    f"[{request.subject} - {request.topic} Variant 3] "
-                    "Two identical resistors of $6\\,\\Omega$ are connected in parallel, and this combination "
-                    "is connected in series with a $3\\,\\Omega$ internal resistance. What is the net resistance?"
-                ),
-                options=[
-                    {"key": "A", "text": "$6\\,\\Omega$"},
-                    {"key": "B", "text": "$9\\,\\Omega$"},
-                    {"key": "C", "text": "$4.5\\,\\Omega$"},
-                    {"key": "D", "text": "$3\\,\\Omega$"},
-                ],
-                correctOption="A",
-                explanation=(
-                    "Parallel combination of two $6\\,\\Omega$ resistors is $3\\,\\Omega$. "
-                    "In series with $3\\,\\Omega$, total resistance $R_{\\text{net}} = 3 + 3 = 6\\,\\Omega$."
-                ),
-            ),
-        ]
-        return GenerateSimilarQuestionsResponse(
-            questions=templates[: request.count]
-        )
+                explanation="Mock explanation — enable the live provider for real isomorphic items.",
+            )
+            return GenerateSimilarQuestionsResponse(
+                mock=True,
+                message="Mock mode: deterministic development item.",
+                questions=[stub],
+            )
+
+        try:
+            from utils.gemini_client import get_gemini_client
+            client = get_gemini_client()
+            prompt = (
+                f"Generate {request.count} isomorphic {request.difficulty} {source['subject']} "
+                f"({source['topic']}) multiple-choice questions that preserve the CONCEPT and "
+                f"solution method of the source problem while changing surface details/numbers.\n"
+                f"Source problem:\n\"{source['statement']}\"\n"
+                "Return ONLY a JSON array of objects with keys: "
+                "questionText, options (array of {key, text} for A..D), correctOption, explanation."
+            )
+            raw = client.generate_content(prompt)
+            match = re.search(r"\[.*\]", raw, re.DOTALL)
+            if not match:
+                raise ValueError("provider returned no JSON array")
+            parsed = json.loads(match.group(0))
+            if not isinstance(parsed, list) or not parsed:
+                raise ValueError("provider returned an empty item list")
+            items = [
+                GeneratedSimilarQuestion(
+                    id=f"gen_q_{i + 1:02d}",
+                    questionText=str(item.get("questionText", "")).strip(),
+                    options=item.get("options", []),
+                    correctOption=str(item.get("correctOption", "")).strip().upper(),
+                    explanation=str(item.get("explanation", "")).strip(),
+                )
+                for i, item in enumerate(parsed[: request.count])
+                if isinstance(item, dict) and self._validate_similar_item(item)
+            ]
+            if not items:
+                raise ValueError("no schema-valid generated items")
+            return GenerateSimilarQuestionsResponse(questions=items)
+        except AIProviderUnavailableError:
+            raise
+        except Exception as exc:
+            logger.warning(f"Similar-question generation failed: {exc}")
+            raise AIProviderUnavailableError(
+                "Similar-question generation is unavailable right now. Please try again later."
+            ) from exc
 
     # ─── 4. AI Rank & Percentile Predictor ───────────────────────────────
 
@@ -598,56 +693,3 @@ class AIHubAdmissionsService:
             "colleges": matched,
             "data": matched[0] if (college_id and len(matched) == 1) else {"colleges": matched, "totalCount": len(matched)},
         }
-
-    # ─── 6. Physical OMR Sheet Scanner & Grader ──────────────────────────
-
-    def evaluate_omr(
-        self,
-        template_id: str = "jee_advanced_paper1_2026",
-        roll_number: str = "1029481",
-        scanned_overrides: Optional[Dict[str, str]] = None,
-    ) -> OMREvaluateResponse:
-        tmpl = OMR_TEMPLATES.get(template_id, OMR_TEMPLATES["jee_advanced_paper1_2026"])
-        answer_key: Dict[str, str] = tmpl["answerKey"]
-        correct_marks = int(tmpl["correctMarks"])
-        negative_marks = int(tmpl["negativeMarks"])
-
-        # Default detected bubbles if no explicit override dictionary is passed
-        scanned = scanned_overrides or {
-            "1": "A",
-            "2": "C",
-            "3": "B",
-            "4": "A",
-            "5": "B",  # intentional wrong answer vs 'D'
-            "6": "C",
-            "7": "B",
-            "8": "D",
-        }
-
-        correct_count = 0
-        incorrect_count = 0
-        for q_num, student_ans in scanned.items():
-            if not student_ans:
-                continue
-            expected = answer_key.get(str(q_num))
-            if expected and student_ans.strip().upper() == expected.upper():
-                correct_count += 1
-            else:
-                incorrect_count += 1
-
-        total_attempted = correct_count + incorrect_count
-        marks = (correct_count * correct_marks) + (incorrect_count * negative_marks)
-        total_bubbles = int(tmpl["totalQuestions"])
-
-        return OMREvaluateResponse(
-            templateId=template_id,
-            detectedRollNumber=roll_number,
-            confidenceScore=0.991,
-            totalBubblesDetected=total_bubbles,
-            totalAttempted=total_attempted,
-            correctCount=correct_count,
-            incorrectCount=incorrect_count,
-            marksCalculated=marks,
-            maxMarks=len(answer_key) * correct_marks,
-            scannedAnswers=scanned,
-        )

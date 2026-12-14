@@ -48,7 +48,7 @@ class PaymentRemoteDataSourceImpl implements PaymentRemoteDataSource {
       '/api/payment/create-order',
       data: {
         'plan_id': planId,
-        if (parentId != null) 'parent_id': parentId,
+        'parent_id': ?parentId,
       },
     );
     return PaymentOrderDto.fromJson(response.data ?? const {});

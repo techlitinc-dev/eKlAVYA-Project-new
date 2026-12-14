@@ -6,17 +6,44 @@ import {
   AlertOctagon,
   TrendingUp,
   Building2,
-  ScanLine,
   RotateCw,
   CheckCircle2,
   Plus,
   Calendar,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { api, apiFetch } from '../../lib/api';
+import { apiFetch, getActiveToken } from '../../lib/api';
 import { LatexRenderer } from '../../components/LatexRenderer';
 import { ScheduleCard } from '../../components/glass/ScheduleCard';
 import { EmptyState } from '../../components/glass/EmptyState';
+
+/**
+ * Extract a readable message from an apiFetch rejection. Server errors arrive
+ * as raw response text (usually a JSON envelope); without this, the UI would
+ * show the entire JSON blob to the student.
+ */
+function friendlyApiError(err: any, fallback: string): string {
+  const raw = err?.message || '';
+  if (err?.name === 'AbortError' || err?.name === 'TimeoutError' || /timed out/i.test(raw)) {
+    return 'The server took too long to respond. Please try again.';
+  }
+  if (/failed to fetch|networkerror|load failed/i.test(raw)) {
+    return 'Cannot reach the server. Check your connection and try again.';
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    const detail = parsed?.error?.message || parsed?.detail || parsed?.message;
+    if (typeof detail === 'string' && detail) return detail;
+    if (Array.isArray(detail) && detail.length > 0) {
+      const first = detail[0];
+      if (typeof first?.msg === 'string') return first.msg.replace(/^Value error,\s*/i, '');
+    }
+  } catch {
+    if (raw && raw.length < 200 && !raw.trimStart().startsWith('{')) return raw;
+  }
+  if (/401|unauthorized|login/i.test(raw)) return 'Your session expired — sign in again.';
+  return fallback;
+}
 
 export const StudentRevisionAndTools: React.FC = () => {
   const { session } = useAuth();
@@ -25,11 +52,11 @@ export const StudentRevisionAndTools: React.FC = () => {
   // Identity comes ONLY from the authenticated session — never a hardcoded
   // demo child. A fallback here queries another student's id-scoped records,
   // which the backend correctly rejects with 403.
-  const studentId = session?.studentId || '';
+  const studentId = session?.studentId || session?.child_id || session?.student_id || '';
 
   const isToolsRoute = location.pathname.includes('/tools');
   const [activeTab, setActiveTab] = useState<
-    'flashcards' | 'notebooks' | 'errors' | 'predictor' | 'colleges' | 'omr' | 'schedule'
+    'flashcards' | 'notebooks' | 'errors' | 'predictor' | 'colleges' | 'schedule' | 'due'
   >(isToolsRoute ? 'predictor' : 'flashcards');
 
   useEffect(() => {
@@ -88,6 +115,7 @@ export const StudentRevisionAndTools: React.FC = () => {
   const [newNotebookTitle, setNewNotebookTitle] = useState<string>('');
   const [openNotebookId, setOpenNotebookId] = useState<string | null>(null);
   const [notebookQuestions, setNotebookQuestions] = useState<any[]>([]);
+  const [notebooksLoaded, setNotebooksLoaded] = useState<boolean>(false);
   const [errorsList, setErrorsList] = useState<any[]>([]);
 
   // AI Rank Predictor State — per-exam scoring config so one exam's scale is
@@ -122,12 +150,6 @@ export const StudentRevisionAndTools: React.FC = () => {
   const [mhtYear, setMhtYear] = useState<string>('');
   const [mhtPercentile, setMhtPercentile] = useState<string>('');
 
-  // Physical OMR Grader State
-  const [omrTemplate, setOmrTemplate] = useState<string>('jee_main_paper1_2026');
-  const [omrFile, setOmrFile] = useState<File | null>(null);
-  const [omrSheetText, setOmrSheetText] = useState<string>('1:A, 2:C, 3:B, 4:D, 5:A');
-  const [omrResult, setOmrResult] = useState<any>(null);
-
   const loadFlashcards = async () => {
     try {
       const res = await apiFetch(
@@ -140,22 +162,32 @@ export const StudentRevisionAndTools: React.FC = () => {
   };
 
   const loadNotebooksAndErrors = async () => {
-    if (!studentId) {
+    if (!session?.token) {
       setNotebooks([]);
       setErrorsList([]);
+      setNotebooksLoaded(true);
       return;
     }
-    try {
-      const [nbRes, errRes] = await Promise.all([
-        apiFetch(`/api/notebook?studentId=${encodeURIComponent(studentId)}`),
-        apiFetch(`/api/notebook/errors?studentId=${encodeURIComponent(studentId)}`),
-      ]);
-      setNotebooks(nbRes?.notebooks || []);
-      // /api/notebook/errors returns a paginated { items } list
-      setErrorsList(errRes?.items || errRes?.errors || []);
-    } catch (e) {
-      console.error(e);
+    // Both endpoints derive the student from the verified JWT. Fetch them
+    // independently so a failing error-notebook call never blocks or wipes
+    // the Smart Notebooks list.
+    const [nbResult, errResult] = await Promise.allSettled([
+      apiFetch(`/api/notebook`),
+      apiFetch(`/api/notebook/errors`),
+    ]);
+    if (nbResult.status === 'fulfilled') {
+      setNotebooks(nbResult.value?.notebooks || []);
+      setNotebookError(null);
+    } else {
+      setNotebookError(
+        friendlyApiError(nbResult.reason, 'Could not load notebooks. Check your connection and refresh.')
+      );
     }
+    if (errResult.status === 'fulfilled') {
+      // /api/notebook/errors returns a paginated { items } list
+      setErrorsList(errResult.value?.items || errResult.value?.errors || []);
+    }
+    setNotebooksLoaded(true);
   };
 
   const loadColleges = async () => {
@@ -186,6 +218,14 @@ export const StudentRevisionAndTools: React.FC = () => {
 
   useEffect(() => {
     loadNotebooksAndErrors();
+    // After a network drop / resume (ERR_NETWORK_CHANGED), refresh the list
+    // once connectivity returns so a stale offline banner does not linger.
+    const handleOnline = () => {
+      if (getActiveToken()) void loadNotebooksAndErrors();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [studentId]);
 
   useEffect(() => {
@@ -217,35 +257,56 @@ export const StudentRevisionAndTools: React.FC = () => {
   };
 
   const [notebookError, setNotebookError] = useState<string | null>(null);
+  const [notebookSuccess, setNotebookSuccess] = useState<string | null>(null);
   const [notebookSaving, setNotebookSaving] = useState<boolean>(false);
 
   const handleCreateNotebook = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newNotebookTitle.trim() || notebookSaving) return;
+    console.info('[SmartNotebook] submit', {
+      title: newNotebookTitle.trim(),
+      role: session?.role,
+      hasToken: Boolean(session?.token),
+    });
     if (!session?.token) {
+      setNotebookSuccess(null);
       setNotebookError('Sign in as a student to create a Smart Notebook.');
       return;
     }
+    const title = newNotebookTitle.trim();
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 20000);
     setNotebookSaving(true);
     setNotebookError(null);
+    setNotebookSuccess(null);
     try {
-      await apiFetch(`/api/notebook`, {
+      const created = await apiFetch(`/api/notebook`, {
         method: 'POST',
+        signal: controller.signal,
         body: JSON.stringify({
-          title: newNotebookTitle.trim(),
+          title,
           colorHex: '#6366F1',
           subjectId: fcSubject.toLowerCase(),
         }),
       });
+      if (!created?.notebookId) {
+        throw new Error('The server did not return the created notebook. Please try again.');
+      }
+      console.info('[SmartNotebook] created', created.notebookId);
       setNewNotebookTitle('');
-      await loadNotebooksAndErrors();
+      setNotebooks((prev) => {
+        if (prev.some((n) => n.notebookId === created.notebookId)) return prev;
+        return [created, ...prev];
+      });
+      setNotebookSuccess(`Notebook "${created.title || title}" created successfully.`);
+      // Revalidate against Firestore in the background; a slow reload must
+      // never undo the immediate list update above.
+      void loadNotebooksAndErrors();
     } catch (err: any) {
-      setNotebookError(
-        err?.message?.includes('401') || /unauthorized|login/i.test(err?.message || '')
-          ? 'Your session expired — sign in again, then create the notebook.'
-          : err?.message || 'Failed to create the notebook. Please try again.'
-      );
+      console.error('[SmartNotebook] create failed', err);
+      setNotebookError(friendlyApiError(err, 'Failed to create the notebook. Please try again.'));
     } finally {
+      window.clearTimeout(timeoutId);
       setNotebookSaving(false);
     }
   };
@@ -293,33 +354,6 @@ export const StudentRevisionAndTools: React.FC = () => {
     }
   };
 
-  const parsePairString = (raw: string) => {
-    const out: Record<string, string> = {};
-    raw.split(',').forEach((part) => {
-      const [k, v] = part.split(':').map((s) => s.trim());
-      if (k && v) out[k] = v.toUpperCase();
-    });
-    return out;
-  };
-
-  const handleEvaluateOmr = async (e: React.FormEvent) => {
-    e.preventDefault();
-    // POST /api/ai-hub/omr/evaluate expects multipart/form-data
-    const formData = new FormData();
-    if (omrFile) formData.append('omrImage', omrFile);
-    formData.append('templateId', omrTemplate);
-    const detected = parsePairString(omrSheetText);
-    if (Object.keys(detected).length > 0) {
-      formData.append('scannedAnswersJson', JSON.stringify(detected));
-    }
-    try {
-      const res = await api.post('/api/ai-hub/omr/evaluate', formData);
-      setOmrResult(res.data);
-    } catch (err: any) {
-      setOmrResult({ error: err?.response?.data?.detail || err.message });
-    }
-  };
-
   const handleGenerateSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedAnalyticsId) {
@@ -362,14 +396,22 @@ export const StudentRevisionAndTools: React.FC = () => {
         <div>
           <h1 className="text-2xl font-extrabold text-white flex items-center gap-2">
             <Layers className="w-6 h-6 text-indigo-400" />
-            3D Flashcards, Smart & Error Notebooks, Rank Predictor & OMR Tools
+            3D Flashcards, Smart & Error Notebooks & Rank Predictor
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Active spaced-repetition flashcards, automated mistake ledger, JoSAA/MCC cutoff intelligence, and physical OMR sheet grader
+            Active spaced-repetition flashcards, automated mistake ledger, and JoSAA/MCC cutoff intelligence
           </p>
         </div>
 
         <div className="flex flex-wrap gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800">
+          <button
+            onClick={() => setActiveTab('due')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+              activeTab === 'due' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Due Revision
+          </button>
           <button
             onClick={() => setActiveTab('flashcards')}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
@@ -411,23 +453,20 @@ export const StudentRevisionAndTools: React.FC = () => {
             IIT/NIT/AIIMS Cutoffs
           </button>
           <button
-            onClick={() => setActiveTab('omr')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-              activeTab === 'omr' ? 'bg-amber-600 text-white' : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            OMR Sheet Grader
-          </button>
-          <button
             onClick={() => setActiveTab('schedule')}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
               activeTab === 'schedule' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
             }`}
           >
-            Personalized Schedule (Phase 11)
+            Personalized Study Schedule
           </button>
         </div>
       </div>
+
+      {/* F068: Due-for-Revision panel backed by the durable revision endpoints */}
+      {activeTab === 'due' && (
+        <DueRevisionPanel studentId={studentId} onBrowseFlashcards={() => setActiveTab('flashcards')} />
+      )}
 
       {/* TAB 1: Interactive 3D Flip Revision Flashcards */}
       {activeTab === 'flashcards' && (
@@ -543,8 +582,12 @@ export const StudentRevisionAndTools: React.FC = () => {
             <input
               type="text"
               value={newNotebookTitle}
-              onChange={(e) => setNewNotebookTitle(e.target.value)}
+              onChange={(e) => {
+                setNewNotebookTitle(e.target.value);
+                if (notebookSuccess) setNotebookSuccess(null);
+              }}
               placeholder="Create custom Smart Notebook (e.g., Organic Named Reactions)..."
+              maxLength={100}
               className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-4 py-2 text-xs text-white"
             />
             <button
@@ -555,6 +598,14 @@ export const StudentRevisionAndTools: React.FC = () => {
               <Plus className="w-4 h-4" /> {notebookSaving ? 'Creating...' : 'Create Notebook'}
             </button>
           </form>
+          {notebookSuccess && (
+            <div
+              role="status"
+              className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-xs text-emerald-300 max-w-lg"
+            >
+              {notebookSuccess}
+            </div>
+          )}
           {notebookError && (
             <div
               role="alert"
@@ -567,7 +618,9 @@ export const StudentRevisionAndTools: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {notebooks.length === 0 && (
               <div className="col-span-2 p-8 text-center text-xs text-slate-500">
-                No notebooks yet — create one and bookmark PYQs into it from the PYQ Bank.
+                {notebooksLoaded
+                  ? 'No notebooks yet — create one and bookmark PYQs into it from the PYQ Bank.'
+                  : 'Loading notebooks...'}
               </div>
             )}
             {notebooks.map((nb: any) => (
@@ -700,7 +753,7 @@ export const StudentRevisionAndTools: React.FC = () => {
           >
             <h2 className="text-base font-bold text-white flex items-center gap-2">
               <TrendingUp className="w-5 h-5 text-emerald-400" />
-              AI Rank & College Predictor (`POST /api/ai-hub/rank/predict`)
+              AI Rank & College Predictor
             </h2>
 
             <div>
@@ -1138,89 +1191,7 @@ export const StudentRevisionAndTools: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 6: Physical OMR Sheet Grader */}
-      {activeTab === 'omr' && (
-        <div className="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-5 max-w-3xl">
-          <div className="flex items-center gap-2 text-sm font-bold text-amber-400">
-            <ScanLine className="w-5 h-5" /> Physical OMR Bubble Sheet Evaluator (`POST /api/ai-hub/omr/evaluate`)
-          </div>
-          <form onSubmit={handleEvaluateOmr} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs text-slate-300 mb-1">OMR Template</label>
-                <select
-                  value={omrTemplate}
-                  onChange={(e) => setOmrTemplate(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
-                >
-                  <option value="jee_main_paper1_2026">JEE Main 2026 (75 Qs, +4/-1)</option>
-                  <option value="jee_advanced_paper1_2026">JEE Advanced 2026 Paper 1</option>
-                  <option value="neet_ug_2026">NEET-UG 2026</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs text-slate-300 mb-1">Scanned OMR Sheet Photo (optional)</label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => setOmrFile(e.target.files?.[0] || null)}
-                  className="w-full text-xs text-slate-300 file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-slate-800 file:text-white file:text-xs file:font-semibold cursor-pointer"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs text-slate-300 mb-1">
-                Detected Bubbles (Question:Option pairs, e.g. 1:A, 2:C)
-              </label>
-              <input
-                type="text"
-                value={omrSheetText}
-                onChange={(e) => setOmrSheetText(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-xs font-mono text-white"
-              />
-            </div>
-            <button
-              type="submit"
-              className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
-            >
-              Grade OMR Sheet (+4 / -1 Marking)
-            </button>
-          </form>
-
-          {omrResult && (
-            <div className="p-4 rounded-xl bg-slate-950 border border-amber-500/30 text-xs space-y-2">
-              {omrResult.error ? (
-                <div className="font-bold text-rose-400">Grading failed: {String(omrResult.error)}</div>
-              ) : (
-                <>
-                  <div className="text-sm font-bold text-white">
-                    Final OMR Score: {omrResult.marksCalculated} / {omrResult.maxMarks} • Confidence:{' '}
-                    {Math.round((omrResult.confidenceScore || 0) * 100)}%
-                  </div>
-                  <div className="text-slate-300">
-                    Attempted: <strong>{omrResult.totalAttempted}</strong> / {omrResult.totalBubblesDetected} bubbles •
-                    Correct: <strong className="text-emerald-400">{omrResult.correctCount}</strong> • Wrong:{' '}
-                    <strong className="text-rose-400">{omrResult.incorrectCount}</strong>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPredScore(omrResult.marksCalculated);
-                      setPredMaxScore(omrResult.maxMarks);
-                      setActiveTab('predictor');
-                    }}
-                    className="mt-1 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 text-xs font-semibold cursor-pointer"
-                  >
-                    Use These Marks in Rank Predictor →
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 7: Personalized AI Study Schedule (Phase 11 & Gap #6) */}
+      {/* TAB 6: Personalized AI Study Schedule (Phase 11 & Gap #6) */}
       {activeTab === 'schedule' && (
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-2xl bg-sky-500/10 border border-sky-500/20">
@@ -1356,6 +1327,119 @@ export const StudentRevisionAndTools: React.FC = () => {
               )
             )}
           </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** F068: Durable due-for-revision list (Phase 5 mark-complete persistence). */
+const DueRevisionPanel: React.FC<{ studentId: string; onBrowseFlashcards: () => void }> = ({
+  studentId,
+  onBrowseFlashcards,
+}) => {
+  const [items, setItems] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = async () => {
+    if (!studentId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiFetch(
+        `/api/student/revision/due?student_id=${encodeURIComponent(studentId)}`
+      );
+      setItems(Array.isArray(res) ? res : res?.items || []);
+    } catch (err: any) {
+      setError(friendlyApiError(err, 'Failed to load due revisions.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentId]);
+
+  const markComplete = async (topicId: string) => {
+    setBusy(topicId);
+    setError(null);
+    try {
+      await apiFetch(
+        `/api/student/revision/mark-complete/${encodeURIComponent(topicId)}?student_id=${encodeURIComponent(studentId)}`,
+        { method: 'POST' }
+      );
+      await load();
+    } catch (err: any) {
+      setError(friendlyApiError(err, 'Failed to record revision.'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-white">Due for Revision (spaced repetition)</h2>
+          <p className="text-xs text-slate-400">
+            Topics studied 1, 3, 7, 14, or 30 days ago. Completing a revision updates the schedule durably.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={load}
+          disabled={loading}
+          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white disabled:opacity-50"
+        >
+          Refresh
+        </button>
+      </div>
+      {error && (
+        <div role="alert" className="p-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-xs text-rose-300">
+          {error}
+        </div>
+      )}
+      {loading ? (
+        <p className="text-xs text-slate-400">Loading due topics…</p>
+      ) : items.length === 0 ? (
+        <div className="p-6 rounded-xl bg-slate-950 border border-slate-800 text-center space-y-3">
+          <p className="text-sm font-semibold text-slate-200">No topics are due for revision today.</p>
+          <p className="text-xs text-slate-400">Study or practice topics to schedule future spaced-repetition reviews.</p>
+          <button
+            type="button"
+            onClick={onBrowseFlashcards}
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
+          >
+            Browse 3D Flashcards →
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {items.map((item: any) => (
+            <div
+              key={item.topic_id}
+              className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div>
+                <div className="text-sm font-bold text-white">{item.topic_name}</div>
+                <div className="text-[11px] text-slate-400">
+                  {item.subject} • Last studied: {String(item.last_studied)} • Priority: {item.priority}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={busy === item.topic_id}
+                onClick={() => markComplete(item.topic_id)}
+                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50"
+              >
+                {busy === item.topic_id ? 'Saving…' : 'Mark Revision Complete'}
+              </button>
+            </div>
+          ))}
         </div>
       )}
     </div>

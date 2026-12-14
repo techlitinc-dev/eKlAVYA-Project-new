@@ -12,6 +12,10 @@ Endpoints:
 
 Author: Mentor AI Team
 Version: 1.0.0
+
+INTERNAL-ONLY (GAP-048, Phase 5 scope decision): this surface has no
+approved user-facing workflow — infrastructure for the RAG/vector pipeline.
+Not a complete user feature.
 """
 
 import logging

@@ -960,6 +960,121 @@ export const SuperAdminQuestions: React.FC = () => {
           onCancel={() => setDeleteTarget(null)}
         />
       )}
+      {/* F048: Student PYQ issue reports — durable review & resolution */}
+      <PyqReportsPanel />
+    </div>
+  );
+};
+
+/** F048: admin review panel for student PYQ issue reports. */
+const PyqReportsPanel: React.FC = () => {
+  const [reports, setReports] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.get('/api/superadmin/pyq-reports');
+      setReports(res.data?.reports || []);
+    } catch (err) {
+      setError(toPanelError(err).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const resolve = async (reportId: string, status: 'resolved' | 'rejected') => {
+    setBusy(reportId);
+    setMsg(null);
+    try {
+      await api.post(`/api/superadmin/pyq-reports/${reportId}/resolve`, {
+        status,
+        note: notes[reportId] || '',
+      });
+      setMsg(`Report ${reportId} ${status}.`);
+      setNotes((prev) => ({ ...prev, [reportId]: '' }));
+      await load();
+    } catch (err) {
+      setMsg(`Failed: ${toPanelError(err).message}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="p-6 rounded-2xl border border-slate-800 bg-slate-900/50 space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-white">Student Issue Reports ({reports.length})</h2>
+          <p className="text-xs text-slate-400">Review wrong-answer / explanation reports and record a durable resolution.</p>
+        </div>
+        <button
+          type="button"
+          onClick={load}
+          disabled={loading}
+          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white disabled:opacity-50"
+        >
+          Refresh
+        </button>
+      </div>
+      {error && <div role="alert" className="text-xs text-rose-300">{error}</div>}
+      {msg && <div className="text-xs text-emerald-300">{msg}</div>}
+      {!loading && reports.length === 0 && (
+        <p className="text-xs text-slate-500">No student issue reports recorded.</p>
+      )}
+      <div className="space-y-2">
+        {reports.map((r) => {
+          const rid = r.report_id || r.id;
+          const st = r.status || 'open';
+          return (
+            <div key={rid} className="p-3 rounded-xl border border-slate-800 bg-slate-950 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="font-bold text-indigo-300">{rid} • question {r.question_id || r.questionId || '—'}</span>
+                <span className={`px-2 py-0.5 rounded font-bold ${st === 'open' ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
+                  {st.toUpperCase()}
+                </span>
+              </div>
+              <div className="text-xs text-slate-300">{r.reason} {r.note ? `— ${r.note}` : ''}</div>
+              {r.resolution_note && <div className="text-[11px] text-emerald-300/80">Resolution: {r.resolution_note}</div>}
+              {st === 'open' && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <input
+                    value={notes[rid] || ''}
+                    onChange={(e) => setNotes((prev) => ({ ...prev, [rid]: e.target.value }))}
+                    placeholder="Resolution note (required to resolve)"
+                    className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy === rid}
+                    onClick={() => resolve(rid, 'resolved')}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    Resolve
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy === rid}
+                    onClick={() => resolve(rid, 'rejected')}
+                    className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    Reject
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 };

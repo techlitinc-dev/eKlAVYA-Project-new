@@ -29,10 +29,30 @@ from models.exam_models import (
 from services.exam_service import ExamService
 from services.preferences_service import PreferencesService
 from services.child_service import ChildService
-from middleware.testing_auth import get_current_user_testing as get_current_user
+from middleware.testing_auth import (
+    authorize_student_target,
+    get_current_parent_testing,
+)
 
 # Configure logging
 logger = logging.getLogger(__name__)
+
+
+def _resolve_parent_scope(parent_id: str, principal) -> str:
+    """The verified parent token is authoritative; query IDs may only confirm it."""
+    token_parent_id = str(principal.get("parent_id") or "")
+    if parent_id and parent_id not in (token_parent_id, "undefined"):
+        logger.warning(
+            "Parent identity mismatch: token=%s query=%s",
+            token_parent_id,
+            parent_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only access your own account's data.",
+        )
+    return token_parent_id
+
 
 # Create API router
 router = APIRouter(
@@ -184,9 +204,9 @@ async def get_available_exams() -> AvailableExamsResponse:
 )
 async def select_exam(
     request: ExamSelectionRequest,
-    parent_id: str = Query(..., description="Parent ID for authentication (temporary)"),
+    parent_id: str = Query(..., description="Parent ID for authentication (must match token)"),
     child_id: str = Query(..., description="Child ID for exam selection"),
-    current_user: str = Depends(get_current_user)
+    principal=Depends(get_current_parent_testing)
 ) -> ExamSelectionResponse:
     """
     Select exam and create diagnostic test for a child.
@@ -237,8 +257,8 @@ async def select_exam(
         ```
     """
     try:
-        # For testing, use the authenticated user ID
-        parent_id = current_user if not parent_id else parent_id
+        parent_id = _resolve_parent_scope(parent_id, principal)
+        authorize_student_target(principal, child_id)
         logger.info(f"Selecting exam for child {child_id}, parent {parent_id}")
         
         # Call service layer to select exam
@@ -312,7 +332,8 @@ async def select_exam(
     """
 )
 async def get_exam_selection(
-    child_id: str = Query(..., description="Child ID to retrieve exam selection for")
+    child_id: str = Query(..., description="Child ID to retrieve exam selection for"),
+    principal=Depends(get_current_parent_testing),
 ) -> ExamSelectionResponse:
     """
     Retrieve exam selection for a child.
@@ -346,8 +367,9 @@ async def get_exam_selection(
         ```
     """
     try:
+        authorize_student_target(principal, child_id)
         logger.info(f"Retrieving exam selection for child: {child_id}")
-        
+
         # Call service layer to get exam selection
         result = ExamService.get_exam_selection(child_id=child_id)
         
@@ -411,8 +433,8 @@ async def get_exam_selection(
 async def update_subject_preferences(
     preferences: Dict[str, Any],
     child_id: str = Query(..., description="Child ID to update preferences for"),
-    parent_id: Optional[str] = Query(None, description="Parent ID for authentication"),
-    current_user: str = Depends(get_current_user)
+    parent_id: Optional[str] = Query(None, description="Parent ID for authentication (must match token)"),
+    principal=Depends(get_current_parent_testing)
 ) -> ExamSelectionResponse:
     """
     Update subject preferences for a child's exam selection.
@@ -423,8 +445,9 @@ async def update_subject_preferences(
         parent_id: Optional unique identifier for the parent (defaults to current_user)
     """
     try:
-        # Resolve parent_id from query or authenticated token
-        resolved_parent_id = parent_id or current_user
+        # Resolve parent_id from the verified token; the query may only confirm it.
+        resolved_parent_id = _resolve_parent_scope(parent_id or "", principal)
+        authorize_student_target(principal, child_id)
         logger.info(f"Updating subject preferences for child {child_id}, parent {resolved_parent_id}")
 
         # Unwrap if body is wrapped in {"subject_preferences": {...}}
@@ -507,8 +530,8 @@ async def update_subject_preferences(
     """
 )
 async def get_onboarding_status(
-    parent_id: str = Query(..., description="Parent ID for authentication (temporary)"),
-    current_user: str = Depends(get_current_user)
+    parent_id: str = Query(..., description="Parent ID for authentication (must match token)"),
+    principal=Depends(get_current_parent_testing)
 ) -> Dict[str, bool]:
     """
     Get onboarding completion status for a parent.
@@ -534,8 +557,7 @@ async def get_onboarding_status(
         ```
     """
     try:
-        # For testing, use the authenticated user ID
-        parent_id = current_user if not parent_id else parent_id
+        parent_id = _resolve_parent_scope(parent_id, principal)
         logger.info(f"Checking onboarding status for parent: {parent_id}")
         
         # Check each onboarding step

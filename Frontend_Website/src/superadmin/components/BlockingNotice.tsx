@@ -31,7 +31,7 @@ export const BlockingNotice: React.FC<BlockingNoticeProps> = ({
   return (
     <div
       role="region"
-      aria-label="Backend change required notice"
+      aria-label="Feature not available yet notice"
       className={`rounded-2xl border border-amber-500/40 bg-amber-950/20 backdrop-blur-md p-6 text-slate-200 mb-8 shadow-lg shadow-amber-950/10 ${className}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -41,14 +41,14 @@ export const BlockingNotice: React.FC<BlockingNoticeProps> = ({
           </div>
           <div>
             <h3 className="text-base font-bold text-amber-200">
-              Workflow Monitoring Surface Blocked
+              Workflow Monitoring Not Available Yet
             </h3>
-            <p className="text-xs text-amber-300/80 font-mono mt-0.5">
-              Citation: {gapCitation}
+            <p className="text-xs text-amber-300/80 mt-0.5">
+              Status: {gapCitation}
             </p>
           </div>
         </div>
-        <StatusPill status="PENDING" label="BACKEND CHANGE REQUIRED" />
+        <StatusPill status="PENDING" label="NOT AVAILABLE YET" />
       </div>
 
       <p className="text-sm text-slate-300 leading-relaxed mb-4">
@@ -58,7 +58,7 @@ export const BlockingNotice: React.FC<BlockingNoticeProps> = ({
       {proposedEndpoints.length > 0 && (
         <div className="mt-4 pt-4 border-t border-amber-500/20">
           <h4 className="text-xs font-semibold uppercase tracking-wider text-amber-400 mb-3">
-            Proposed Endpoint Contracts (Awaiting Backend Implementation)
+            Planned Data Contracts (Pending Integration)
           </h4>
           <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/60">
             <table className="w-full text-left text-xs text-slate-300 divide-y divide-slate-800">

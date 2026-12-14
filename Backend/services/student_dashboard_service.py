@@ -9,7 +9,7 @@ Version: 1.0.0
 """
 
 import logging
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 from typing import Dict, List, Optional, Any
 import random
 
@@ -58,17 +58,19 @@ class StudentDashboardService:
         try:
             today = date.today()
             
-            # Get active schedule
+            # Get active schedule. Single-equality query only: multi-field
+            # where requires composite indexes in real Firestore, so the
+            # status filter is applied while scanning (per-student sets are tiny).
             schedule_query = self.db.collection("schedules")\
                 .where("student_id", "==", student_id)\
-                .where("status", "==", "active")\
-                .limit(1)\
                 .stream()
-            
+
             schedule_data = None
             for doc in schedule_query:
-                schedule_data = doc.to_dict()
-                break
+                doc_data = doc.to_dict()
+                if doc_data and doc_data.get("status") == "active":
+                    schedule_data = doc_data
+                    break
             
             if not schedule_data:
                 schedule_data = {
@@ -380,17 +382,65 @@ Format your response as JSON:
             logger.error(f"Error getting doubt explanation: {e}")
             raise
     
+    def _revision_completions(self, student_id: str) -> Dict[str, date]:
+        """Latest revision completion date per topic (GAP-048, durable)."""
+        out: Dict[str, date] = {}
+        try:
+            for doc in (
+                self.db.collection("revision_completions")
+                .where("student_id", "==", student_id)
+                .stream()
+            ):
+                data = doc.to_dict() or {}
+                topic_id = data.get("topic_id")
+                raw = data.get("completed_at")
+                if not topic_id or not raw:
+                    continue
+                try:
+                    completed = datetime.fromisoformat(str(raw).replace("Z", "+00:00")).date()
+                except ValueError:
+                    continue
+                if topic_id not in out or completed > out[topic_id]:
+                    out[topic_id] = completed
+        except Exception as e:
+            logger.warning(f"Revision completion lookup failed for {student_id}: {e}")
+        return out
+
+    def mark_revision_complete(self, student_id: str, topic_id: str) -> Dict[str, Any]:
+        """Persist a revision completion (GAP-048). Returns the stored record."""
+        if not topic_id:
+            raise ValueError("topic_id is required")
+        now = datetime.now(timezone.utc)
+        doc_id = f"{student_id}_{topic_id}"
+        existing = self.db.collection("revision_completions").document(doc_id).get()
+        count = int((existing.to_dict() or {}).get("count") or 0) + 1 if existing.exists else 1
+        record = {
+            "student_id": student_id,
+            "topic_id": topic_id,
+            "completed_at": now.isoformat(),
+            "count": count,
+        }
+        self.db.collection("revision_completions").document(doc_id).set(record)
+        return record
+
     def get_revision_due(self, student_id: str) -> List[RevisionItem]:
         """Get topics due for revision."""
         logger.info(f"Getting revision items for student: {student_id}")
-        
+
         try:
-            # Get completed topics
-            progress_query = self.db.collection("progress")\
-                .where("student_id", "==", student_id)\
-                .order_by("date", direction="DESCENDING")\
-                .limit(100)\
-                .stream()
+            # GAP-048: revision completions are durable; topics already
+            # revised since they were last studied are not due again.
+            completions = self._revision_completions(student_id)
+
+            # Get completed topics. Single-equality query only; recency
+            # sorting happens client-side (no composite index needed).
+            progress_query = sorted(
+                self.db.collection("progress")
+                .where("student_id", "==", student_id)
+                .stream(),
+                key=lambda d: str((d.to_dict() or {}).get("date") or ""),
+                reverse=True,
+            )[:100]
             
             completed_topics = {}
             for doc in progress_query:
@@ -408,12 +458,17 @@ Format your response as JSON:
             # Calculate revision due dates (spaced repetition)
             revision_items = []
             today = date.today()
-            
+
             for topic_id, topic_data in completed_topics.items():
                 last_studied = topic_data["last_studied"]
                 if isinstance(last_studied, str):
                     last_studied = datetime.fromisoformat(last_studied).date()
-                
+
+                # GAP-048: skip topics already revised since last studied.
+                completion = completions.get(topic_id)
+                if completion and completion >= last_studied:
+                    continue
+
                 days_since = (today - last_studied).days
                 
                 # Spaced repetition intervals: 1, 3, 7, 14, 30 days
@@ -474,10 +529,15 @@ Format your response as JSON:
         logger.info(f"Getting bookmarks for student: {student_id}")
         
         try:
-            query = self.db.collection("bookmarks")\
-                .where("student_id", "==", student_id)\
-                .order_by("created_at", direction="DESCENDING")\
-                .stream()
+            # Single-equality query only; recency sorting client-side (no
+            # composite index needed on real Firestore).
+            query = sorted(
+                self.db.collection("bookmarks")
+                .where("student_id", "==", student_id)
+                .stream(),
+                key=lambda d: str((d.to_dict() or {}).get("created_at") or ""),
+                reverse=True,
+            )
             
             bookmarks = []
             for doc in query:
@@ -537,12 +597,15 @@ Format your response as JSON:
         topics = []
         
         if request.focus == "weak_topics":
-            # Get weak topics from analytics
-            analytics_query = self.db.collection("analytics_reports")\
-                .where("student_id", "==", request.student_id)\
-                .order_by("created_at", direction="DESCENDING")\
-                .limit(1)\
-                .stream()
+            # Get weak topics from analytics. Single-equality query only;
+            # recency sorting client-side (no composite index needed).
+            analytics_query = sorted(
+                self.db.collection("analytics_reports")
+                .where("student_id", "==", request.student_id)
+                .stream(),
+                key=lambda d: str((d.to_dict() or {}).get("created_at") or ""),
+                reverse=True,
+            )[:1]
             
             analytics_data = None
             for doc in analytics_query:
@@ -550,11 +613,13 @@ Format your response as JSON:
                 break
                 
             if not analytics_data:
-                fallback_query = self.db.collection("analytics")\
-                    .where("student_id", "==", request.student_id)\
-                    .order_by("created_at", direction="DESCENDING")\
-                    .limit(1)\
-                    .stream()
+                fallback_query = sorted(
+                    self.db.collection("analytics")
+                    .where("student_id", "==", request.student_id)
+                    .stream(),
+                    key=lambda d: str((d.to_dict() or {}).get("created_at") or ""),
+                    reverse=True,
+                )[:1]
                 for doc in fallback_query:
                     analytics_data = doc.to_dict()
                     break

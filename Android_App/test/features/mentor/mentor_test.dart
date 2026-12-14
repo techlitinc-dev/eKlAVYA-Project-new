@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:eklavya_app/core/design_system/components/latex_renderer.dart';
@@ -21,6 +21,9 @@ class MockMentorRepository implements MentorRepository {
   String? lastChatTopicId;
   String? lastQuizTopicId;
   double? lastQuizScore;
+  Map<String, String?>? lastQuizAnswers;
+  MasteryQuizIssueResponseDto? mockIssue;
+  MasteryQuizSubmitResponseDto? mockGraded;
 
   @override
   Future<ApiResult<List<MentorTopicDto>>> getTopics({String? exam}) async =>
@@ -58,6 +61,41 @@ class MockMentorRepository implements MentorRepository {
             answer: r'Think about $$\tau = I\alpha$$ first.',
             language: 'en',
             tokensUsed: 120,
+          ),
+    );
+  }
+
+  @override
+  Future<ApiResult<MasteryQuizIssueResponseDto>> issueMasteryQuiz({
+    required String microTopicId,
+    int count = 5,
+  }) async {
+    lastQuizTopicId = microTopicId;
+    return ApiSuccess(
+      mockIssue ??
+          const MasteryQuizIssueResponseDto(
+            attemptId: 'att_1',
+            microTopicId: 'mt_1',
+            questions: [],
+          ),
+    );
+  }
+
+  @override
+  Future<ApiResult<MasteryQuizSubmitResponseDto>> submitMasteryQuiz({
+    required String attemptId,
+    required Map<String, String?> answers,
+  }) async {
+    lastQuizAnswers = answers;
+    return ApiSuccess(
+      mockGraded ??
+          const MasteryQuizSubmitResponseDto(
+            attemptId: 'att_1',
+            scorePct: 80.0,
+            correct: 4,
+            totalQuestions: 5,
+            passed: true,
+            state: 'LEARNING',
           ),
     );
   }
@@ -165,15 +203,22 @@ void main() {
           isEmpty);
     });
 
-    test('submitQuiz posts score_pct and stores the state-machine result', () async {
+    test('GAP-016: server-graded quiz — issue then submit answers', () async {
       final controller = buildController();
       await Future<void>.delayed(Duration.zero);
-      controller.onQuizScoreChanged(85);
-      await controller.submitQuiz();
+      await controller.startQuiz();
       expect(repo.lastQuizTopicId, 'mt_1');
-      expect(repo.lastQuizScore, 85);
-      expect(controller.state.quizResult?.passed, isTrue);
-      expect(controller.state.quizResult?.state, 'LEARNING');
+      expect(controller.state.quizPhase, MasteryQuizPhase.running);
+      expect(controller.state.quizAttemptId, 'att_1');
+
+      controller.selectQuizAnswer('q1', 'A');
+      controller.selectQuizAnswer('q2', 'C');
+      await controller.submitQuizAnswers();
+
+      expect(repo.lastQuizAnswers, {'q1': 'A', 'q2': 'C'});
+      expect(controller.state.quizPhase, MasteryQuizPhase.graded);
+      expect(controller.state.quizGraded?.scorePct, 80.0);
+      expect(controller.state.quizGraded?.passed, isTrue);
     });
   });
 
@@ -202,7 +247,7 @@ void main() {
       expect(find.byType(DropdownButton<String>), findsOneWidget);
     });
 
-    testWidgets('renders quiz result badge after a submit', (tester) async {
+    testWidgets('GAP-016: renders server-graded quiz result', (tester) async {
       await tester.pumpWidget(buildPage());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
@@ -211,10 +256,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Mastery Gate Quiz'), findsOneWidget);
 
-      await tester.tap(find.text('Submit Mastery Attempt'));
+      await tester.tap(find.text('Start 5-question mastery quiz'));
+      await tester.pumpAndSettle();
+      expect(find.text('Submit answers for grading'), findsOneWidget);
+
+      await tester.tap(find.text('Submit answers for grading'));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('State: LEARNING'), findsOneWidget);
+      expect(find.textContaining('Server-graded score: 80.0%'), findsOneWidget);
     });
   });
 }
@@ -239,6 +288,18 @@ class _NoopRemote implements MentorRemoteDataSource {
   Future<MentorQuizResultDto> submitQuizAttempt(
     MentorQuizAttemptRequest request,
   ) =>
+      throw UnimplementedError();
+  @override
+  Future<MasteryQuizIssueResponseDto> issueMasteryQuiz({
+    required String microTopicId,
+    int count = 5,
+  }) =>
+      throw UnimplementedError();
+  @override
+  Future<MasteryQuizSubmitResponseDto> submitMasteryQuiz({
+    required String attemptId,
+    required Map<String, String?> answers,
+  }) =>
       throw UnimplementedError();
   @override
   Stream<DoubtSseChunkDto> streamDoubtSolution({

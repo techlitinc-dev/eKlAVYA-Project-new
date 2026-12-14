@@ -11,20 +11,30 @@ class AppConfig {
   const AppConfig({
     required this.baseUrl,
     required this.isRelease,
+    this.razorpayKeyId = '',
   });
 
   final String baseUrl;
   final bool isRelease;
 
+  /// PUBLIC Razorpay key ID (never a secret). Validated in release mode so a
+  /// release build can never silently run with a demo/mismatched key (GAP-039).
+  final String razorpayKeyId;
+
   /// Factory that validates and returns the environment-configured [AppConfig].
   ///
-  /// Throws [StateError] in release mode if the URL is missing or not HTTPS.
+  /// Throws [StateError] in release mode if the URL is missing/not HTTPS or
+  /// the Razorpay public key is missing, demo-valued, or mismatched with the
+  /// backend environment.
   factory AppConfig.fromEnvironment({
     String? rawBaseUrl,
+    String? rawRazorpayKeyId,
     bool? isReleaseOverride,
   }) {
     final bool release = isReleaseOverride ?? kReleaseMode;
     final String envUrl = (rawBaseUrl ?? const String.fromEnvironment('EKLAVYA_BASE_URL')).trim();
+    final String rzpKey =
+        (rawRazorpayKeyId ?? const String.fromEnvironment('RAZORPAY_KEY_ID')).trim();
 
     if (release) {
       if (envUrl.isEmpty) {
@@ -39,25 +49,50 @@ class AppConfig {
           'Release build requires a valid HTTPS base URL, got: $envUrl',
         );
       }
-      return AppConfig(baseUrl: envUrl, isRelease: true);
+      if (rzpKey.isEmpty || rzpKey == 'rzp_test_demo') {
+        throw StateError(
+          'Release build requires an explicit Razorpay public key via '
+          '--dart-define=RAZORPAY_KEY_ID=rzp_test_... (never the demo placeholder).',
+        );
+      }
+      // GAP-039: API/payment environment matching. Non-production backend
+      // hosts must pair with test keys; production hosts must pair with live keys.
+      final host = uri.host.toLowerCase();
+      final isNonProdBackend = host.contains('staging') ||
+          host.contains('dev') ||
+          host == 'localhost' ||
+          host == '127.0.0.1';
+      if (isNonProdBackend && !rzpKey.startsWith('rzp_test_')) {
+        throw StateError(
+          'Non-production backend ($host) requires an rzp_test_ Razorpay key.',
+        );
+      }
+      if (!isNonProdBackend && rzpKey.startsWith('rzp_test_')) {
+        throw StateError(
+          'Production backend ($host) requires a live rzp_live_ Razorpay key.',
+        );
+      }
+      return AppConfig(baseUrl: envUrl, isRelease: true, razorpayKeyId: rzpKey);
     }
 
     // Debug / Profile mode fallback
     if (envUrl.isNotEmpty) {
-      return AppConfig(baseUrl: envUrl, isRelease: false);
+      return AppConfig(baseUrl: envUrl, isRelease: false, razorpayKeyId: rzpKey);
     }
 
     // Platform-appropriate local defaults for emulator/simulator development
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return const AppConfig(
+      return AppConfig(
         baseUrl: 'http://10.0.2.2:8000',
         isRelease: false,
+        razorpayKeyId: rzpKey,
       );
     }
 
-    return const AppConfig(
+    return AppConfig(
       baseUrl: 'http://localhost:8000',
       isRelease: false,
+      razorpayKeyId: rzpKey,
     );
   }
 
@@ -67,10 +102,11 @@ class AppConfig {
       other is AppConfig &&
           runtimeType == other.runtimeType &&
           baseUrl == other.baseUrl &&
-          isRelease == other.isRelease;
+          isRelease == other.isRelease &&
+          razorpayKeyId == other.razorpayKeyId;
 
   @override
-  int get hashCode => Object.hash(baseUrl, isRelease);
+  int get hashCode => Object.hash(baseUrl, isRelease, razorpayKeyId);
 
   @override
   String toString() => 'AppConfig(baseUrl: $baseUrl, isRelease: $isRelease)';

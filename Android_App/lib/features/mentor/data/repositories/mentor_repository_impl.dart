@@ -59,4 +59,32 @@ class MentorRepositoryImpl implements MentorRepository {
       return ApiFailure(ApiError(code: 'INTERNAL_ERROR', message: e.toString()));
     }
   }
+
+  @override
+  Future<ApiResult<MasteryQuizIssueResponseDto>> issueMasteryQuiz({
+    required String microTopicId,
+    int count = 5,
+  }) async {
+    try {
+      return ApiSuccess(await _remote.issueMasteryQuiz(microTopicId: microTopicId, count: count));
+    } on DioException catch (e) {
+      return ApiFailure(ApiErrorMapper.fromDioException(e));
+    } catch (e) {
+      return ApiFailure(ApiError(code: 'INTERNAL_ERROR', message: e.toString()));
+    }
+  }
+
+  @override
+  Future<ApiResult<MasteryQuizSubmitResponseDto>> submitMasteryQuiz({
+    required String attemptId,
+    required Map<String, String?> answers,
+  }) async {
+    try {
+      return ApiSuccess(await _remote.submitMasteryQuiz(attemptId: attemptId, answers: answers));
+    } on DioException catch (e) {
+      return ApiFailure(ApiErrorMapper.fromDioException(e));
+    } catch (e) {
+      return ApiFailure(ApiError(code: 'INTERNAL_ERROR', message: e.toString()));
+    }
+  }
 }

@@ -52,24 +52,30 @@ class ParentDashboardService:
             
             child_data = child_doc.to_dict()
             
-            # Get active schedule
+            # Get active schedule. Single-equality query only: multi-field
+            # where requires composite indexes in real Firestore, so the
+            # status filter is applied while scanning (per-student sets are tiny).
             schedule_query = self.db.collection("schedules")\
                 .where("student_id", "==", child_id)\
-                .where("status", "==", "active")\
-                .limit(1)\
                 .stream()
-            
+
             schedule_data = None
             for doc in schedule_query:
-                schedule_data = doc.to_dict()
-                break
+                doc_data = doc.to_dict()
+                if doc_data and doc_data.get("status") == "active":
+                    schedule_data = doc_data
+                    break
             
-            # Get recent analytics
-            analytics_query = self.db.collection("analytics_reports")\
-                .where("student_id", "==", child_id)\
-                .order_by("created_at", direction="DESCENDING")\
-                .limit(1)\
-                .stream()
+            # Get recent analytics. Single-equality query only (equality +
+            # order_by on different fields needs composite indexes in real
+            # Firestore); recency sorting happens client-side.
+            analytics_query = sorted(
+                self.db.collection("analytics_reports")
+                .where("student_id", "==", child_id)
+                .stream(),
+                key=lambda d: str((d.to_dict() or {}).get("created_at") or ""),
+                reverse=True,
+            )[:1]
             
             analytics_data = None
             for doc in analytics_query:
@@ -77,21 +83,27 @@ class ParentDashboardService:
                 break
             
             if not analytics_data:
-                fallback_query = self.db.collection("analytics")\
-                    .where("student_id", "==", child_id)\
-                    .order_by("created_at", direction="DESCENDING")\
-                    .limit(1)\
-                    .stream()
+                fallback_query = sorted(
+                    self.db.collection("analytics")
+                    .where("student_id", "==", child_id)
+                    .stream(),
+                    key=lambda d: str((d.to_dict() or {}).get("created_at") or ""),
+                    reverse=True,
+                )[:1]
                 for doc in fallback_query:
                     analytics_data = doc.to_dict()
                     break
             
             # Get progress data
-            progress_query = self.db.collection("progress")\
-                .where("student_id", "==", child_id)\
-                .order_by("date", direction="DESCENDING")\
-                .limit(7)\
-                .stream()
+            # Get progress data. Single-equality query only; recency sorting
+            # happens client-side (no composite index needed).
+            progress_query = sorted(
+                self.db.collection("progress")
+                .where("student_id", "==", child_id)
+                .stream(),
+                key=lambda d: str((d.to_dict() or {}).get("date") or ""),
+                reverse=True,
+            )[:7]
             
             progress_entries = [doc.to_dict() for doc in progress_query]
             
@@ -202,45 +214,57 @@ class ParentDashboardService:
         week_end = week_start + timedelta(days=6)
         
         try:
-            # Get progress entries for this week
-            progress_query = self.db.collection("progress")\
-                .where("student_id", "==", child_id)\
-                .where("date", ">=", week_start.isoformat())\
-                .where("date", "<=", week_end.isoformat())\
+            # Single-equality query only; the date range filter runs
+            # client-side (equality+range would need a composite index the
+            # service account cannot create). Fetch once, filter both weeks.
+            all_progress = [
+                doc.to_dict()
+                for doc in self.db.collection("progress")
+                .where("student_id", "==", child_id)
                 .stream()
-            
-            progress_entries = [doc.to_dict() for doc in progress_query]
-            
+            ]
+
+            def _in_week(entry: Dict, start: date, end: date) -> bool:
+                entry_date = entry.get("date")
+                if entry_date is None:
+                    return False
+                entry_date = str(entry_date)[:10]
+                return start.isoformat() <= entry_date <= end.isoformat()
+
+            progress_entries = [e for e in all_progress if _in_week(e, week_start, week_end)]
+
             # Get previous week for comparison
             prev_week_start = week_start - timedelta(days=7)
             prev_week_end = week_start - timedelta(days=1)
-            
-            prev_progress_query = self.db.collection("progress")\
-                .where("student_id", "==", child_id)\
-                .where("date", ">=", prev_week_start.isoformat())\
-                .where("date", "<=", prev_week_end.isoformat())\
+
+            prev_progress_entries = [e for e in all_progress if _in_week(e, prev_week_start, prev_week_end)]
+
+            # Get tests taken this week (same single-equality pattern)
+            all_submissions = [
+                doc.to_dict()
+                for doc in self.db.collection("test_submissions")
+                .where("student_id", "==", child_id)
                 .stream()
-            
-            prev_progress_entries = [doc.to_dict() for doc in prev_progress_query]
-            
+            ]
+
+            def _submitted_in_week(entry: Dict, start: date, end: date) -> bool:
+                submitted = entry.get("submission_date")
+                if submitted is None:
+                    return False
+                submitted = str(submitted)[:10]
+                return start.isoformat() <= submitted <= end.isoformat()
+
+            test_submissions = [t for t in all_submissions if _submitted_in_week(t, week_start, week_end)]
+            tests_taken = len(test_submissions)
+
             # Calculate metrics
             total_hours = sum(entry.get("hours_studied", 0) for entry in progress_entries)
             previous_week_hours = sum(entry.get("hours_studied", 0) for entry in prev_progress_entries)
-            
+
             topics_completed = sum(
                 len(entry.get("topics_completed", [])) for entry in progress_entries
             )
-            
-            # Get tests taken this week
-            tests_query = self.db.collection("test_submissions")\
-                .where("student_id", "==", child_id)\
-                .where("submission_date", ">=", week_start.isoformat())\
-                .where("submission_date", "<=", week_end.isoformat())\
-                .stream()
-            
-            test_submissions = [doc.to_dict() for doc in tests_query]
-            tests_taken = len(test_submissions)
-            
+
             average_test_score = None
             if test_submissions:
                 scores = [test.get("percentage", 0) for test in test_submissions]
@@ -429,10 +453,15 @@ class ParentDashboardService:
         logger.info(f"Getting goals for child: {child_id}")
         
         try:
-            query = self.db.collection("goals")\
-                .where("child_id", "==", child_id)\
-                .order_by("created_at", direction="DESCENDING")\
-                .stream()
+            # Single-equality query only; recency sorting client-side (no
+            # composite index needed on real Firestore).
+            query = sorted(
+                self.db.collection("goals")
+                .where("child_id", "==", child_id)
+                .stream(),
+                key=lambda d: str((d.to_dict() or {}).get("created_at") or ""),
+                reverse=True,
+            )
             
             goals = []
             for doc in query:

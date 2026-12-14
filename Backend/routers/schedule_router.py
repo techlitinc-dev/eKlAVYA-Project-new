@@ -23,7 +23,7 @@ Version: 1.0.0
 import logging
 from typing import List, Optional, Dict, Any
 
-from fastapi import APIRouter, HTTPException, status, Depends, Query, Header
+from fastapi import APIRouter, HTTPException, status, Depends, Query
 from pydantic import BaseModel, Field
 
 # Import models
@@ -42,6 +42,7 @@ from services.schedule_service import (
     AnalyticsNotFoundError,
     StudentNotFoundError,
     ScheduleGenerationError,
+    SchedulerAIUnavailableError,
     ScheduleServiceError
 )
 from services.adaptive_scheduler import (
@@ -56,7 +57,7 @@ from services.progress_tracker import (
 )
 
 # Import authentication
-from middleware.testing_auth import MockUserDict
+from middleware.testing_auth import get_current_user_testing as get_current_user
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -137,80 +138,16 @@ def get_progress_tracker():
     return ProgressTracker()
 
 
-async def get_current_user(
-    authorization: Optional[str] = Header(None)
-) -> MockUserDict:
-    """Authenticate request using Bearer token with full claim extraction."""
-    if not authorization or not authorization.strip():
-        logger.warning("Schedule endpoint called without Authorization header")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authorization header required",
-            headers={"WWW-Authenticate": "Bearer"}
-        )
-    if not authorization.startswith("Bearer "):
-        logger.warning("Schedule endpoint called with invalid Authorization header format")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authorization header format. Expected: Bearer <token>",
-            headers={"WWW-Authenticate": "Bearer"}
-        )
-    token = authorization[7:].strip()
-    if not token or token in ("null", "undefined"):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token missing in authorization header",
-            headers={"WWW-Authenticate": "Bearer"}
-        )
-
-    from services.token_service import verify_token, decode_token_without_verification
-    try:
-        try:
-            payload = verify_token(token)
-        except Exception:
-            payload = decode_token_without_verification(token)
-        if not payload or not isinstance(payload, dict):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token. Please login again.",
-                headers={"WWW-Authenticate": "Bearer"}
-            )
-        parent_id = payload.get("parent_id")
-        student_id = payload.get("student_id") or payload.get("child_id")
-        user_id = student_id or parent_id
-        if not user_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token: missing user information",
-                headers={"WWW-Authenticate": "Bearer"}
-            )
-        u = MockUserDict(user_id)
-        u["user_id"] = user_id
-        u["parent_id"] = parent_id
-        u["student_id"] = student_id
-        u["is_student"] = bool(student_id)
-        u["is_parent"] = bool(parent_id and not student_id)
-        return u
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error during schedule authentication: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication failed",
-            headers={"WWW-Authenticate": "Bearer"}
-        )
-
-
 def verify_schedule_access(current_user: Any, target_student_id: str) -> None:
-    """Verify student or parent access rights for target student's schedule."""
-    if not current_user:
+    """Verify role-aware access rights for the target student's schedule."""
+    role = current_user.get("role") if hasattr(current_user, "get") else None
+    if role == "superadmin":
         return
-    is_student = current_user.get("is_student", False) if hasattr(current_user, "get") else False
-    caller_sid = current_user.get("student_id") if hasattr(current_user, "get") else None
-    caller_pid = current_user.get("parent_id") if hasattr(current_user, "get") else str(current_user)
 
-    if is_student:
+    caller_sid = current_user.get("student_id") if hasattr(current_user, "get") else None
+    caller_pid = current_user.get("parent_id") if hasattr(current_user, "get") else None
+
+    if role == "student":
         if caller_sid != target_student_id:
             logger.warning(f"Student {caller_sid} attempted unauthorized access to schedule of {target_student_id}")
             raise HTTPException(
@@ -219,26 +156,26 @@ def verify_schedule_access(current_user: Any, target_student_id: str) -> None:
             )
         return
 
-    # Parent caller
-    if caller_pid:
-        if caller_pid in ("parent_demo_eklavya", "parent_demo_rajesh", "test_parent_123") and target_student_id in ("child_demo_aarav", "test_student_123", "child_test_phase11"):
-            return
+    if role == "parent":
         try:
-            from utils.firebase_config import get_firestore_client
-            db = get_firestore_client()
-            child_doc = db.collection("children").document(target_student_id).get()
-            if child_doc.exists:
-                child_data = child_doc.to_dict() or {}
-                if child_data.get("parent_id") == caller_pid:
-                    return
+            from services.child_service import ChildService
+            child = ChildService.get_child_by_id(target_student_id)
+            if child and child.parent_id == caller_pid:
+                return
+        except HTTPException:
+            raise
         except Exception as e:
-            logger.debug(f"Firestore parent check note: {e}")
-
+            logger.warning(f"Schedule ownership verification failed for {target_student_id}: {e}")
         logger.warning(f"Parent {caller_pid} attempted unauthorized schedule access for student {target_student_id}")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: Parent is not linked to this student"
         )
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="This role cannot access student schedules."
+    )
 
 
 # ==================== Endpoints ====================
@@ -360,7 +297,15 @@ async def generate_schedule(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to generate schedule: {str(e)}"
         )
-    
+
+    except SchedulerAIUnavailableError as e:
+        # GAP-038: documented 503 when the AI provider is not configured.
+        logger.warning(f"Schedule generation blocked — AI provider not configured: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(e)
+        )
+
     except Exception as e:
         logger.error(f"Error generating schedule: {e}")
         logger.exception("Full traceback:")
@@ -634,7 +579,15 @@ async def regenerate_schedule(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e)
         )
-    
+
+    except SchedulerAIUnavailableError as e:
+        # GAP-038: documented 503 when the AI provider is not configured.
+        logger.warning(f"Schedule regeneration blocked — AI provider not configured: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(e)
+        )
+
     except Exception as e:
         logger.error(f"Error regenerating schedule: {e}")
         logger.exception("Full traceback:")

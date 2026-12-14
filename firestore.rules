@@ -1,0 +1,17 @@
+rules_version = '2';
+
+// eKLAVYA clients (React web and Flutter) never talk to Firestore directly;
+// all data access goes through the FastAPI backend using the Firebase Admin
+// SDK, which enforces verified JWT principals and parent/student ownership in
+// application code and bypasses client security rules.
+//
+// Therefore all direct client SDK access is denied by default. Any future
+// direct-client collection must add an explicit, ownership-scoped rule below
+// together with @firebase/rules-unit-testing coverage before enabling it.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -149,7 +149,7 @@ class GeminiAnalyticsService:
         self,
         api_key: Optional[str] = None,
         timeout: int = DEFAULT_TIMEOUT,
-        model_name: str = "gemini-2.5-flash-lite"
+        model_name: Optional[str] = None
     ):
         """
         Initialize Gemini Analytics Service.
@@ -157,12 +157,16 @@ class GeminiAnalyticsService:
         Args:
             api_key: Google API key (reads from GOOGLE_API_KEY env if None)
             timeout: Request timeout in seconds (default: 30)
-            model_name: Gemini model name (default: gemini-2.5-flash-lite)
+            model_name: Gemini model name (defaults to the GEMINI_MODEL env var,
+                falling back to gemini-3.5-flash-lite — the retired
+                gemini-2.5-flash-lite default returned 404 for new keys)
         
         Raises:
             ValueError: If API key is not provided or found in environment
         """
         logger.info("Initializing GeminiAnalyticsService")
+        
+        model_name = model_name or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
         
         # Get API key
         self.api_key = api_key or os.getenv("GOOGLE_API_KEY")

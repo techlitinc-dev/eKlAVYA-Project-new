@@ -66,6 +66,7 @@ DEFAULT_MAX_OUTPUT_TOKENS = 2048
 MAX_RETRIES = 3
 RETRY_DELAY = 1  # seconds
 RETRY_BACKOFF_FACTOR = 2
+DEFAULT_REQUEST_TIMEOUT = float(os.getenv("GEMINI_REQUEST_TIMEOUT", "30"))
 
 # Global client cache
 _gemini_client_cache: Optional[Any] = None
@@ -184,7 +185,8 @@ class GeminiClient:
         temperature: float = DEFAULT_TEMPERATURE,
         top_p: float = DEFAULT_TOP_P,
         top_k: int = DEFAULT_TOP_K,
-        max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
+        max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
+        request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
     ):
         """
         Initialize Gemini client with configuration.
@@ -239,6 +241,7 @@ class GeminiClient:
         self.top_p = top_p
         self.top_k = top_k
         self.max_output_tokens = max_output_tokens
+        self.request_timeout = request_timeout
         
         logger.info(f"Gemini configuration: model={model_name}, API key={'*' * 10}...")
         
@@ -329,7 +332,8 @@ class GeminiClient:
             response = self.model.generate_content(
                 prompt,
                 generation_config=generation_config,
-                stream=False
+                stream=False,
+                request_options={"timeout": self.request_timeout},
             )
             
             # Extract text from response
@@ -462,7 +466,8 @@ class GeminiClient:
             response_stream = self.model.generate_content(
                 prompt,
                 generation_config=self.generation_config,
-                stream=True
+                stream=True,
+                request_options={"timeout": self.request_timeout},
             )
             
             # Yield chunks as they arrive

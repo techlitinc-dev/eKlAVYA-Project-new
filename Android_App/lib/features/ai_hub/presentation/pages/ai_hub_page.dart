@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/design_system/components/error_state.dart';
@@ -266,7 +266,7 @@ class _StreamSection extends ConsumerWidget {
     return Container(
       constraints: const BoxConstraints(maxHeight: 340),
       padding: const EdgeInsets.all(EklavyaSpacing.space4),
-      decoration: BoxDecoration(
+      decoration: const BoxDecoration(
         color: EklavyaColors.glassSurfaceStrong,
         border: Border(top: BorderSide(color: EklavyaColors.glassBorder)),
       ),

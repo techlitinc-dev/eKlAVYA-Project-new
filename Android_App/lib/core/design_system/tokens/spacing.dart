@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Design tokens for spacing and layout dimensions specified in Phase 03 text.md §2.5, §2.8.
 abstract final class EklavyaSpacing {

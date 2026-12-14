@@ -39,7 +39,7 @@ Example Usage:
 
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 
 from google.cloud import firestore
@@ -130,17 +130,14 @@ class PaymentService:
             self.razorpay_client = razorpay_client
             logger.info("Using provided RazorpayClient")
         else:
-            # For testing, create client with test credentials
-            try:
-                self.razorpay_client = RazorpayClient(
-                    key_id="rzp_test_1234567890123456",
-                    key_secret="rzp_test_1234567890123456"
-                )
-                logger.info("Created test RazorpayClient")
-            except Exception as e:
-                logger.warning(f"Failed to create RazorpayClient: {e}")
-                self.razorpay_client = RazorpayClient()
-                logger.info("Created default RazorpayClient")
+            # GAP-039/052: credentials come ONLY from the environment — no
+            # hardcoded placeholder keys. Unconfigured environments surface an
+            # explicit configuration error rather than fake test credentials.
+            import os as _os
+            self.razorpay_client = RazorpayClient(
+                key_id=_os.getenv("RAZORPAY_KEY_ID"),
+                key_secret=_os.getenv("RAZORPAY_KEY_SECRET"),
+            )
         
         # Initialize subscription service
         if subscription_service:
@@ -242,6 +239,7 @@ class PaymentService:
             # Step 8: Create and return OrderResponse
             order_response = OrderResponse(
                 order_id=razorpay_order['id'],
+                key_id=self.razorpay_client.key_id,
                 amount=razorpay_order['amount'],
                 currency=razorpay_order['currency'],
                 receipt=razorpay_order['receipt'],
@@ -273,7 +271,8 @@ class PaymentService:
         self,
         order_id: str,
         payment_id: str,
-        signature: str
+        signature: str,
+        expected_parent_id: Optional[str] = None
     ) -> SubscriptionDetails:
         """
         Verify payment signature and activate subscription.
@@ -347,11 +346,30 @@ class PaymentService:
                 )
                 logger.error(error_msg)
                 raise PaymentServiceError(error_msg)
-            
+
+            if expected_parent_id and str(parent_id) != str(expected_parent_id):
+                logger.error(
+                    f"Authenticated parent {expected_parent_id} attempted to verify "
+                    f"payment for parent {parent_id}"
+                )
+                raise PaymentServiceError("Payment order does not belong to this parent")
+
+            payment = self.razorpay_client.fetch_payment(payment_id)
+            payment_status = str(payment.get("status", "")).lower()
+            payment_order_id = payment.get("order_id")
+            if payment_status != "captured" or payment.get("captured") is not True:
+                raise PaymentServiceError(f"Payment is not captured (status={payment_status or 'unknown'})")
+            if payment_order_id and str(payment_order_id) != str(order_id):
+                raise PaymentServiceError("Payment does not belong to the supplied order")
+            if int(payment.get("amount", -1)) != int(order.get("amount", -2)):
+                raise PaymentServiceError("Payment amount does not match the order")
+            if str(payment.get("currency", "")).upper() != str(order.get("currency", "")).upper():
+                raise PaymentServiceError("Payment currency does not match the order")
+
             logger.info(
                 f"Order details retrieved: parent_id={parent_id}, plan_id={plan_id}"
             )
-            
+
             # Step 4: Activate subscription
             subscription = self.subscription_service.activate_subscription(
                 parent_id=parent_id,
@@ -443,7 +461,7 @@ class PaymentService:
             transaction_id = f"txn_{uuid.uuid4().hex[:16]}"
             
             # Get current timestamp
-            created_at = datetime.utcnow()
+            created_at = datetime.now(timezone.utc)
             
             # Determine completed_at
             completed_at = created_at if status in [
@@ -507,18 +525,19 @@ class PaymentService:
         
         try:
             db = get_firestore_client()
-            
-            # Query transactions collection
-            query = (
+
+            # Query transactions collection. Single-equality query only
+            # (equality + order_by on different fields requires composite
+            # indexes in real Firestore); recency sorting client-side.
+            docs = sorted(
                 db.collection(TRANSACTIONS_COLLECTION)
                 .where(filter=firestore.FieldFilter("parent_id", "==", parent_id))
-                .order_by('created_at', direction=firestore.Query.DESCENDING)
+                .stream(),
+                key=lambda d: str((d.to_dict() or {}).get("created_at") or ""),
+                reverse=True,
             )
-            
             if limit:
-                query = query.limit(limit)
-            
-            docs = query.stream()
+                docs = docs[:limit]
             
             # Convert to TransactionRecord objects
             transactions = []

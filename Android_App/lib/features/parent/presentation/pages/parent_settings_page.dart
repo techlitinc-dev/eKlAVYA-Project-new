@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:go_router/go_router.dart';
@@ -607,10 +607,13 @@ class _NotificationPreferencesCard extends StatelessWidget {
             value: state.emailNotifications,
             onChanged: (v) => onToggle('emailNotifications', v),
           ),
+          // GAP-051: push notifications are out of scope — the control is
+          // disabled and labeled honestly instead of pretending to save.
           _ToggleItem(
             label: 'Push Notifications',
-            subtitle: 'Send device push notifications',
+            subtitle: 'Not available on this platform yet — use email notifications',
             value: state.pushNotifications,
+            enabled: false,
             onChanged: (v) => onToggle('pushNotifications', v),
           ),
         ],
@@ -625,12 +628,14 @@ class _ToggleItem extends StatelessWidget {
     required this.subtitle,
     required this.value,
     required this.onChanged,
+    this.enabled = true,
   });
 
   final String label;
   final String subtitle;
   final bool value;
   final ValueChanged<bool> onChanged;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -645,10 +650,10 @@ class _ToggleItem extends StatelessWidget {
               children: [
                 Text(
                   label,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w500,
-                    color: Colors.white,
+                    color: enabled ? Colors.white : Colors.white38,
                   ),
                 ),
                 Text(
@@ -664,7 +669,7 @@ class _ToggleItem extends StatelessWidget {
           Switch.adaptive(
             value: value,
             activeTrackColor: EklavyaColors.primary,
-            onChanged: onChanged,
+            onChanged: enabled ? onChanged : null,
           ),
         ],
       ),

@@ -9,6 +9,10 @@ All paths are absolute and registered under /api/v1 by the router registry.
 
 Author: eKlAVYA Backend
 Version: 1.0.0
+
+INTERNAL-ONLY (GAP-048, Phase 5 scope decision): this surface has no
+current portal workflow. Student note-taking lives in the Smart Notebooks
+surface.
 """
 
 import logging

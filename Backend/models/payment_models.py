@@ -284,6 +284,9 @@ class OrderResponse(BaseModel):
         min_length=1,
         description="Razorpay order ID"
     )
+    # GAP-024/039: PUBLIC key id only — lets the web/Android client match
+    # the exact key environment used to create the order (never a secret).
+    key_id: Optional[str] = Field(default=None, description="Public Razorpay key ID for checkout")
     amount: int = Field(
         ...,
         gt=0,

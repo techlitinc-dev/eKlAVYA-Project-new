@@ -387,19 +387,27 @@ def test_demo_endpoint_disabled_in_production(client: TestClient, monkeypatch):
     assert "disabled in production" in err_msg.lower()
 
 
-def test_demo_endpoint_cannot_create_superadmin_in_development(client: TestClient):
+def test_demo_endpoint_cannot_create_superadmin_in_development(client: TestClient, monkeypatch):
     """POST /api/superadmin/demo-session refuses to create SuperAdmin sessions."""
-    resp = client.post("/api/superadmin/demo-session", json={"role": "superadmin"})
-    assert resp.status_code == 403
-    err_msg = extract_error_message(resp)
-    assert "SuperAdmin demo sessions are prohibited" in err_msg
+    # Pin demo seeding on: a DEMO_SEEDING=false .env hits the earlier
+    # config-disabled branch, never reaching the SuperAdmin prohibition.
+    from core.config import reset_settings_cache
+    monkeypatch.setenv("DEMO_SEEDING", "true")
+    reset_settings_cache()
+    try:
+        resp = client.post("/api/superadmin/demo-session", json={"role": "superadmin"})
+        assert resp.status_code == 403
+        err_msg = extract_error_message(resp)
+        assert "SuperAdmin demo sessions are prohibited" in err_msg
 
-    # Student demo request returns student and parent, but never superadmin
-    resp_stud = client.post("/api/superadmin/demo-session", json={"role": "student"})
-    assert resp_stud.status_code == 200
-    data = resp_stud.json()
-    assert "all_sessions" in data
-    assert "superadmin" not in data["all_sessions"]
+        # Student demo request returns student and parent, but never superadmin
+        resp_stud = client.post("/api/superadmin/demo-session", json={"role": "student"})
+        assert resp_stud.status_code == 200
+        data = resp_stud.json()
+        assert "all_sessions" in data
+        assert "superadmin" not in data["all_sessions"]
+    finally:
+        reset_settings_cache()
 
 
 def test_superadmin_logout_revokes_token_and_blocks_further_access(client: TestClient):

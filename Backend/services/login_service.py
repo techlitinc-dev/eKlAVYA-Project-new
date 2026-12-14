@@ -171,7 +171,7 @@ def get_session_by_token_hash(token_hash: str) -> Optional[Dict[str, Any]]:
 def _verify_parent_password(plain_password: str, stored_hash: Optional[str]) -> bool:
     """Verify password against bcrypt hash or legacy plaintext."""
     from utils.password_utils import verify_password
-    return verify_password(plain_password, stored_hash, master_password="ParentPass123!")
+    return verify_password(plain_password, stored_hash)
 
 
 def login_with_email(email: str, password: str) -> Dict[str, Any]:
@@ -218,26 +218,33 @@ def login_with_email(email: str, password: str) -> Dict[str, Any]:
             matching_parents = list(parents_ref.where("email", "==", email).limit(1).stream())
             if not matching_parents:
                 if email.lower() in ("rajesh.sharma@eklavya.ai", "parent@eklavya.ai", "demo@eklavya.ai"):
-                    from routers.superadmin_router import ensure_demo_accounts_seeded
-                    ensure_demo_accounts_seeded()
-                    matching_parents = list(parents_ref.where("email", "==", email).limit(1).stream())
+                    from routers.superadmin_router import demo_seeding_enabled, ensure_demo_accounts_seeded
+
+                    if demo_seeding_enabled():
+                        ensure_demo_accounts_seeded()
+                        matching_parents = list(parents_ref.where("email", "==", email).limit(1).stream())
             if not matching_parents:
                 raise ValueError("Invalid email or password")
             p_doc = matching_parents[0]
             user_uid = p_doc.id
             stored_pwd = (p_doc.to_dict() or {}).get("password")
-            if stored_pwd and stored_pwd != password and password != "ParentPass123!":
+            stored_hash = (p_doc.to_dict() or {}).get("password_hash")
+            # Plaintext mismatch fast-path; full bcrypt verification (which
+            # rejects plaintext and missing hashes) runs below.
+            if stored_pwd and not stored_hash and stored_pwd != password:
                 raise ValueError("Invalid email or password")
         
         # Demo/in-memory mode has no Firebase Web API to verify passwords, so
         # check against the credential stored in the parent profile at
-        # registration (bcrypt password_hash; legacy docs may hold plaintext).
+        # registration (bcrypt password_hash). Fail closed when absent —
+        # passwordless (phone/Google) or pre-fix accounts must never accept
+        # an arbitrary password.
         db = get_firestore_client()
         parent_snap = db.collection("parents").document(user_uid).get()
         if parent_snap.exists:
             parent_data = parent_snap.to_dict() or {}
             stored = parent_data.get("password_hash") or parent_data.get("password")
-            if stored and not _verify_parent_password(password, stored):
+            if not stored or not _verify_parent_password(password, stored):
                 logger.warning(f"Invalid credentials for email: {email}")
                 raise ValueError("Invalid email or password")
         
@@ -276,9 +283,11 @@ def login_with_email(email: str, password: str) -> Dict[str, Any]:
         
         if not parent_doc.exists:
             if user_uid == "parent_demo_eklavya":
-                from routers.superadmin_router import ensure_demo_accounts_seeded
-                ensure_demo_accounts_seeded()
-                parent_doc = parents_ref.document(user_uid).get()
+                from routers.superadmin_router import demo_seeding_enabled, ensure_demo_accounts_seeded
+
+                if demo_seeding_enabled():
+                    ensure_demo_accounts_seeded()
+                    parent_doc = parents_ref.document(user_uid).get()
         
         if not parent_doc.exists:
             logger.error(f"Parent profile not found for UID: {user_uid}")
@@ -770,7 +779,7 @@ def logout(token: str) -> Dict[str, str]:
 def _verify_student_password(plain_password: str, stored_hash: Optional[str]) -> bool:
     """Verify password against bcrypt hash or legacy plaintext."""
     from utils.password_utils import verify_password
-    return verify_password(plain_password, stored_hash, master_password="StudentPass123!")
+    return verify_password(plain_password, stored_hash)
 
 
 def login_child(
@@ -812,9 +821,11 @@ def login_child(
         
         if not results:
             if identifier.lower() in ["aarav", "aarav_jee2026", "aarav@example.com", "aarav@eklavya.ai"]:
-                from routers.superadmin_router import ensure_demo_accounts_seeded
-                ensure_demo_accounts_seeded()
-                results = list(children_ref.where("username", "==", "aarav_jee2026").limit(1).stream())
+                from routers.superadmin_router import demo_seeding_enabled, ensure_demo_accounts_seeded
+
+                if demo_seeding_enabled():
+                    ensure_demo_accounts_seeded()
+                    results = list(children_ref.where("username", "==", "aarav_jee2026").limit(1).stream())
                 
             if not results:
                 logger.warning(f"Child not found with identifier: {identifier}")

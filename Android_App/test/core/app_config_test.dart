@@ -26,6 +26,7 @@ void main() {
     test('release mode requires explicit HTTPS base URL', () {
       final config = AppConfig.fromEnvironment(
         rawBaseUrl: 'https://api.eklavya.ai',
+        rawRazorpayKeyId: 'rzp_live_abc123',
         isReleaseOverride: true,
       );
 

@@ -23,6 +23,29 @@ from services.token_service import generate_student_access_token, generate_acces
 from utils.firebase_config import get_firestore_client
 
 
+@pytest.fixture(autouse=True)
+def _isolate_live_gemini(monkeypatch):
+    """Keep this suite deterministic and offline: stub Gemini at the boundary."""
+    from services.gemini_analytics_service import GeminiAnalyticsService
+    from utils.gemini_client import GeminiClient
+
+    def _stub_analytics(self, *args, **kwargs):
+        return {
+            "strengths": ["Consistent attempt rate in mock analytics"],
+            "weaknesses": ["Kinematics numerical accuracy"],
+            "learning_patterns": [],
+            "overall_assessment": "Deterministic unit-test insights",
+            "study_strategy": "Review weak topics and retry missed questions",
+        }
+
+    def _no_live_gemini(self, *args, **kwargs):
+        raise RuntimeError("Live Gemini calls are disabled in the unit test suite")
+
+    monkeypatch.setattr(GeminiAnalyticsService, "generate_analytics", _stub_analytics)
+    monkeypatch.setattr(GeminiClient, "generate_content", _no_live_gemini)
+    monkeypatch.setattr(GeminiClient, "generate_content_stream", _no_live_gemini)
+
+
 @pytest.fixture
 def auth_tokens():
     student_a = generate_student_access_token("child_demo_aarav", "aarav")

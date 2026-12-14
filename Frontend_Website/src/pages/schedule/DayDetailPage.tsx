@@ -15,6 +15,7 @@ import {
 import { Schedule, ScheduleDay, PriorityLevel } from '../../types/schedule';
 import { scheduleApi } from '../../services/scheduleApi';
 import { DayCompletionModal } from '../../components/schedule/DayCompletionModal';
+import { StudyMaterialsPanel } from '../../components/schedule/study-materials/StudyMaterialsPanel';
 
 export const DayDetailPage: React.FC = () => {
   const { scheduleId, dayNumber } = useParams<{ scheduleId: string; dayNumber: string }>();
@@ -249,19 +250,20 @@ export const DayDetailPage: React.FC = () => {
 
               {/* Resources & Goals */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                {t.resources && t.resources.length > 0 && (
-                  <div className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800/80">
-                    <div className="text-xs font-bold text-slate-300 mb-1.5 flex items-center gap-1.5">
-                      <FileText className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Recommended Resources</span>
-                    </div>
-                    <ul className="space-y-1 text-xs text-slate-400">
-                      {t.resources.map((res, rIdx) => (
-                        <li key={rIdx} className="truncate">• {res}</li>
-                      ))}
-                    </ul>
+                <div className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800/80">
+                  <div className="text-xs font-bold text-slate-300 mb-2 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Recommended Resources</span>
                   </div>
-                )}
+                  <StudyMaterialsPanel
+                    examType={schedule.exam_type}
+                    subject={t.subject}
+                    topic={t.topic}
+                    subtopics={t.subtopics || []}
+                    studentId={schedule.student_id}
+                    isParent={isParent}
+                  />
+                </div>
 
                 {t.goals && t.goals.length > 0 && (
                   <div className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800/80">

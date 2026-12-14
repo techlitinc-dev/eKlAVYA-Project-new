@@ -78,11 +78,33 @@ pages) with `ApiResult<T>` error handling and per-slice loading/error state.
 
 ```bash
 flutter pub get
-flutter analyze        # 0 errors / 0 warnings expected
-flutter test           # 413 tests
+flutter analyze        # "No issues found!" (0 errors / 0 warnings / 0 infos)
+flutter test           # 421 tests passing (verified 2026-12-14)
 flutter run            # device/emulator; backend expected on :8000
 ```
 
+From the repository root, `./scripts/verify_release.sh` runs the full release
+gate (backend pytest, web tests + build, `flutter analyze`, `flutter test`,
+headless-Chrome E2E/a11y, and `flutter build apk --debug`).
+
 The Android emulator reaches a local backend at `http://10.0.2.2:8000`
-(configured in `core/config/`). A user-local toolchain (git + Flutter SDK)
-is set up via `~/.bashrc` on the dev machine.
+(configured in `core/config/`). Material imports use `package:material_ui`.
+
+## Release builds
+
+Release builds require an HTTPS API URL and a non-demo Razorpay public key:
+
+```bash
+flutter build appbundle --release \
+  --dart-define=EKLAVYA_BASE_URL=https://api.eklavya.example \
+  --dart-define=RAZORPAY_KEY_ID=rzp_live_...
+```
+
+Release signing reads `android/key.properties` (copy from
+`android/key.properties.example`; gitignored) or the `EKLAVYA_UPLOAD_STORE_FILE`,
+`EKLAVYA_UPLOAD_STORE_PASSWORD`, `EKLAVYA_UPLOAD_KEY_ALIAS`, and
+`EKLAVYA_UPLOAD_KEY_PASSWORD` environment variables. Without signing
+credentials, release tasks fail fast; `-PallowDebugSigning=true` (or
+`--android-project-arg=allowDebugSigning=true`) is permitted only for local
+smoke builds. Current release status and unverified device lanes are tracked in
+[`../GAP.md`](../GAP.md).
