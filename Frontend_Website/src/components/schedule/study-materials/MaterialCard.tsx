@@ -46,10 +46,10 @@ export const MaterialCard: React.FC<MaterialCardProps> = ({
 
   return (
     <div
-      className={`rounded-2xl border bg-white/[0.04] p-3.5 transition-all ${
+      className={`rounded-2xl border bg-[var(--color-glass-surface)] p-3.5 transition-all ${
         unavailable
-          ? 'border-white/10 opacity-70'
-          : 'border-white/10 hover:border-[var(--color-primary)]/40 hover:bg-white/[0.07]'
+          ? 'border-[var(--color-glass-border)] opacity-70'
+          : 'border-[var(--color-glass-border)] hover:border-[var(--color-primary)]/40 hover:bg-[var(--color-glass-surface-strong)]'
       }`}
     >
       <div className="flex items-start gap-3">
@@ -84,7 +84,7 @@ export const MaterialCard: React.FC<MaterialCardProps> = ({
               </span>
             )}
             {material.duration_min != null && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-white/10 text-[var(--color-text-secondary)]">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-[var(--color-glass-surface-strong)] text-[var(--color-text-secondary)]">
                 <Clock className="w-3 h-3" />
                 {material.duration_min >= 60
                   ? `${Math.floor(material.duration_min / 60)}h ${material.duration_min % 60}m`
@@ -124,14 +124,14 @@ export const MaterialCard: React.FC<MaterialCardProps> = ({
         {/* actions */}
         <div className="flex flex-col items-end gap-1.5 flex-shrink-0">
           {unavailable ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10px] font-bold bg-white/5 text-[var(--color-warning)] border border-[var(--color-warning)]/30">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10px] font-bold bg-[var(--color-glass-surface)] text-[var(--color-warning)] border border-[var(--color-warning)]/30">
               <AlertCircle className="w-3.5 h-3.5" />
               Material not available yet
             </span>
           ) : (
             <button
               onClick={onOpen}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[11px] font-extrabold bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-variant)] hover:text-[#0B1026] transition-all cursor-pointer shadow-lg shadow-[var(--color-primary)]/20"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[11px] font-extrabold bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-variant)] hover:text-[var(--color-glass-bg-gradient-start)] transition-all cursor-pointer shadow-lg shadow-[var(--color-primary)]/20"
             >
               {action}
               {material.source_url && material.material_type !== 'practice' && (

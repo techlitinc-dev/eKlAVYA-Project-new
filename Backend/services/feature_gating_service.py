@@ -19,7 +19,7 @@ Version: 1.0.0
 import json
 import logging
 import os
-from typing import Dict
+from typing import Dict, Optional
 
 from fastapi import HTTPException, status
 
@@ -60,26 +60,45 @@ FREE_PLAN_ID = "free"
 
 
 def load_entitlements(plans_path: str = PLANS_PATH) -> Dict[str, dict]:
-    """plan_id -> entitlements dict. Pure file read (unit-testable)."""
+    """plan_id -> entitlements dict, honoring SuperAdmin plan availability."""
     try:
         with open(plans_path, "r", encoding="utf-8") as f:
             plans = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
         logger.warning(f"Could not load plans from {plans_path}: {e}")
         return {FREE_PLAN_ID: dict(DEFAULT_FREE_ENTITLEMENTS)}
-    return {
-        p["plan_id"]: dict(p.get("entitlements", {}))
-        for p in plans
-        if p.get("is_active", True)
-    }
+    overrides: Dict[str, dict] = {}
+    try:
+        db = get_firestore_client()
+        overrides = {d.id: (d.to_dict() or {}) for d in db.collection("plan_overrides").stream()}
+    except Exception as e:
+        logger.warning(f"Plan overrides unavailable for entitlements: {e}")
+    result: Dict[str, dict] = {}
+    for p in plans:
+        pid = p["plan_id"]
+        active = p.get("is_active", True)
+        ov = overrides.get(pid)
+        if ov and isinstance(ov.get("is_active"), bool):
+            active = ov["is_active"]
+        if active:
+            result[pid] = dict(p.get("entitlements", {}))
+    if FREE_PLAN_ID not in result:
+        result[FREE_PLAN_ID] = dict(DEFAULT_FREE_ENTITLEMENTS)
+    return result
 
 
-def resolve_entitlements(is_premium: bool, entitlements_map: Dict[str, dict]) -> dict:
-    """Pick the entitlement set for a premium-active vs free account."""
+def resolve_entitlements(
+    is_premium: bool,
+    entitlements_map: Dict[str, dict],
+    plan_id: Optional[str] = None,
+) -> dict:
+    """Pick the entitlement set matching the account's actual active plan."""
     if is_premium:
-        for plan_id in ("premium_yearly", "premium_monthly"):
-            if plan_id in entitlements_map:
-                return dict(entitlements_map[plan_id])
+        if plan_id and plan_id in entitlements_map and plan_id != FREE_PLAN_ID:
+            return dict(entitlements_map[plan_id])
+        for fallback in ("premium_yearly", "premium_monthly"):
+            if fallback in entitlements_map:
+                return dict(entitlements_map[fallback])
     return dict(entitlements_map.get(FREE_PLAN_ID, DEFAULT_FREE_ENTITLEMENTS))
 
 
@@ -96,16 +115,35 @@ class FeatureGatingService:
         return (child.to_dict() or {}).get("parent_id", "")
 
     def get_entitlements(self, child_id: str) -> dict:
+        """Resolve effective entitlements from a student's own plan or their parent's plan."""
+        active_plan_id: Optional[str] = None
+        source = "free"
         try:
-            parent_id = self.get_parent_id(child_id)
-            premium = bool(parent_id) and self.subscriptions.is_premium_active(parent_id)
+            own_sub = self.subscriptions.get_subscription(child_id)
+            if own_sub and own_sub.is_active() and own_sub.plan_id != FREE_PLAN_ID:
+                active_plan_id = own_sub.plan_id
+                source = "student"
+            else:
+                parent_id = self.get_parent_id(child_id)
+                if parent_id:
+                    parent_sub = self.subscriptions.get_subscription(parent_id)
+                    if parent_sub and parent_sub.is_active() and parent_sub.plan_id != FREE_PLAN_ID:
+                        active_plan_id = parent_sub.plan_id
+                        source = "parent"
         except HTTPException:
-            raise
+            if active_plan_id is None:
+                raise
         except Exception as e:
             logger.warning(f"Subscription lookup failed for {child_id}: {e} — treating as free")
-            premium = False
-        entitlements = resolve_entitlements(premium, self._entitlements_map)
+            active_plan_id = None
+            source = "free"
+
+        premium = active_plan_id is not None
+        self._entitlements_map = load_entitlements()
+        entitlements = resolve_entitlements(premium, self._entitlements_map, plan_id=active_plan_id)
         entitlements["plan"] = "premium" if premium else FREE_PLAN_ID
+        entitlements["plan_id"] = active_plan_id or FREE_PLAN_ID
+        entitlements["source"] = source
         return entitlements
 
     def require(self, child_id: str, feature: str) -> dict:

@@ -32,16 +32,16 @@ export const GlassIconButton: React.FC<GlassIconButtonProps> = ({
       onClick={isActionDisabled ? undefined : onClick}
       className={`
         inline-flex items-center justify-center min-w-[44px] min-h-[44px] p-2.5 rounded-xl
-        glass-strong text-[#F5F6FA] border border-white/25 transition-all duration-150 cursor-pointer
-        hover:bg-white/20 active:bg-white/25
-        focus:outline-none focus:ring-2 focus:ring-[#A29BFE] focus:ring-offset-1 focus:ring-offset-[#0B1026]
+        glass-strong text-[var(--color-text-primary)] border border-[var(--color-glass-border)] transition-all duration-150 cursor-pointer
+        hover:bg-[var(--color-glass-surface-strong)] active:bg-[var(--color-glass-surface-strong)]
+        focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] focus:ring-offset-1 focus:ring-offset-[var(--color-glass-bg-gradient-start)]
         ${isActionDisabled ? 'opacity-40 cursor-not-allowed pointer-events-none' : ''}
         ${className}
       `}
       {...props}
     >
       {loading ? (
-        <Loader2 className="w-5 h-5 animate-spin text-[#F5F6FA]" aria-hidden="true" />
+        <Loader2 className="w-5 h-5 animate-spin text-[var(--color-text-primary)]" aria-hidden="true" />
       ) : (
         <span className="w-5 h-5 flex items-center justify-center shrink-0">{icon}</span>
       )}

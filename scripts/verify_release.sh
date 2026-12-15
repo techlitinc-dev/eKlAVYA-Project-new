@@ -62,6 +62,9 @@ run_step "flutter-test" "$QA_DIR/flutter_test.log" \
 run_step "browser-e2e-a11y" "$QA_DIR/browser_e2e.log" \
   node "$ROOT/scripts/e2e_browser_check.mjs"
 
+run_step "browser-e2e-subscriptions" "$QA_DIR/subscription_e2e.log" \
+  node "$ROOT/scripts/e2e_subscription_flow.mjs"
+
 if [ "${SKIP_APK:-0}" != "1" ]; then
   run_step "android-debug-apk" "$QA_DIR/flutter_apk_build.log" \
     bash -c "cd '$ROOT/Android_App' && export ANDROID_HOME=\"\${ANDROID_HOME:-\$HOME/Android/Sdk}\" ANDROID_SDK_ROOT=\"\${ANDROID_SDK_ROOT:-\$HOME/Android/Sdk}\" && flutter build apk --debug"

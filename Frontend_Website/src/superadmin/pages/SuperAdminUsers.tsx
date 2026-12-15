@@ -532,7 +532,7 @@ export const SuperAdminUsers: React.FC = () => {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex justify-end"
+          className="fixed inset-0 z-50 bg-[var(--color-scrim)] backdrop-blur-sm flex justify-end"
         >
           <div className="w-full max-w-md bg-slate-900 border-l border-slate-800 p-6 h-full overflow-y-auto space-y-6">
             <div className="flex items-center justify-between pb-4 border-b border-slate-800">
@@ -584,7 +584,7 @@ export const SuperAdminUsers: React.FC = () => {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex justify-end"
+          className="fixed inset-0 z-50 bg-[var(--color-scrim)] backdrop-blur-sm flex justify-end"
         >
           <div className="w-full max-w-md bg-slate-900 border-l border-slate-800 p-6 h-full overflow-y-auto space-y-6">
             <div className="flex items-center justify-between pb-4 border-b border-slate-800">

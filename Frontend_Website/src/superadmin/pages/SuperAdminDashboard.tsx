@@ -21,6 +21,7 @@ import { GlassCard } from '../../components/glass/GlassCard';
 import { StatusPill } from '../../components/glass/StatusPill';
 import { SkeletonLoader } from '../../components/glass/SkeletonLoader';
 import { ErrorState } from '../../components/glass/ErrorState';
+import { Soft3DIcon } from '../../components/Soft3DIcon';
 
 export const SuperAdminDashboard: React.FC = () => {
   const [data, setData] = useState<OverviewResponse | null>(null);
@@ -153,9 +154,9 @@ export const SuperAdminDashboard: React.FC = () => {
               {kpis.total_parents ?? 0} parents • {kpis.total_students ?? 0} students
             </p>
           </div>
-          <div className="p-3 rounded-2xl bg-sky-500/10 border border-sky-500/30 text-sky-400">
-            <Users className="w-6 h-6" />
-          </div>
+          <Soft3DIcon size="lg" tone="lavender">
+            <Users />
+          </Soft3DIcon>
         </GlassCard>
 
         <GlassCard className="p-5 border-slate-800 bg-slate-900/60 flex items-center justify-between">
@@ -166,9 +167,9 @@ export const SuperAdminDashboard: React.FC = () => {
             </p>
             <p className="text-[11px] text-emerald-500/80 mt-0.5">Paid subscriptions</p>
           </div>
-          <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
-            <Award className="w-6 h-6" />
-          </div>
+          <Soft3DIcon size="lg" tone="mint">
+            <Award />
+          </Soft3DIcon>
         </GlassCard>
 
         <GlassCard className="p-5 border-slate-800 bg-slate-900/60 flex items-center justify-between">
@@ -179,9 +180,9 @@ export const SuperAdminDashboard: React.FC = () => {
             </p>
             <p className="text-[11px] text-amber-400/80 mt-0.5">Calculated in INR</p>
           </div>
-          <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-400">
-            <IndianRupee className="w-6 h-6" />
-          </div>
+          <Soft3DIcon size="lg" tone="amber">
+            <IndianRupee />
+          </Soft3DIcon>
         </GlassCard>
 
         <GlassCard className="p-5 border-slate-800 bg-slate-900/60 flex items-center justify-between">
@@ -194,9 +195,9 @@ export const SuperAdminDashboard: React.FC = () => {
               {kpis.total_pyq_questions ?? 0} PYQs • {kpis.total_flashcards ?? 0} Cards
             </p>
           </div>
-          <div className="p-3 rounded-2xl bg-violet-500/10 border border-violet-500/30 text-violet-400">
-            <BookOpen className="w-6 h-6" />
-          </div>
+          <Soft3DIcon size="lg" tone="rose">
+            <BookOpen />
+          </Soft3DIcon>
         </GlassCard>
       </div>
 
@@ -287,7 +288,7 @@ export const SuperAdminDashboard: React.FC = () => {
                   </div>
                   <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-sky-500 to-indigo-500 transition-all duration-500"
+                      className="h-full rounded-full progress-sheen transition-all duration-500"
                       style={{ width: `${pct}%` }}
                     />
                   </div>
@@ -310,7 +311,7 @@ export const SuperAdminDashboard: React.FC = () => {
                   </div>
                   <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-500"
+                      className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-emerald-600 transition-all duration-500"
                       style={{ width: `${pct}%` }}
                     />
                   </div>

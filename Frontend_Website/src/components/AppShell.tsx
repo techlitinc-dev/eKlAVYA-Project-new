@@ -24,11 +24,13 @@ import {
   Brain,
   CalendarDays,
   Award,
+  Crown,
 } from 'lucide-react';
 import { useAuth, UserRole, UserSession } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
 import { FEATURE_NAMES } from '../lib/featureNames';
 import { LogoutButton } from './LogoutButton';
+import { FloatingOrbs } from './FloatingOrbs';
 import { Navigate } from 'react-router-dom';
 
 // The seeded demo accounts — used only for the explicit demo experience.
@@ -128,6 +130,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     };
   }, [activeRole, user?.parent_id, user?.token]);
 
+  // F104: Escape closes the mobile navigation drawer. All hooks must run
+  // unconditionally before the guard/fullscreen early returns below.
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileOpen]);
+
   // Unauthenticated / wrong-role direct URL access -> the appropriate login.
   // Shared schedule routes require ANY authenticated parent/student session.
   const guardApplies = requiredRole !== null || isSharedScheduleRoute;
@@ -137,18 +150,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   // Fullscreen CBT Exam route hides the shell navigation for distraction-free mode
   if (location.pathname.startsWith('/student/exam/')) {
-    return <div className="min-h-screen bg-slate-950 text-slate-100">{children}</div>;
+    return <div className="min-h-screen glass-page-bg text-slate-100">{children}</div>;
   }
-
-  // F104: Escape closes the mobile navigation drawer.
-  useEffect(() => {
-    if (!mobileOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [mobileOpen]);
 
   const handleRoleSwitch = async (role: UserRole) => {
     setSwitching(true);
@@ -195,6 +198,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const studentNav = [
     { to: '/student/dashboard', label: 'Home Hub', icon: LayoutDashboard, badge: 'Live' },
+    { to: '/student/subscription', label: 'Subscription & Plans', icon: Crown, badge: 'Plans' },
     { to: '/student/results', label: FEATURE_NAMES.studentTestResults, icon: Award, badge: 'AI' },
     { to: '/student/schedule', label: 'Personalized Study Schedule', icon: CalendarDays, badge: 'AI' },
     { to: '/student/mentor', label: 'Hermes AI Mentor', icon: Bot, badge: 'Socratic' },
@@ -212,12 +216,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: parentChildId ? `/parent/schedule/${parentChildId}` : '/parent/schedule', label: 'Study Schedule', icon: CalendarDays, badge: 'AI' },
     { to: '/parent/reports', label: FEATURE_NAMES.parentWeeklyReports, icon: FileBarChart },
     { to: '/parent/assignments', label: FEATURE_NAMES.parentHomework, icon: ClipboardCheck },
-    { to: '/parent/billing', label: 'Subscription & Plans', icon: CreditCard },
+    { to: '/parent/billing', label: 'Subscription & Plans', icon: Crown, badge: 'Plans' },
   ];
 
   const superAdminNav = [
     { to: '/superadmin/dashboard', label: FEATURE_NAMES.adminDashboard, icon: ShieldCheck, badge: 'Root' },
     { to: '/superadmin/users', label: FEATURE_NAMES.adminUsers, icon: Users },
+    { to: '/superadmin/subscriptions', label: 'Subscriptions & Plans', icon: Crown, badge: 'Billing' },
     { to: '/superadmin/questions', label: FEATURE_NAMES.adminQuestions, icon: Database },
     { to: '/superadmin/content', label: FEATURE_NAMES.adminContent, icon: Layers },
     { to: '/superadmin/assessments', label: FEATURE_NAMES.adminAssessments, icon: ClipboardCheck },
@@ -236,9 +241,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       : studentNav;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+    <div className="relative min-h-screen glass-page-bg text-slate-100 flex flex-col">
+      <FloatingOrbs />
       {/* Top Global Command Bar */}
-      <header className="sticky top-0 z-40 h-16 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-40 h-16 border-b border-[var(--color-glass-border)] bg-white/75 backdrop-blur-xl px-4 lg:px-6 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             onClick={() => setMobileOpen(!mobileOpen)}
@@ -250,15 +256,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
           <Link to="/" className="flex items-center gap-2.5 group">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-emerald-500 flex items-center justify-center shadow-lg shadow-sky-500/20">
-              <GraduationCap className="w-5 h-5 text-slate-950 stroke-[2.5]" />
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-400 via-[var(--color-primary)] to-[var(--color-primary-strong)] flex items-center justify-center shadow-glow-purple border border-white/60">
+              <GraduationCap className="w-5 h-5 text-white stroke-[2.5]" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-extrabold tracking-tight text-lg text-white">
                   eKlAVYA
                 </span>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/30">
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[var(--color-glass-surface-strong)] text-[var(--color-primary-strong)] border border-[var(--color-glass-border)]">
                   Mentor AI
                 </span>
               </div>
@@ -295,7 +301,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
         {/* Right: 1-Click Live Portal Switcher & User Profile */}
         <div className="flex items-center gap-2 sm:gap-3">
-          <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl p-1">
+          <div className="hidden sm:flex items-center bg-slate-900 border border-slate-800 rounded-xl p-1">
             <span className="text-[11px] text-slate-400 px-2 hidden xl:inline">Portal:</span>
             {(
               [
@@ -319,6 +325,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             ))}
           </div>
 
+          {(activeRole === 'student' || activeRole === 'parent') && (
+            <Link
+              to={activeRole === 'student' ? '/student/subscription' : '/parent/billing'}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-[var(--color-glass-surface-strong)] hover:bg-[var(--color-primary)]/15 border border-[var(--color-glass-border)] hover:border-[var(--color-primary)] text-[var(--color-primary-strong)] text-xs font-bold transition-all"
+              title="Subscription & Plans"
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Plans</span>
+            </Link>
+          )}
+
           <Link
             to="/login"
             className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-medium text-slate-300"
@@ -332,16 +349,49 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
       {/* Main Workspace with Left Sidebar */}
       <div className="flex-1 flex">
+        {mobileOpen && (
+          <button
+            type="button"
+            aria-label="Close navigation menu"
+            onClick={() => setMobileOpen(false)}
+            className="fixed inset-0 z-40 bg-[var(--color-scrim)] backdrop-blur-sm lg:hidden"
+          />
+        )}
         {/* Sidebar */}
         <aside
           id="app-shell-sidebar"
           aria-label="Portal navigation"
           className={`${
-            mobileOpen ? 'fixed inset-y-0 left-0 z-50 w-64 bg-slate-950 pt-16' : 'hidden'
-          } lg:flex lg:w-64 lg:flex-col border-r border-slate-800/80 bg-slate-950/60 p-4 justify-between shrink-0`}
+            mobileOpen ? 'fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] bg-[var(--color-glass-fallback-solid)] pt-16' : 'hidden'
+          } lg:flex lg:sticky lg:top-16 lg:z-10 lg:h-[calc(100vh-4rem)] lg:w-64 lg:flex-col overflow-y-auto border-r border-[var(--color-glass-border)] lg:bg-white/60 lg:backdrop-blur-xl p-4 justify-between shrink-0`}
         >
           <div className="space-y-6">
-            <div className="px-3 py-2.5 rounded-xl bg-slate-900/80 border border-slate-800/90">
+            <div className="sm:hidden px-1 space-y-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Switch Portal</span>
+              <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl p-1">
+                {(
+                  [
+                    { role: 'student', label: 'Student', color: 'bg-sky-500 text-slate-950' },
+                    { role: 'parent', label: 'Parent', color: 'bg-emerald-500 text-slate-950' },
+                    { role: 'superadmin', label: 'SuperAdmin', color: 'bg-amber-500 text-slate-950' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.role}
+                    disabled={switching}
+                    onClick={() => handleRoleSwitch(item.role)}
+                    className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                      activeRole === item.role
+                        ? item.color
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="px-3 py-2.5 rounded-xl glass-panel border-[var(--color-glass-border)]">
               <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
                 <span className="uppercase tracking-wider font-bold text-[10px]">
                   Active Session
@@ -383,26 +433,26 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     onClick={() => setMobileOpen(false)}
                     className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
                       isActive
-                        ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30 shadow-sm'
-                        : 'text-slate-400 hover:text-slate-100 hover:bg-slate-900/60'
+                        ? 'bg-[var(--color-primary)]/12 text-[var(--color-primary-strong)] border border-[var(--color-primary)]/35 shadow-glow-purple'
+                        : 'text-slate-400 hover:text-slate-100 hover:bg-[var(--color-pressed-overlay)] border border-transparent'
                     }`}
                   >
                     <div className="flex items-center gap-3">
-                      <Icon className={`w-4 h-4 ${isActive ? 'text-sky-400' : 'text-slate-400'}`} />
+                      <Icon className={`w-4 h-4 ${isActive ? 'text-[var(--color-primary-strong)]' : 'text-slate-400'}`} />
                       <span>{item.label}</span>
                     </div>
                     {item.badge ? (
                       <span
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                           item.badge === 'Blocked'
-                            ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
-                            : 'bg-slate-800 text-slate-300'
+                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                            : 'bg-white/80 text-slate-200 border border-[var(--color-glass-border)]'
                         }`}
                       >
                         {item.badge}
                       </span>
                     ) : (
-                      isActive && <ChevronRight className="w-4 h-4 text-sky-400" />
+                      isActive && <ChevronRight className="w-4 h-4 text-[var(--color-primary-strong)]" />
                     )}
                   </Link>
                 );
@@ -410,7 +460,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </nav>
           </div>
 
-          <div className="pt-4 border-t border-slate-800/80">
+          <div className="pt-4 border-t border-[var(--color-glass-border)]">
             <div className="flex gap-2">
               <Link
                 to="/onboarding"
@@ -425,7 +475,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </aside>
 
         {/* Viewport Content */}
-        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 overflow-y-auto">{children}</main>
+        <main className="relative z-10 flex-1 min-w-0 p-4 sm:p-6 lg:p-8 overflow-y-auto">
+          <div key={location.pathname} className="animate-page-enter">{children}</div>
+        </main>
       </div>
     </div>
   );

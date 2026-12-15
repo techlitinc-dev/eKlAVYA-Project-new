@@ -24,12 +24,12 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
       role="status"
       className={`flex flex-col items-center justify-center p-8 text-center max-w-md mx-auto ${className}`}
     >
-      <div className="w-14 h-14 mb-4 rounded-2xl glass-strong border border-white/20 flex items-center justify-center text-[#B8F5F6FA]">
+      <div className="w-14 h-14 mb-4 rounded-2xl glass-strong border border-[var(--color-glass-border)] flex items-center justify-center text-[var(--color-text-secondary)]">
         {icon || <Inbox className="w-7 h-7" aria-hidden="true" />}
       </div>
 
-      <h3 className="text-lg font-semibold text-[#F5F6FA] mb-1">{title}</h3>
-      <p className="text-sm text-[#B8F5F6FA] max-w-xs mb-6">{message}</p>
+      <h3 className="text-lg font-semibold text-[var(--color-text-primary)] mb-1">{title}</h3>
+      <p className="text-sm text-[var(--color-text-secondary)] max-w-xs mb-6">{message}</p>
 
       {actionLabel && onAction && (
         <GlassButton

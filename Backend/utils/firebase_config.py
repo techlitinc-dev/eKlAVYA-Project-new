@@ -495,7 +495,13 @@ class InMemoryFirestoreClient:
         for doc_id, data in list(col.items()):
             matches = True
             for field, op, val in filters:
-                curr_val = data.get(field)
+                curr_val: Any = data
+                for part in str(field).split("."):
+                    if isinstance(curr_val, dict):
+                        curr_val = curr_val.get(part)
+                    else:
+                        curr_val = None
+                        break
                 if op == "==" and curr_val != val:
                     matches = False
                     break

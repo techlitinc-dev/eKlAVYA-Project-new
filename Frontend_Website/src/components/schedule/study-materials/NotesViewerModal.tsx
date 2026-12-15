@@ -42,7 +42,7 @@ export const NotesViewerModal: React.FC<NotesViewerModalProps> = ({
     >
       <div className="space-y-4">
         {material.content ? (
-          <div className="rounded-2xl bg-black/25 border border-white/10 p-5">
+          <div className="rounded-2xl bg-[var(--color-glass-surface)] border border-[var(--color-glass-border)] p-5">
             <LatexRenderer
               content={material.content}
               className="text-[13px] leading-7 text-[var(--color-text-primary)] space-y-3 [&_h3]:text-[var(--color-primary-variant)] [&_h4]:text-sky-300"
@@ -66,7 +66,7 @@ export const NotesViewerModal: React.FC<NotesViewerModalProps> = ({
               className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-[11px] font-extrabold transition-all cursor-pointer ${
                 completed
                   ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
-                  : 'bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-variant)] hover:text-[#0B1026]'
+                  : 'bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-variant)] hover:text-[var(--color-glass-bg-gradient-start)]'
               }`}
             >
               {completed ? (

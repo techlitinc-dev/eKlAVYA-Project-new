@@ -167,6 +167,7 @@ class SummaryResponse(BaseModel):
     generated_at: str
     quiet_day: bool = False
     mock: bool = False
+    recommended_parent_action: Optional[str] = None
 
 
 class GenerateSummaryRequest(BaseModel):

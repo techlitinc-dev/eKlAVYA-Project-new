@@ -22,7 +22,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({ material, onClos
     >
       <div className="space-y-3">
         {!unavailable ? (
-          <div className="relative w-full rounded-2xl overflow-hidden border border-white/10 bg-white aspect-[3/4] max-h-[62vh]">
+          <div className="relative w-full rounded-2xl overflow-hidden border border-[var(--color-glass-border)] bg-white aspect-[3/4] max-h-[62vh]">
             <iframe
               src={url}
               title={material.title}
@@ -49,7 +49,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({ material, onClos
               href={url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[10px] font-extrabold bg-white/10 text-white hover:bg-white/20 transition-all"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[10px] font-extrabold bg-[var(--color-glass-surface-strong)] text-white hover:bg-[var(--color-glass-surface-strong)] transition-all"
             >
               Open in new tab
               <ExternalLink className="w-3 h-3" />
@@ -58,7 +58,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({ material, onClos
               href={url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[10px] font-extrabold bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-variant)] hover:text-[#0B1026] transition-all"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[10px] font-extrabold bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-variant)] hover:text-[var(--color-glass-bg-gradient-start)] transition-all"
             >
               Download
               <Download className="w-3 h-3" />

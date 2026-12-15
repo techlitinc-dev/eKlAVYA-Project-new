@@ -18,12 +18,14 @@ import {
   Play,
   Clock,
   Activity,
+  Crown,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
 import { FEATURE_NAMES } from '../../lib/featureNames';
 import { LatexRenderer } from '../../components/LatexRenderer';
 import { StatusPill } from '../../components/glass';
+import { Soft3DIcon } from '../../components/Soft3DIcon';
 
 export const StudentDashboard: React.FC = () => {
   const { session } = useAuth();
@@ -329,8 +331,9 @@ export const StudentDashboard: React.FC = () => {
       {/* Top Hero Row */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Welcome & Today's Plan Card */}
-        <div className="lg:col-span-2 rounded-2xl bg-gradient-to-br from-indigo-950/90 via-slate-900 to-slate-900 border border-indigo-500/30 p-6 flex flex-col justify-between">
-          <div>
+        <div className="lg:col-span-2 rounded-3xl soft-3d-card p-6 sm:p-7 flex flex-col justify-between relative overflow-hidden">
+          <div className="absolute -top-16 -right-16 w-52 h-52 rounded-full bg-[radial-gradient(circle,_rgba(167,139,250,0.25)_0%,_transparent_70%)] blur-2xl pointer-events-none" aria-hidden="true" />
+          <div className="relative z-10">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 text-xs font-semibold">
                 <Sparkles className="w-3.5 h-3.5" /> Hermes Adaptive Study Engine
@@ -367,38 +370,34 @@ export const StudentDashboard: React.FC = () => {
             )}
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6">
-            <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 p-3.5">
-              <div className="flex items-center gap-1.5 text-amber-400 text-xs font-semibold">
-                <Flame className="w-4 h-4 fill-amber-400" /> Active Streak
-              </div>
-              <div className="text-2xl font-black text-white mt-1">{streakDays} Days</div>
+          <div className="relative z-10 grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6">
+            <div className="rounded-2xl bg-white/85 border border-[var(--color-glass-border)] p-3.5 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all">
+              <Soft3DIcon size="sm" tone="amber" className="mb-2"><Flame className="fill-amber-400" /></Soft3DIcon>
+              <div className="text-[11px] text-amber-600 font-bold">Active Streak</div>
+              <div className="text-2xl font-black text-white mt-0.5">{streakDays} Days</div>
               <div className="text-[11px] text-slate-400">Best: {heatmap?.longestStreak ?? 0} days</div>
             </div>
 
-            <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 p-3.5">
-              <div className="flex items-center gap-1.5 text-indigo-400 text-xs font-semibold">
-                <Zap className="w-4 h-4" /> Total XP
-              </div>
-              <div className="text-2xl font-black text-white mt-1">{xpPoints.toLocaleString()}</div>
+            <div className="rounded-2xl bg-white/85 border border-[var(--color-glass-border)] p-3.5 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all">
+              <Soft3DIcon size="sm" tone="lavender" className="mb-2"><Zap /></Soft3DIcon>
+              <div className="text-[11px] text-sky-600 font-bold">Total XP</div>
+              <div className="text-2xl font-black text-white mt-0.5">{xpPoints.toLocaleString()}</div>
               <div className="text-[11px] text-slate-400">{leaderboard?.currentLeague || 'Bronze'} League</div>
             </div>
 
-            <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 p-3.5">
-              <div className="flex items-center gap-1.5 text-emerald-400 text-xs font-semibold">
-                <CheckCircle2 className="w-4 h-4" /> Topics Mastered
-              </div>
-              <div className="text-2xl font-black text-white mt-1">
+            <div className="rounded-2xl bg-white/85 border border-[var(--color-glass-border)] p-3.5 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all">
+              <Soft3DIcon size="sm" tone="mint" className="mb-2"><CheckCircle2 /></Soft3DIcon>
+              <div className="text-[11px] text-emerald-600 font-bold">Topics Mastered</div>
+              <div className="text-2xl font-black text-white mt-0.5">
                 {masteredCount} / {totalTopics}
               </div>
               <div className="text-[11px] text-slate-400">Micro-topics verified</div>
             </div>
 
-            <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 p-3.5">
-              <div className="flex items-center gap-1.5 text-purple-400 text-xs font-semibold">
-                <Target className="w-4 h-4" /> Predicted Score
-              </div>
-              <div className="text-2xl font-black text-white mt-1">
+            <div className="rounded-2xl bg-white/85 border border-[var(--color-glass-border)] p-3.5 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all">
+              <Soft3DIcon size="sm" tone="rose" className="mb-2"><Target /></Soft3DIcon>
+              <div className="text-[11px] text-purple-600 font-bold">Predicted Score</div>
+              <div className="text-2xl font-black text-white mt-0.5">
                 {entitlements && !entitlements.hermes_score_prediction
                   ? '🔒 Premium'
                   : predTotal > 0
@@ -417,7 +416,7 @@ export const StudentDashboard: React.FC = () => {
         </div>
 
         {/* Daily Dose 5-Question Sprint Card */}
-        <div className="rounded-2xl bg-slate-900 border border-slate-800 p-6 flex flex-col justify-between">
+        <div className="rounded-3xl soft-3d-card p-6 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
               <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-semibold">
@@ -437,11 +436,11 @@ export const StudentDashboard: React.FC = () => {
                   {doseSubmitted ? '5 / 5 Completed' : '0 / 5 Solved'}
                 </span>
               </div>
-              <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
+              <div className="w-full h-2.5 rounded-full bg-[var(--color-soft-pink)] overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all duration-500"
+                  className="h-full progress-sheen transition-all duration-500"
                   style={{
-                    width: `${doseSubmitted ? 100 : 0}%`,
+                    width: `${doseSubmitted ? 100 : 8}%`,
                   }}
                 />
               </div>
@@ -455,7 +454,7 @@ export const StudentDashboard: React.FC = () => {
                 setDoseFirstAnsweredAt({});
                 setShowDoseModal(true);
               }}
-              className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="btn-glow w-full py-3 px-4 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
             >
               {doseSubmitted ? 'Sprint Submitted — Nice!' : 'Start 5-Question Sprint Now'}
               <ArrowRight className="w-4 h-4" />
@@ -476,6 +475,40 @@ export const StudentDashboard: React.FC = () => {
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Subscription & Plans quick access (all students) */}
+      <div className="rounded-2xl glass-panel border-[var(--color-primary-variant)]/30 p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <Soft3DIcon size="md" tone="lavender">
+            <Crown />
+          </Soft3DIcon>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-extrabold text-white">Subscription &amp; Plans</h2>
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                entitlements?.plan === 'premium'
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                  : 'bg-slate-800 text-slate-300 border-slate-700'
+              }`}>
+                {entitlements?.plan === 'premium' ? `Premium · ${String(entitlements?.plan_id || '').replace(/_/g, ' ')}` : 'Free Plan'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-400 mt-1">
+              {entitlements?.plan === 'premium'
+                ? entitlements?.source === 'parent'
+                  ? "Premium is active via your parent's subscription. View billing & plan details."
+                  : 'Your Premium subscription is active. View expiry, payment history, or manage renewal.'
+                : 'Compare Free and Premium plans — unlock AI Rank Prediction, Similar Questions, Daily Briefings & more.'}
+            </p>
+          </div>
+        </div>
+        <Link
+          to="/student/subscription"
+          className="btn-glow px-4 py-2.5 rounded-xl text-white text-xs font-extrabold flex items-center gap-1.5 shrink-0 transition-all"
+        >
+          {entitlements?.plan === 'premium' ? 'Manage Subscription' : 'View Plans & Upgrade'} <ArrowRight className="w-3.5 h-3.5" />
+        </Link>
       </div>
 
       {/* Quick Practice & Tools — PYQ Module */}
@@ -986,7 +1019,7 @@ export const StudentDashboard: React.FC = () => {
 
       {/* Daily Dose 5-Question Sprint Modal */}
       {showDoseModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-[var(--color-scrim)] backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-3xl w-full p-6 max-h-[90vh] overflow-y-auto space-y-5">
             <div className="flex items-center justify-between border-b border-slate-800 pb-4">
               <div>

@@ -25,6 +25,7 @@ from typing import Any, Dict, Optional
 from fastapi import HTTPException, status
 
 from models.hermes_models import SummaryResponse
+from services.ai_contract import AIProviderUnavailableError
 from services.feature_gating_service import FeatureGatingService
 from services.hermes_agent_service import HERMES_MOCK, _extract_json
 from services.micro_topic_service import MicroTopicService
@@ -49,6 +50,12 @@ QUIET_DAY_TEMPLATES = {
         "आज कोणतीही कामगिरी झाली नाही. विश्राम घेणेही गरजेचे आहे — उद्या पुन्हा अभ्यास सुरू करा. "
         "तुमचा मेंटर तुमची वाट पाहत आहे."
     ),
+}
+
+QUIET_DAY_ACTIONS = {
+    "en": "No action needed today — encourage a fresh start tomorrow.",
+    "hi": "आज कोई कार्रवाई आवश्यक नहीं — कल नई शुरुआत के लिए प्रोत्साहित करें।",
+    "mr": "आज कोणतीही कामगिरी आवश्यक नाही — उद्याच्या सुरुवातीसाठी प्रोत्साहित करा.",
 }
 
 LANGUAGE_NAMES = {"en": "English", "hi": "Hindi", "mr": "Marathi"}
@@ -95,7 +102,11 @@ class HermesSummaryService:
 
         if quiet_day:
             text = QUIET_DAY_TEMPLATES.get(language, QUIET_DAY_TEMPLATES["en"])
-            versions = {"student_version": text, "parent_version": text}
+            versions = {
+                "student_version": text,
+                "parent_version": text,
+                "recommended_parent_action": QUIET_DAY_ACTIONS.get(language, QUIET_DAY_ACTIONS["en"]),
+            }
             doc = self._write(child_id, date_str, language, versions, quiet_day=True, mock=False)
         else:
             versions = await self._generate_versions(
@@ -162,6 +173,7 @@ class HermesSummaryService:
             generated_at=data.get("generated_at", ""),
             quiet_day=data.get("quiet_day", False),
             mock=data.get("mock", False),
+            recommended_parent_action=data.get("recommended_parent_action"),
         )
 
     def _write(
@@ -179,6 +191,7 @@ class HermesSummaryService:
             "language": language,
             "student_version": versions.get("student_version", ""),
             "parent_version": versions.get("parent_version", ""),
+            "recommended_parent_action": versions.get("recommended_parent_action"),
             "quiet_day": quiet_day,
             "mock": mock,
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -231,6 +244,7 @@ class HermesSummaryService:
                 "parent_version": (
                     "Mock mode: your child was active today. Chat and quiz activity recorded."
                 ),
+                "recommended_parent_action": "Mock mode: review today's quiz mistakes together for 10 minutes.",
             }
         prompt = self._build_prompt(
             child_name, LANGUAGE_NAMES.get(language, "English"), date_str, usage, progress, locked_topics
@@ -242,25 +256,23 @@ class HermesSummaryService:
                 temperature=0.6,
                 max_output_tokens=SUMMARY_MAX_OUTPUT_TOKENS,
             )
-            return json.loads(_extract_json(raw))
-        except Exception as exc:
-            logger.warning(f"Summary generation fallback ({exc})")
-            turns = usage.get("chat_turns", 0)
-            quizzes = usage.get("quiz_attempts", 0)
-            pct = progress.get("completion_pct", 0)
-            walls = ", ".join(locked_topics) if locked_topics else "None"
+            parsed = json.loads(_extract_json(raw))
+            if not isinstance(parsed, dict):
+                raise ValueError("Model response is not a JSON object")
+            for key in ("student_version", "parent_version"):
+                if not isinstance(parsed.get(key), str) or not parsed[key].strip():
+                    raise ValueError(f"Model response missing non-empty '{key}'")
+            action = parsed.get("recommended_parent_action")
             return {
-                "student_version": (
-                    f"Great consistency today, {child_name}! You completed {turns} Socratic mentor turns "
-                    f"and {quizzes} topic quiz attempts, bringing your overall syllabus mastery to {pct}%. "
-                    f"Keep up the momentum tomorrow!"
-                ),
-                "parent_version": (
-                    f"Daily Progress Report for {child_name} ({date_str}): Completed {turns} Socratic AI "
-                    f"mentor interactions and {quizzes} mastery quizzes today. Overall syllabus completion "
-                    f"stands at {pct}%. Active Concept Walls requiring revision: {walls}."
-                ),
+                "student_version": parsed["student_version"].strip(),
+                "parent_version": parsed["parent_version"].strip(),
+                "recommended_parent_action": action.strip() if isinstance(action, str) and action.strip() else None,
             }
+        except Exception as exc:
+            logger.warning(f"Summary generation unavailable for {child_name} ({type(exc).__name__}: {exc})")
+            raise AIProviderUnavailableError(
+                "Daily briefing generation is temporarily unavailable. Please try again later."
+            ) from exc
 
     @staticmethod
     def _build_prompt(
@@ -271,12 +283,13 @@ class HermesSummaryService:
         progress: dict,
         locked_topics: list,
     ) -> str:
-        return f"""You write the daily progress summary for a JEE/NEET/CBSE coaching platform. Reply with ONLY a JSON object with exactly two keys: "student_version" and "parent_version".
+        return f"""You write the daily progress summary for a JEE/NEET/CBSE coaching platform. Reply with ONLY a JSON object with exactly three keys: "student_version", "parent_version", and "recommended_parent_action".
 
 Rules:
-- Both versions must be entirely in {language_name}.
+- All three values must be entirely in {language_name}.
 - "student_version": warm, motivating, 3-4 sentences for the student. Mention today's activity and one specific encouragement. Never shame.
 - "parent_version": factual and calm, 3-4 sentences for the parent covering activity, quiz performance, syllabus completion, and anything needing attention.
+- "recommended_parent_action": one concrete, supportive action (1 sentence) the parent can take today based only on the data below.
 - Do not invent numbers that are not provided below.
 
 Student: {child_name}

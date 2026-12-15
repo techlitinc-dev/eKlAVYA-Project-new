@@ -38,17 +38,17 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     <div className="flex flex-wrap items-center gap-3 w-full">
       {filters.map((group) => (
         <div key={group.id} className="flex flex-col sm:flex-row sm:items-center gap-1.5">
-          <label htmlFor={`filter-${group.id}`} className="text-xs font-medium text-[#B8F5F6FA]">
+          <label htmlFor={`filter-${group.id}`} className="text-xs font-medium text-[var(--color-text-secondary)]">
             {group.label}:
           </label>
           <select
             id={`filter-${group.id}`}
             value={group.selectedValue || ''}
             onChange={(e) => onFilterChange(group.id, e.target.value)}
-            className="min-h-[40px] px-3 py-1.5 rounded-xl glass-strong border border-white/20 text-sm text-[#F5F6FA] bg-[#141E3A] focus:outline-none focus:ring-2 focus:ring-[#A29BFE] cursor-pointer"
+            className="min-h-[40px] px-3 py-1.5 rounded-xl glass-strong border border-[var(--color-glass-border)] text-sm text-[var(--color-text-primary)] bg-[var(--color-glass-bg-gradient-mid)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-variant)] cursor-pointer"
           >
             {group.options.map((opt) => (
-              <option key={opt.value} value={opt.value} className="bg-[#141E3A] text-[#F5F6FA]">
+              <option key={opt.value} value={opt.value} className="bg-[var(--color-glass-bg-gradient-mid)] text-[var(--color-text-primary)]">
                 {opt.label}
               </option>
             ))}
@@ -72,7 +72,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     <div
       role="search"
       aria-label="Filter records"
-      className={`p-3 rounded-2xl glass border border-white/20 ${className}`}
+      className={`p-3 rounded-2xl glass border border-[var(--color-glass-border)] ${className}`}
     >
       {/* Live announcement of active filters */}
       <span className="sr-only" aria-live="polite">

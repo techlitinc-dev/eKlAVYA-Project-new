@@ -48,15 +48,15 @@ export const TestQuestionCard: React.FC<TestQuestionCardProps> = ({
   return (
     <GlassCard className={`flex flex-col gap-4 ${className}`}>
       <div className="flex items-center gap-3">
-        <span className="px-2.5 py-1 rounded-lg bg-[#6C5CE7]/24 border border-[#A29BFE] text-xs font-bold text-[#A29BFE]">
+        <span className="px-2.5 py-1 rounded-lg bg-[var(--color-primary)]/24 border border-[var(--color-primary-variant)] text-xs font-bold text-[var(--color-primary-variant)]">
           Q{questionNumber}
         </span>
-        <h2 className="text-lg font-semibold text-[#F5F6FA]">
+        <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">
           Question {questionNumber}
         </h2>
       </div>
 
-      <div className="text-base text-[#F5F6FA] leading-relaxed">
+      <div className="text-base text-[var(--color-text-primary)] leading-relaxed">
         {renderMathText(stem)}
       </div>
 
@@ -85,20 +85,20 @@ export const TestQuestionCard: React.FC<TestQuestionCardProps> = ({
               className={`
                 flex items-center gap-3 min-h-[48px] px-4 py-3 rounded-xl border text-sm
                 transition-all duration-150 cursor-pointer select-none
-                focus:outline-none focus:ring-2 focus:ring-[#A29BFE]
+                focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-variant)]
                 ${
                   isSelected
-                    ? 'bg-[#6C5CE7]/24 border-[#A29BFE] text-[#F5F6FA]'
-                    : 'glass-strong border-white/25 text-[#B8F5F6FA] hover:text-[#F5F6FA] hover:bg-white/20'
+                    ? 'bg-[var(--color-primary)]/24 border-[var(--color-primary-variant)] text-[var(--color-text-primary)]'
+                    : 'glass-strong border-[var(--color-glass-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-glass-surface-strong)]'
                 }
               `}
             >
               {isSelected ? (
-                <CheckCircle2 className="w-5 h-5 text-[#A29BFE] shrink-0" aria-hidden="true" />
+                <CheckCircle2 className="w-5 h-5 text-[var(--color-primary-variant)] shrink-0" aria-hidden="true" />
               ) : (
-                <Circle className="w-5 h-5 text-[#B8F5F6FA] shrink-0" aria-hidden="true" />
+                <Circle className="w-5 h-5 text-[var(--color-text-secondary)] shrink-0" aria-hidden="true" />
               )}
-              <span className="font-semibold text-[#F5F6FA]">{letter}.</span>
+              <span className="font-semibold text-[var(--color-text-primary)]">{letter}.</span>
               <div className="flex-1">{renderMathText(opt)}</div>
             </div>
           );

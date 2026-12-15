@@ -11,6 +11,7 @@ import {
   Inbox,
   Brain,
   CalendarDays,
+  Crown,
 } from 'lucide-react';
 import { FEATURE_NAMES } from '../../lib/featureNames';
 import { SuperadminSecurityNotice } from './SuperadminSecurityNotice';
@@ -24,6 +25,7 @@ interface NavItem {
 const GOVERNANCE_NAV_ITEMS: NavItem[] = [
   { to: '/superadmin/dashboard', label: FEATURE_NAMES.adminDashboard, icon: LayoutDashboard },
   { to: '/superadmin/users', label: FEATURE_NAMES.adminUsers, icon: Users },
+  { to: '/superadmin/subscriptions', label: 'Subscriptions & Plans', icon: Crown },
   { to: '/superadmin/questions', label: FEATURE_NAMES.adminQuestions, icon: BookOpen },
   { to: '/superadmin/content', label: FEATURE_NAMES.adminContent, icon: Layers },
   { to: '/superadmin/assessments', label: FEATURE_NAMES.adminAssessments, icon: ClipboardCheck },
@@ -46,7 +48,7 @@ export const SuperadminPanel: React.FC = () => {
       <SuperadminSecurityNotice />
 
       {/* 2. SuperAdmin Section Navigation Bar */}
-      <div className="p-3 rounded-2xl border border-slate-800 bg-slate-900/70 backdrop-blur-md space-y-3">
+      <div className="p-3 rounded-2xl glass-panel space-y-3">
         {/* Core Governance Tabs */}
         <div>
           <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 mb-1.5">
@@ -65,8 +67,8 @@ export const SuperadminPanel: React.FC = () => {
                   className={({ isActive }) =>
                     `inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
                       isActive
-                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent'
+                        ? 'bg-[var(--color-primary)]/12 text-[var(--color-primary-strong)] border border-[var(--color-primary)]/35 shadow-glow-purple'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-[var(--color-pressed-overlay)] border border-transparent'
                     }`
                   }
                 >
@@ -79,7 +81,7 @@ export const SuperadminPanel: React.FC = () => {
         </div>
 
         {/* Workflow Monitoring Tabs (GAP-025: connected to live endpoints) */}
-        <div className="pt-2 border-t border-slate-800/80">
+        <div className="pt-2 border-t border-[var(--color-glass-border)]">
           <div className="flex items-center justify-between px-3 mb-1.5">
             <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
               Workflow Monitoring (Live)

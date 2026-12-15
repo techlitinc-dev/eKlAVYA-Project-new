@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   BookOpen,
   Filter,
@@ -56,7 +57,10 @@ export const StudentPyqAndNcert: React.FC = () => {
   // Similar Questions & Bookmark State
   const [similarQuestions, setSimilarQuestions] = useState<any[]>([]);
   const [loadingSimilar, setLoadingSimilar] = useState(false);
+  const [similarError, setSimilarError] = useState<string>('');
+  const [entitlements, setEntitlements] = useState<any>(null);
   const [bookmarkMsg, setBookmarkMsg] = useState<string>('');
+  const similarLocked = Boolean(entitlements && !entitlements.ai_similar_questions);
 
   // NCERT Line-by-Line State
   const [ncertSubject, setNcertSubject] = useState<string>('Biology');
@@ -115,6 +119,24 @@ export const StudentPyqAndNcert: React.FC = () => {
       })
       .catch(() => setFilterMeta({ chapters: [], years: [] }));
   }, [examFilter, subjectFilter, studentId]);
+
+  useEffect(() => {
+    if (!studentId) {
+      setEntitlements(null);
+      return;
+    }
+    let cancelled = false;
+    apiFetch('/api/hermes/entitlements')
+      .then((res) => {
+        if (!cancelled) setEntitlements(res);
+      })
+      .catch(() => {
+        if (!cancelled) setEntitlements(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [studentId]);
 
   // Changing any filter returns to page 0; page changes re-fetch.
   useEffect(() => {
@@ -222,6 +244,11 @@ export const StudentPyqAndNcert: React.FC = () => {
 
   const handleGenerateSimilar = async () => {
     if (!selectedQuestion) return;
+    setSimilarError('');
+    if (similarLocked) {
+      setSimilarError("'AI similar-question generation' is a Premium feature. A parent can upgrade from the Parent Portal → Billing tab.");
+      return;
+    }
     setLoadingSimilar(true);
     try {
       const res = await apiFetch(`/api/ai-hub/qa/generate-similar-questions`, {
@@ -235,6 +262,12 @@ export const StudentPyqAndNcert: React.FC = () => {
         }),
       });
       setSimilarQuestions(res?.generatedQuestions || res?.questions || []);
+    } catch (err: any) {
+      setSimilarQuestions([]);
+      setSimilarError(
+        String(err?.message || '').replace(/^HTTP \d+:\s*/, '') ||
+          'Failed to generate similar questions. Please try again.'
+      );
     } finally {
       setLoadingSimilar(false);
     }
@@ -687,14 +720,28 @@ export const StudentPyqAndNcert: React.FC = () => {
                       </div>
 
                       {isWrongAttempt && (
-                        <button
-                          onClick={handleGenerateSimilar}
-                          disabled={loadingSimilar}
-                          className="mt-1 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Sparkles className="w-3.5 h-3.5" />
-                          {loadingSimilar ? 'Generating…' : 'Practice 3 Similar Questions'}
-                        </button>
+                        <div className="space-y-2">
+                          <button
+                            onClick={handleGenerateSimilar}
+                            disabled={loadingSimilar || similarLocked}
+                            className="mt-1 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            {loadingSimilar
+                              ? 'Generating…'
+                              : similarLocked
+                              ? '🔒 Similar Questions (Premium)'
+                              : 'Practice 3 Similar Questions'}
+                          </button>
+                          {(similarLocked || similarError) && (
+                            <div role="alert" className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 space-y-1">
+                              <div>{similarError || 'AI Similar-Question Generation is a Premium feature.'}</div>
+                              <Link to="/student/subscription" className="inline-flex items-center gap-1 font-bold text-purple-300 hover:text-purple-200 underline">
+                                View Subscription &amp; Plans →
+                              </Link>
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
                   )}
@@ -812,7 +859,7 @@ export const StudentPyqAndNcert: React.FC = () => {
       )}
 
       {reportOpen && selectedQuestion && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--color-scrim)] backdrop-blur-sm p-4" role="dialog" aria-modal="true">
           <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4 shadow-2xl">
             <h3 className="text-sm font-bold text-white">Report Question {selectedQuestion.id}</h3>
             {reportMsg ? (

@@ -228,7 +228,7 @@ export const StudyMaterialsPanel: React.FC<StudyMaterialsPanelProps> = ({
 
   if (!data || allUnavailable) {
     return (
-      <div className="text-xs text-[var(--color-text-secondary)] bg-white/5 border border-white/10 rounded-xl px-3 py-3">
+      <div className="text-xs text-[var(--color-text-secondary)] bg-[var(--color-glass-surface)] border border-[var(--color-glass-border)] rounded-xl px-3 py-3">
         Material not available yet for “{topic}”. Check back soon — our content team maps fresh
         resources to scheduled topics every week.
       </div>
@@ -259,7 +259,7 @@ export const StudyMaterialsPanel: React.FC<StudyMaterialsPanelProps> = ({
         <div className="flex items-center gap-3">
           {totalCount > 0 && (
             <div className="flex items-center gap-1.5">
-              <div className="w-24 h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div className="w-24 h-1.5 rounded-full bg-[var(--color-glass-surface-strong)] overflow-hidden">
                 <div
                   className="h-full rounded-full bg-[var(--color-primary)] transition-all"
                   style={{ width: `${Math.min(100, (doneCount / totalCount) * 100)}%` }}
@@ -299,13 +299,13 @@ export const StudyMaterialsPanel: React.FC<StudyMaterialsPanelProps> = ({
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
                 isActive
                   ? 'bg-[var(--color-primary)]/25 text-white border-[var(--color-primary)]/50'
-                  : 'bg-white/5 text-[var(--color-text-secondary)] border-white/10 hover:bg-white/10'
+                  : 'bg-[var(--color-glass-surface)] text-[var(--color-text-secondary)] border-[var(--color-glass-border)] hover:bg-[var(--color-pressed-overlay)]'
               }`}
             >
               {tab.label}
               <span
                 className={`px-1.5 rounded-full text-[9px] font-extrabold ${
-                  isActive ? 'bg-white/20 text-white' : 'bg-white/10 text-[var(--color-text-secondary)]'
+                  isActive ? 'bg-[var(--color-primary)]/20 text-white' : 'bg-[var(--color-glass-surface-strong)] text-[var(--color-text-secondary)]'
                 }`}
               >
                 {count}
@@ -337,7 +337,7 @@ export const StudyMaterialsPanel: React.FC<StudyMaterialsPanelProps> = ({
         activeUnavailable.map((cat) => (
           <div
             key={cat}
-            className="flex items-center gap-2 text-[11px] text-[var(--color-text-secondary)] bg-white/5 border border-dashed border-white/15 rounded-xl px-3 py-3"
+            className="flex items-center gap-2 text-[11px] text-[var(--color-text-secondary)] bg-[var(--color-glass-surface)] border border-dashed border-[var(--color-glass-border)] rounded-xl px-3 py-3"
           >
             <AlertCircle className="w-3.5 h-3.5 text-[var(--color-warning)]" />
             {CATEGORY_META[cat].label} — Material not available yet for this topic.

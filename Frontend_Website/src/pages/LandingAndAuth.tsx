@@ -26,6 +26,8 @@ import {
 import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { isValidEmail, normalizeEmail, EMAIL_ERROR_MESSAGE } from '../lib/validation';
+import { PublicShell } from '../components/PublicShell';
+import { AuthSplitLayout } from '../components/auth/AuthSplitLayout';
 
 export const LandingPage: React.FC = () => {
   const { switchDemoRole } = useAuth();
@@ -58,13 +60,14 @@ export const LandingPage: React.FC = () => {
   };
 
   return (
-    <div className="max-w-6xl mx-auto space-y-10">
+    <PublicShell>
+      <div className="space-y-10">
       {/* Hero Banner */}
-      <div className="relative overflow-hidden rounded-3xl border border-slate-800 bg-gradient-to-br from-slate-900 via-slate-950 to-sky-950/40 p-8 sm:p-12">
+      <div className="relative overflow-hidden rounded-3xl glass-panel p-8 sm:p-12">
         <div className="max-w-3xl space-y-5">
           <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-tight">
             One-to-One Socratic AI Mentorship & CBT Preparation for{' '}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-sky-400 to-emerald-400">
+            <span className="text-gradient-lavender">
               JEE Main, JEE Advanced, NEET & MHT-CET
             </span>
           </h1>
@@ -148,7 +151,7 @@ export const LandingPage: React.FC = () => {
         ].map((stat) => (
           <div
             key={stat.label}
-            className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800/90 text-center"
+            className="p-4 rounded-2xl glass-panel text-center"
           >
             <div className={`text-2xl font-extrabold font-mono ${stat.accent}`}>
               {stat.value}
@@ -160,7 +163,7 @@ export const LandingPage: React.FC = () => {
 
       {/* 3 Role Portals Breakdown */}
       <div className="grid md:grid-cols-3 gap-6">
-        <div className="p-6 rounded-2xl bg-slate-900/70 border border-slate-800 flex flex-col justify-between space-y-4">
+        <div className="p-6 rounded-2xl glass-panel flex flex-col justify-between space-y-4 transition-all duration-200 hover:-translate-y-1 hover:border-[var(--color-primary-variant)]/40">
           <div className="space-y-3">
             <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400">
               <Bot className="w-5 h-5" />
@@ -193,7 +196,7 @@ export const LandingPage: React.FC = () => {
           </Link>
         </div>
 
-        <div className="p-6 rounded-2xl bg-slate-900/70 border border-slate-800 flex flex-col justify-between space-y-4">
+        <div className="p-6 rounded-2xl glass-panel flex flex-col justify-between space-y-4 transition-all duration-200 hover:-translate-y-1 hover:border-[var(--color-primary-variant)]/40">
           <div className="space-y-3">
             <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
               <Users className="w-5 h-5" />
@@ -226,7 +229,7 @@ export const LandingPage: React.FC = () => {
           </Link>
         </div>
 
-        <div className="p-6 rounded-2xl bg-slate-900/70 border border-slate-800 flex flex-col justify-between space-y-4">
+        <div className="p-6 rounded-2xl glass-panel flex flex-col justify-between space-y-4 transition-all duration-200 hover:-translate-y-1 hover:border-[var(--color-primary-variant)]/40">
           <div className="space-y-3">
             <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
               <ShieldCheck className="w-5 h-5" />
@@ -259,7 +262,8 @@ export const LandingPage: React.FC = () => {
           </Link>
         </div>
       </div>
-    </div>
+      </div>
+    </PublicShell>
   );
 };
 
@@ -1077,8 +1081,9 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
           childAge > 19)));
 
   return (
-    <div className="max-w-xl mx-auto py-6">
-      <div className="p-6 sm:p-8 rounded-3xl bg-slate-900/90 border border-slate-800 shadow-2xl space-y-6">
+    <PublicShell>
+      <AuthSplitLayout>
+      <div className="p-6 sm:p-8 rounded-3xl soft-3d-card shadow-2xl space-y-6">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-2xl font-extrabold text-white">
@@ -1094,7 +1099,7 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
         </div>
 
         {/* Mode Selector Tabs (Admin has its own dedicated login page) */}
-        <div className="grid grid-cols-5 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-semibold">
+        <div className="grid grid-cols-5 gap-1 glass-well p-1.5 rounded-2xl text-xs font-semibold">
           {[
             { id: 'student_login', label: 'Student' },
             { id: 'parent_login', label: 'Parent' },
@@ -1113,8 +1118,8 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
                 setShowLoginShortcut(false);
                 setEmailTouched(false);
               }}
-              className={`py-2 rounded-lg transition-all ${
-                mode === t.id ? 'bg-sky-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
+              className={`py-2.5 rounded-xl transition-all cursor-pointer ${
+                mode === t.id ? 'bg-sky-500 text-slate-950 font-bold shadow-glow-purple' : 'text-slate-400 hover:text-white hover:bg-white/70'
               }`}
             >
               {t.label}
@@ -1172,8 +1177,8 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
                   setVerifyTarget(email);
                   setDevCode(null);
                 }}
-                className={`flex-1 py-2 rounded-xl border text-xs font-bold transition-all ${
-                  verifyType === 'email' ? 'bg-sky-500/20 border-sky-500 text-sky-300' : 'bg-slate-950 border-slate-800 text-slate-400'
+                className={`flex-1 py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                  verifyType === 'email' ? 'bg-[var(--color-primary)]/15 border-[var(--color-primary)] text-sky-300 shadow-sm' : 'glass-well border-[var(--color-glass-border)] text-slate-400'
                 }`}
               >
                 Email Code (6-Char)
@@ -1185,8 +1190,8 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
                   setVerifyTarget(phone);
                   setDevCode(null);
                 }}
-                className={`flex-1 py-2 rounded-xl border text-xs font-bold transition-all ${
-                  verifyType === 'phone' ? 'bg-sky-500/20 border-sky-500 text-sky-300' : 'bg-slate-950 border-slate-800 text-slate-400'
+                className={`flex-1 py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                  verifyType === 'phone' ? 'bg-[var(--color-primary)]/15 border-[var(--color-primary)] text-sky-300 shadow-sm' : 'glass-well border-[var(--color-glass-border)] text-slate-400'
                 }`}
               >
                 Phone OTP (6-Digit)
@@ -1237,7 +1242,7 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
                   onChange={(e) => setVerifyCode(e.target.value)}
                   placeholder={verifyType === 'email' ? 'e.g. 2LHYE4' : 'e.g. 693482'}
                   required
-                  className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono tracking-widest text-white"
+                  className="w-full px-4 py-3 rounded-xl glass-well text-base font-mono tracking-[0.35em] text-center font-bold text-white focus:outline-none focus:border-sky-500 focus:ring-2 focus:ring-[var(--color-focus-ring)]"
                 />
               </div>
 
@@ -2026,20 +2031,21 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
         {/* Dedicated administrator entrance — separate from family logins.
             Admin authentication lives on its own page (/superadmin/login)
             with backend-verified SuperAdmin role enforcement. */}
-        <div className="pt-4 border-t border-slate-800/80 flex items-center justify-between gap-3">
+        <div className="pt-4 border-t border-[var(--color-glass-border)] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs text-slate-400">
             <ShieldCheck className="w-4 h-4 text-sky-400" />
             <span>Platform administrator?</span>
           </div>
           <Link
             to="/superadmin/login"
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 text-xs font-bold transition-all"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--color-glass-surface-strong)] hover:bg-[var(--color-primary)]/20 border border-[var(--color-glass-border)] hover:border-[var(--color-primary-variant)] text-[var(--color-primary-variant)] text-xs font-bold transition-all"
           >
             Admin Login
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </div>
       </div>
-    </div>
+      </AuthSplitLayout>
+    </PublicShell>
   );
 };

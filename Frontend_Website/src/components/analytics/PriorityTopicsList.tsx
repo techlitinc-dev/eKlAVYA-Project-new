@@ -44,7 +44,7 @@ export const PriorityTopicsList: React.FC<PriorityTopicsListProps> = ({
         return (
           <span
             data-testid="priority-badge-high"
-            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#D63031]/15 text-[#D63031] border border-[#D63031]/40"
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[var(--color-error)]/15 text-[var(--color-error)] border border-[var(--color-error)]/40"
           >
             <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span>HIGH PRIORITY</span>
@@ -54,7 +54,7 @@ export const PriorityTopicsList: React.FC<PriorityTopicsListProps> = ({
         return (
           <span
             data-testid="priority-badge-medium"
-            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#FDCB6E]/15 text-[#FDCB6E] border border-[#FDCB6E]/40"
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--color-warning)]/15 text-[var(--color-warning)] border border-[var(--color-warning)]/40"
           >
             <Minus className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span>MEDIUM</span>
@@ -64,7 +64,7 @@ export const PriorityTopicsList: React.FC<PriorityTopicsListProps> = ({
         return (
           <span
             data-testid="priority-badge-low"
-            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#00B894]/15 text-[#00B894] border border-[#00B894]/40"
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--color-success)]/15 text-[var(--color-success)] border border-[var(--color-success)]/40"
           >
             <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span>LOW</span>
@@ -72,7 +72,7 @@ export const PriorityTopicsList: React.FC<PriorityTopicsListProps> = ({
         );
       default:
         return (
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-white/10 text-[#F5F6FA]/70">
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-[var(--color-glass-surface-strong)] text-[var(--color-text-primary)]/70">
             {priority}
           </span>
         );
@@ -85,11 +85,11 @@ export const PriorityTopicsList: React.FC<PriorityTopicsListProps> = ({
         data-testid="priority-topics-empty"
         className={`p-6 sm:p-8 text-center flex flex-col items-center justify-center gap-3 ${className}`}
       >
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/[0.03] border border-white/10 text-[#F5F6FA]/40">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--color-glass-surface)] border border-[var(--color-glass-border)] text-[var(--color-text-primary)]/40">
           <Target className="h-6 w-6" aria-hidden="true" />
         </div>
-        <h3 className="text-base font-bold text-[#F5F6FA]">No Critical Priority Topics</h3>
-        <p className="text-xs text-[#F5F6FA]/60 max-w-md">
+        <h3 className="text-base font-bold text-[var(--color-text-primary)]">No Critical Priority Topics</h3>
+        <p className="text-xs text-[var(--color-text-primary)]/60 max-w-md">
           No urgent weak topics require immediate intervention at this time. Continue your current revision schedule.
         </p>
       </GlassCard>
@@ -101,18 +101,18 @@ export const PriorityTopicsList: React.FC<PriorityTopicsListProps> = ({
       {/* Section Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#D63031]/15 border border-[#D63031]/30 text-[#D63031]">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-error)]/15 border border-[var(--color-error)]/30 text-[var(--color-error)]">
             <Flame className="h-4.5 w-4.5" aria-hidden="true" />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-[#F5F6FA] tracking-tight">Priority Topics for Revision</h2>
-            <p className="text-xs text-[#F5F6FA]/60">
+            <h2 className="text-lg font-bold text-[var(--color-text-primary)] tracking-tight">Priority Topics for Revision</h2>
+            <p className="text-xs text-[var(--color-text-primary)]/60">
               Focused intervention plan ranked by impact on overall score
             </p>
           </div>
         </div>
 
-        <span className="text-xs font-medium text-[#F5F6FA]/70">
+        <span className="text-xs font-medium text-[var(--color-text-primary)]/70">
           {sortedTopics.length} focus {sortedTopics.length === 1 ? 'topic' : 'topics'}
         </span>
       </div>
@@ -133,43 +133,43 @@ export const PriorityTopicsList: React.FC<PriorityTopicsListProps> = ({
               {/* Card Header: Subject, Topic, Priority */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="px-2.5 py-0.5 rounded text-[11px] font-semibold bg-white/5 border border-white/10 text-[#A29BFE]">
+                  <span className="px-2.5 py-0.5 rounded text-[11px] font-semibold bg-[var(--color-glass-surface)] border border-[var(--color-glass-border)] text-[var(--color-primary-variant)]">
                     {item.subject}
                   </span>
                   {renderPriorityBadge(item.priority)}
                 </div>
 
-                <h3 className="text-base font-bold text-[#F5F6FA] leading-tight">
+                <h3 className="text-base font-bold text-[var(--color-text-primary)] leading-tight">
                   {item.topic}
                 </h3>
 
                 {item.reason && (
-                  <p className="text-xs text-[#F5F6FA]/70 leading-relaxed">
+                  <p className="text-xs text-[var(--color-text-primary)]/70 leading-relaxed">
                     {item.reason}
                   </p>
                 )}
               </div>
 
               {/* Accuracy Target & Study Hours */}
-              <div className="p-3 rounded-xl bg-white/[0.02] border border-white/5 space-y-2.5">
+              <div className="p-3 rounded-xl bg-[var(--color-glass-surface)] border border-[var(--color-glass-border)] space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
                   <div className="flex items-center gap-1.5">
-                    <Target className="h-3.5 w-3.5 text-[#00CEC9]" aria-hidden="true" />
-                    <span className="text-[#F5F6FA]/70">Target Trajectory</span>
+                    <Target className="h-3.5 w-3.5 text-[var(--color-secondary)]" aria-hidden="true" />
+                    <span className="text-[var(--color-text-primary)]/70">Target Trajectory</span>
                   </div>
                   <div className="flex items-center gap-1.5 font-bold">
-                    <span className="text-[#D63031]">{currentAcc}%</span>
-                    <ArrowRight className="h-3 w-3 text-[#F5F6FA]/40" aria-hidden="true" />
-                    <span className="text-[#00B894]">{targetAcc}%</span>
+                    <span className="text-[var(--color-error)]">{currentAcc}%</span>
+                    <ArrowRight className="h-3 w-3 text-[var(--color-text-primary)]/40" aria-hidden="true" />
+                    <span className="text-[var(--color-success)]">{targetAcc}%</span>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between text-xs pt-1 border-t border-white/5">
-                  <div className="flex items-center gap-1.5 text-[#F5F6FA]/70">
-                    <Clock className="h-3.5 w-3.5 text-[#A29BFE]" aria-hidden="true" />
+                <div className="flex items-center justify-between text-xs pt-1 border-t border-[var(--color-glass-border)]">
+                  <div className="flex items-center gap-1.5 text-[var(--color-text-primary)]/70">
+                    <Clock className="h-3.5 w-3.5 text-[var(--color-primary-variant)]" aria-hidden="true" />
                     <span>Estimated Revision Time</span>
                   </div>
-                  <span className="font-semibold text-[#A29BFE]">
+                  <span className="font-semibold text-[var(--color-primary-variant)]">
                     ≈{item.estimated_hours} hrs
                   </span>
                 </div>
@@ -178,13 +178,13 @@ export const PriorityTopicsList: React.FC<PriorityTopicsListProps> = ({
               {/* Action Items */}
               {actionItems.length > 0 && (
                 <div className="space-y-1.5 pt-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#F5F6FA]/60 block">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-primary)]/60 block">
                     Recommended Action Steps
                   </span>
                   <ul className="space-y-1.5">
                     {actionItems.map((action, aIdx) => (
-                      <li key={aIdx} className="text-xs text-[#F5F6FA]/90 flex items-start gap-2">
-                        <CheckSquare className="h-3.5 w-3.5 text-[#00B894] shrink-0 mt-0.5" aria-hidden="true" />
+                      <li key={aIdx} className="text-xs text-[var(--color-text-primary)]/90 flex items-start gap-2">
+                        <CheckSquare className="h-3.5 w-3.5 text-[var(--color-success)] shrink-0 mt-0.5" aria-hidden="true" />
                         <span>{action}</span>
                       </li>
                     ))}

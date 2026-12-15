@@ -32,7 +32,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({ material, on
                 href={material.source_url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[11px] font-extrabold bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-variant)] hover:text-[#0B1026] transition-all"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[11px] font-extrabold bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-variant)] hover:text-[var(--color-glass-bg-gradient-start)] transition-all"
               >
                 Try opening on YouTube
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -40,7 +40,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({ material, on
             )}
           </div>
         ) : embed ? (
-          <div className="relative w-full rounded-2xl overflow-hidden border border-white/10 bg-black aspect-video">
+          <div className="relative w-full rounded-2xl overflow-hidden border border-[var(--color-glass-border)] bg-[var(--color-glass-surface-strong)] aspect-video">
             <iframe
               src={embed}
               title={material.title}
@@ -50,7 +50,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({ material, on
             />
           </div>
         ) : (
-          <div className="flex flex-col items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-8 text-center">
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-[var(--color-glass-border)] bg-[var(--color-glass-surface)] p-8 text-center">
             <p className="text-xs text-[var(--color-text-secondary)]">
               This video cannot be embedded here, but you can watch it on the publisher's site.
             </p>
@@ -58,7 +58,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({ material, on
               href={material.source_url || '#'}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[11px] font-extrabold bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-variant)] hover:text-[#0B1026] transition-all"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[11px] font-extrabold bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-variant)] hover:text-[var(--color-glass-bg-gradient-start)] transition-all"
             >
               Watch on {material.source_name}
               <ExternalLink className="w-3.5 h-3.5" />

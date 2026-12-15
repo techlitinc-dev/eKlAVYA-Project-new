@@ -62,6 +62,7 @@ logger = logging.getLogger(__name__)
 # Firestore collection
 SUBSCRIPTIONS_COLLECTION = "subscriptions"
 SUBSCRIPTION_HISTORY_SUBCOLLECTION = "history"
+PLAN_OVERRIDES_COLLECTION = "plan_overrides"
 
 
 class SubscriptionServiceError(Exception):
@@ -160,53 +161,54 @@ class SubscriptionService:
             logger.exception("Full traceback:")
             raise SubscriptionServiceError(error_msg)
     
-    def get_all_plans(self) -> List[SubscriptionPlan]:
-        """
-        Get all available subscription plans.
-        
-        Returns:
-            List of all subscription plans
-        
-        Example:
-            >>> plans = service.get_all_plans()
-            >>> for plan in plans:
-            ...     print(f"{plan.name}: ₹{plan.get_price_in_rupees()}")
-        """
-        logger.debug(f"Getting all plans: {len(self.plans)} available")
-        return list(self.plans.values())
-    
+    def _load_plan_overrides(self) -> Dict[str, Dict[str, Any]]:
+        """Read SuperAdmin plan overrides from Firestore (fail-open to base catalog)."""
+        try:
+            db = get_firestore_client()
+            return {
+                doc.id: (doc.to_dict() or {})
+                for doc in db.collection(PLAN_OVERRIDES_COLLECTION).stream()
+            }
+        except Exception as e:
+            logger.warning(f"Plan overrides unavailable; using base catalog: {e}")
+            return {}
+
+    def _with_override(self, plan: SubscriptionPlan, overrides: Dict[str, Dict[str, Any]]) -> SubscriptionPlan:
+        ov = overrides.get(plan.plan_id)
+        if not ov:
+            return plan
+        update: Dict[str, Any] = {}
+        if isinstance(ov.get("price"), int) and ov["price"] >= 0:
+            update["price"] = ov["price"]
+        if ov.get("discount_percentage") is not None:
+            update["discount_percentage"] = int(ov["discount_percentage"])
+        if isinstance(ov.get("is_active"), bool):
+            update["is_active"] = ov["is_active"]
+        return plan.model_copy(update=update) if update else plan
+
+    def get_all_plans(self, include_inactive: bool = False) -> List[SubscriptionPlan]:
+        """Return catalog plans with SuperAdmin overrides applied."""
+        overrides = self._load_plan_overrides()
+        plans = [self._with_override(p, overrides) for p in self.plans.values()]
+        if not include_inactive:
+            plans = [p for p in plans if p.is_active]
+        return plans
+
     def get_plan_by_id(self, plan_id: str) -> SubscriptionPlan:
-        """
-        Get subscription plan by ID.
-        
-        Args:
-            plan_id: Plan identifier
-        
-        Returns:
-            SubscriptionPlan object
-        
-        Raises:
-            PlanNotFoundError: If plan is not found
-        
-        Example:
-            >>> plan = service.get_plan_by_id("premium_monthly")
-            >>> print(f"{plan.name}: {plan.duration_days} days")
-        """
-        logger.debug(f"Getting plan by ID: {plan_id}")
-        
+        """Return a single plan with SuperAdmin overrides applied."""
         if plan_id not in self.plans:
-            error_msg = f"Plan not found: {plan_id}"
-            logger.error(error_msg)
-            raise PlanNotFoundError(error_msg)
-        
-        return self.plans[plan_id]
+            raise PlanNotFoundError(f"Plan not found: {plan_id}")
+        overrides = self._load_plan_overrides()
+        return self._with_override(self.plans[plan_id], overrides)
     
     def activate_subscription(
         self,
         parent_id: str,
         plan_id: str,
         payment_id: str,
-        order_id: str
+        order_id: str,
+        amount_paid: Optional[int] = None,
+        payer_role: Optional[str] = None,
     ) -> SubscriptionDetails:
         """
         Activate a new subscription for a parent.
@@ -244,27 +246,36 @@ class SubscriptionService:
             # Get plan details
             plan = self.get_plan_by_id(plan_id)
 
-            # GAP-052: idempotent activation — replaying verify or a webhook
-            # for an already-activated payment must not extend/duplicate it.
+            # Idempotent activation — check BOTH the current subscription and
+            # its full history so an older replayed payment can never
+            # overwrite a newer plan.
             db = get_firestore_client()
-            existing_doc = db.collection(SUBSCRIPTIONS_COLLECTION).document(parent_id).get()
+            doc_ref = db.collection(SUBSCRIPTIONS_COLLECTION).document(parent_id)
+            history_ref = doc_ref.collection(SUBSCRIPTION_HISTORY_SUBCOLLECTION)
+            existing_doc = doc_ref.get()
             if existing_doc.exists:
                 existing_data = existing_doc.to_dict() or {}
-                if (
-                    existing_data.get("payment_id") == payment_id
-                    and existing_data.get("status") == SubscriptionStatus.ACTIVE.value
-                ):
+                if existing_data.get("payment_id") == payment_id:
                     logger.info(f"Subscription already active for payment {payment_id} — idempotent return")
                     return SubscriptionDetails(**existing_data)
+                if (
+                    existing_data.get("order_id") == order_id
+                    and existing_data.get("status") == SubscriptionStatus.ACTIVE.value
+                ):
+                    if str(existing_data.get("payment_id") or "").startswith("order_") and payment_id.startswith("pay_"):
+                        doc_ref.update({"payment_id": payment_id, "updated_at": datetime.now(timezone.utc)})
+                        history_ref.document(existing_data["subscription_id"]).update({"payment_id": payment_id})
+                        existing_data["payment_id"] = payment_id
+                    return SubscriptionDetails(**existing_data)
+                prior = list(history_ref.where("payment_id", "==", payment_id).limit(1).stream())
+                if prior:
+                    logger.info(f"Historical payment {payment_id} replayed — returning stored record without mutating current plan")
+                    return SubscriptionDetails(**(prior[0].to_dict() or {}))
 
-            # Calculate dates
-            start_date = datetime.utcnow()
+            start_date = datetime.now(timezone.utc)
             end_date = start_date + timedelta(days=plan.duration_days)
-            
-            # Generate subscription ID
-            subscription_id = f"sub_{parent_id}_{int(datetime.utcnow().timestamp())}"
-            
-            # Create subscription details
+            subscription_id = f"sub_{parent_id}_{uuid.uuid4().hex[:12]}"
+
             subscription = SubscriptionDetails(
                 subscription_id=subscription_id,
                 parent_id=parent_id,
@@ -273,30 +284,20 @@ class SubscriptionService:
                 status=SubscriptionStatus.ACTIVE,
                 start_date=start_date,
                 end_date=end_date,
-                auto_renew=False,  # Default to no auto-renew
-                amount_paid=plan.price,
+                auto_renew=False,
+                cancel_at_period_end=False,
+                payer_role=payer_role,
+                amount_paid=amount_paid if amount_paid and amount_paid > 0 else plan.get_discounted_price(),
                 currency=plan.currency,
                 payment_id=payment_id,
                 created_at=start_date,
                 updated_at=start_date
             )
-            
-            # Save to Firestore
-            db = get_firestore_client()
-            
-            # Save current subscription (document ID = parent_id)
-            doc_ref = db.collection(SUBSCRIPTIONS_COLLECTION).document(parent_id)
             subscription_dict = subscription.model_dump(mode='json')
-            doc_ref.set(subscription_dict)
+            subscription_dict["order_id"] = order_id
             
-            # Also save to history subcollection
-            history_ref = (
-                db.collection(SUBSCRIPTIONS_COLLECTION)
-                .document(parent_id)
-                .collection(SUBSCRIPTION_HISTORY_SUBCOLLECTION)
-                .document(subscription_id)
-            )
-            history_ref.set(subscription_dict)
+            doc_ref.set(subscription_dict)
+            history_ref.document(subscription_id).set(subscription_dict)
             
             logger.info(
                 f"Subscription activated successfully: {subscription_id}, "
@@ -401,9 +402,11 @@ class SubscriptionService:
                     plan_name=free_plan.name,
                     plan_id=free_plan.plan_id,
                     days_remaining=365,  # Free plan duration
-                    expires_at=datetime.utcnow() + timedelta(days=365),
+                    expires_at=datetime.now(timezone.utc) + timedelta(days=365),
                     features=free_plan.features,
                     auto_renew=False,
+                    status="free",
+                    cancel_at_period_end=False,
                     amount_paid=None
                 )
             
@@ -441,6 +444,8 @@ class SubscriptionService:
                 expires_at=subscription.end_date,
                 features=features,
                 auto_renew=subscription.auto_renew,
+                status=subscription.status.value,
+                cancel_at_period_end=bool(subscription.cancel_at_period_end),
                 amount_paid=subscription.amount_paid
             )
             
@@ -532,18 +537,19 @@ class SubscriptionService:
                 logger.error(error_msg)
                 raise SubscriptionNotFoundError(error_msg)
             
-            # Update subscription status
-            subscription.status = SubscriptionStatus.CANCELLED
+            # User cancellation stops renewal but preserves access until
+            # end_date (admin revocation is separate and immediate).
+            if subscription.status != SubscriptionStatus.ACTIVE or not subscription.is_active():
+                raise SubscriptionServiceError("No active subscription to cancel")
             subscription.auto_renew = False
-            subscription.updated_at = datetime.utcnow()
-            
-            # Save to Firestore
+            subscription.cancel_at_period_end = True
+            subscription.updated_at = datetime.now(timezone.utc)
+
             db = get_firestore_client()
             doc_ref = db.collection(SUBSCRIPTIONS_COLLECTION).document(parent_id)
-            subscription_dict = subscription.model_dump(mode='json')
             doc_ref.update({
-                'status': SubscriptionStatus.CANCELLED.value,
                 'auto_renew': False,
+                'cancel_at_period_end': True,
                 'updated_at': subscription.updated_at
             })
             

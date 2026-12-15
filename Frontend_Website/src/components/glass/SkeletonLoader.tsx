@@ -23,7 +23,7 @@ export const SkeletonLoader: React.FC<SkeletonLoaderProps> = ({
         before:-translate-x-full
         before:animate-[shimmer_1.5s_infinite]
         before:bg-gradient-to-r
-        before:from-transparent before:via-white/10 before:to-transparent
+        before:from-transparent before:via-[var(--color-primary)]/15 before:to-transparent
         ${rounded} ${className}
       `}
       style={{

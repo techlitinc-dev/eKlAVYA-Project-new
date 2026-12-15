@@ -1073,6 +1073,193 @@ async def execute_user_admin_action(
     raise HTTPException(status_code=400, detail=f"Unsupported action: {request.action}")
 
 
+# ─── Subscription, Plan & Payment Governance ─────────────────────────────────
+
+class PlanUpdateRequest(BaseModel):
+    price_inr: Optional[float] = Field(default=None, ge=0, le=100000)
+    discount_percentage: Optional[int] = Field(default=None, ge=0, le=90)
+    is_active: Optional[bool] = None
+
+
+def _effective_sub_status(sub: Dict[str, Any]) -> str:
+    if not sub or sub.get("plan_id") in (None, "free"):
+        return "free"
+    status_val = str(sub.get("status") or "active").lower()
+    end_raw = sub.get("end_date")
+    if status_val == "active" and end_raw:
+        try:
+            end_dt = datetime.fromisoformat(str(end_raw).replace("Z", "+00:00"))
+            if end_dt.tzinfo is None:
+                end_dt = end_dt.replace(tzinfo=timezone.utc)
+            if end_dt < datetime.now(timezone.utc):
+                return "expired"
+        except ValueError:
+            pass
+    return status_val
+
+
+@router.get("/subscriptions", summary="List all parent & student subscriptions with status filter")
+async def list_subscriptions_admin(
+    status: Optional[str] = Query(default=None, description="active | expired | pending | cancelled | free"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    current_admin: Dict[str, Any] = Depends(get_current_superadmin),
+) -> Dict[str, Any]:
+    from services.subscription_service import SubscriptionService
+
+    db = get_firestore_client()
+    svc = SubscriptionService()
+    parents = {d.id: (d.to_dict() or {}) for d in db.collection("parents").stream()}
+    children = {d.id: (d.to_dict() or {}) for d in db.collection("children").stream()}
+    subs = {d.id: (d.to_dict() or {}) for d in db.collection("subscriptions").stream()}
+
+    rows = []
+    for aid, pdata in parents.items():
+        sub = subs.get(aid, {})
+        rows.append({
+            "account_id": aid,
+            "account_role": "parent",
+            "name": pdata.get("name") or pdata.get("email") or aid,
+            "email": pdata.get("email", ""),
+            "plan_id": sub.get("plan_id", "free"),
+            "plan_name": sub.get("plan_name", "Free Plan"),
+            "status": _effective_sub_status(sub),
+            "stored_status": sub.get("status", "free"),
+            "start_date": sub.get("start_date"),
+            "end_date": sub.get("end_date"),
+            "auto_renew": bool(sub.get("auto_renew", False)),
+            "cancel_at_period_end": bool(sub.get("cancel_at_period_end", False)),
+            "amount_paid": sub.get("amount_paid"),
+            "payment_id": sub.get("payment_id"),
+        })
+    for aid, cdata in children.items():
+        sub = subs.get(aid, {})
+        rows.append({
+            "account_id": aid,
+            "account_role": "student",
+            "name": cdata.get("name") or cdata.get("username") or aid,
+            "email": cdata.get("email", ""),
+            "parent_id": cdata.get("parent_id", ""),
+            "plan_id": sub.get("plan_id", "free"),
+            "plan_name": sub.get("plan_name", "Free Plan"),
+            "status": _effective_sub_status(sub),
+            "stored_status": sub.get("status", "free"),
+            "start_date": sub.get("start_date"),
+            "end_date": sub.get("end_date"),
+            "auto_renew": bool(sub.get("auto_renew", False)),
+            "cancel_at_period_end": bool(sub.get("cancel_at_period_end", False)),
+            "amount_paid": sub.get("amount_paid"),
+            "payment_id": sub.get("payment_id"),
+        })
+
+    counts: Dict[str, int] = {"active": 0, "expired": 0, "pending": 0, "cancelled": 0, "free": 0}
+    for r in rows:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    if status:
+        rows = [r for r in rows if r["status"] == status.lower()]
+    rank = {"active": 0, "pending": 1, "cancelled": 2, "expired": 3, "free": 4}
+    rows.sort(key=lambda r: (rank.get(r["status"], 5), str(r.get("end_date") or "")), reverse=False)
+    page = _page(rows, limit, offset)
+    return {"status": True, "status_counts": counts, "total_accounts": len(parents) + len(children), **page}
+
+
+@router.get("/plans/manage", summary="Get full plan catalog including inactive plans and overrides")
+async def get_plans_admin(current_admin: Dict[str, Any] = Depends(get_current_superadmin)) -> Dict[str, Any]:
+    from services.subscription_service import PLAN_OVERRIDES_COLLECTION, SubscriptionService
+
+    db = get_firestore_client()
+    svc = SubscriptionService()
+    overrides = {d.id: (d.to_dict() or {}) for d in db.collection(PLAN_OVERRIDES_COLLECTION).stream()}
+    plans = [p.model_dump(mode="json") for p in svc.get_all_plans(include_inactive=True)]
+    return {"status": True, "plans": plans, "overrides": overrides}
+
+
+@router.put("/plans/{plan_id}", summary="Update plan pricing, discount, or availability")
+async def update_plan_admin(
+    plan_id: str,
+    request: PlanUpdateRequest,
+    current_admin: Dict[str, Any] = Depends(get_current_superadmin),
+) -> Dict[str, Any]:
+    from services.subscription_service import PLAN_OVERRIDES_COLLECTION, SubscriptionService
+
+    svc = SubscriptionService()
+    if plan_id not in svc.plans:
+        raise HTTPException(status_code=404, detail=f"Unknown plan: {plan_id}")
+    if plan_id == "free":
+        if request.is_active is False:
+            raise HTTPException(status_code=422, detail="The Free plan cannot be deactivated")
+        if request.price_inr is not None and request.price_inr > 0:
+            raise HTTPException(status_code=422, detail="The Free plan must remain free (₹0)")
+    if request.price_inr is None and request.discount_percentage is None and request.is_active is None:
+        raise HTTPException(status_code=422, detail="Provide at least one field to update")
+
+    db = get_firestore_client()
+    update: Dict[str, Any] = {
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_by": _admin_actor(current_admin),
+    }
+    if request.price_inr is not None:
+        update["price"] = int(round(request.price_inr * 100))
+    if request.discount_percentage is not None:
+        update["discount_percentage"] = request.discount_percentage
+    if request.is_active is not None:
+        update["is_active"] = request.is_active
+    db.collection(PLAN_OVERRIDES_COLLECTION).document(plan_id).set(update, merge=True)
+    _log_audit("UPDATE_PLAN", f"Updated plan {plan_id}: {update}", actor=_admin_actor(current_admin))
+    updated = svc.get_plan_by_id(plan_id)
+    return {"status": True, "plan": updated.model_dump(mode="json")}
+
+
+@router.get("/payments/report", summary="Subscription payment totals, status counts & recent transactions")
+async def get_payments_report_admin(
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    current_admin: Dict[str, Any] = Depends(get_current_superadmin),
+) -> Dict[str, Any]:
+    from services.payment_service import TRANSACTIONS_COLLECTION
+
+    db = get_firestore_client()
+    txns = [(d.id, d.to_dict() or {}) for d in db.collection(TRANSACTIONS_COLLECTION).stream()]
+    counts: Dict[str, int] = {"completed": 0, "pending": 0, "failed": 0, "refunded": 0}
+    collected_paise = 0
+    pending_paise = 0
+    for _, t in txns:
+        st = str(t.get("status") or "pending").lower()
+        counts[st] = counts.get(st, 0) + 1
+        amt = int(t.get("amount") or 0)
+        if st == "completed":
+            collected_paise += amt
+        elif st == "pending":
+            pending_paise += amt
+    txns.sort(key=lambda pair: str(pair[1].get("created_at") or ""), reverse=True)
+    recent = [
+        {
+            "transaction_id": tid,
+            "account_id": t.get("parent_id"),
+            "order_id": t.get("order_id"),
+            "payment_id": t.get("payment_id"),
+            "plan_id": t.get("plan_id"),
+            "amount_inr": round(int(t.get("amount") or 0) / 100.0, 2),
+            "currency": t.get("currency", "INR"),
+            "status": t.get("status"),
+            "created_at": str(t.get("created_at") or ""),
+            "completed_at": str(t.get("completed_at") or "") if t.get("completed_at") else None,
+        }
+        for tid, t in txns
+    ]
+    page = _page(recent, limit, offset)
+    return {
+        "status": True,
+        "total_transactions": len(txns),
+        "status_counts": counts,
+        "total_collected_inr": round(collected_paise / 100.0, 2),
+        "total_pending_inr": round(pending_paise / 100.0, 2),
+        "recent_transactions": page["items"],
+        "limit": page["limit"],
+        "offset": page["offset"],
+    }
+
+
 # ─── Live PYQ Question Bank CRUD ─────────────────────────────────────────────
 
 @router.get("/questions", summary="List All PYQ Questions with Full Solutions & Metadata")

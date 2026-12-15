@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Layers,
   BookMarked,
@@ -139,6 +139,26 @@ export const StudentRevisionAndTools: React.FC = () => {
   const predExamCfg = PRED_EXAM_CONFIG[predExam] || PRED_EXAM_CONFIG.jee_main;
   const predScoreInvalid =
     !Number.isFinite(predScore) || predScore < 0 || predScore > predExamCfg.max;
+  const [entitlements, setEntitlements] = useState<any>(null);
+  const rankPredictionLocked = Boolean(entitlements && !entitlements.ai_rank_prediction);
+
+  useEffect(() => {
+    if (!studentId) {
+      setEntitlements(null);
+      return;
+    }
+    let cancelled = false;
+    apiFetch('/api/hermes/entitlements')
+      .then((res) => {
+        if (!cancelled) setEntitlements(res);
+      })
+      .catch(() => {
+        if (!cancelled) setEntitlements(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [studentId]);
 
   // College Cutoffs State
   const [collegeExam, setCollegeExam] = useState<string>('');
@@ -285,7 +305,7 @@ export const StudentRevisionAndTools: React.FC = () => {
         signal: controller.signal,
         body: JSON.stringify({
           title,
-          colorHex: '#6366F1',
+          colorHex: 'var(--color-primary-strong)',
           subjectId: fcSubject.toLowerCase(),
         }),
       });
@@ -328,6 +348,10 @@ export const StudentRevisionAndTools: React.FC = () => {
       );
       return;
     }
+    if (rankPredictionLocked) {
+      setPredError("'AI rank prediction' is a Premium feature. A parent can upgrade from the Parent Portal → Billing tab.");
+      return;
+    }
     setPredLoading(true);
     setPredError(null);
     try {
@@ -344,10 +368,11 @@ export const StudentRevisionAndTools: React.FC = () => {
       setPredResult(res);
     } catch (err: any) {
       setPredResult(null);
+      const cleanMsg = String(err?.message || '').replace(/^HTTP \d+:\s*/, '');
       setPredError(
         err?.message?.includes('422')
           ? `The server rejected the score — check it is within 0–${predExamCfg.max} for ${predExamCfg.label}.`
-          : 'Rank prediction failed. Please check your connection and try again.'
+          : cleanMsg || 'Rank prediction failed. Please try again.'
       );
     } finally {
       setPredLoading(false);
@@ -627,7 +652,7 @@ export const StudentRevisionAndTools: React.FC = () => {
               <div key={nb.notebookId} className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <BookMarked className="w-4 h-4" style={{ color: nb.colorHex || '#6366F1' }} />
+                    <BookMarked className="w-4 h-4" style={{ color: nb.colorHex || 'var(--color-primary-strong)' }} />
                     {nb.title}
                   </h3>
                   <div className="flex items-center gap-3">
@@ -814,12 +839,26 @@ export const StudentRevisionAndTools: React.FC = () => {
               </div>
             </div>
 
+            {rankPredictionLocked && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed space-y-2">
+                <div>
+                  <span className="font-bold text-amber-300">Premium feature:</span> AI Rank Prediction requires the Premium plan — you can view plans here or ask a parent to upgrade.
+                </div>
+                <Link to="/student/subscription" className="inline-flex items-center gap-1 font-bold text-purple-300 hover:text-purple-200 underline">
+                  View Subscription &amp; Plans →
+                </Link>
+              </div>
+            )}
             <button
               type="submit"
-              disabled={predLoading || predScoreInvalid}
+              disabled={predLoading || predScoreInvalid || rankPredictionLocked}
               className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-extrabold cursor-pointer"
             >
-              {predLoading ? 'Predicting…' : 'Predict All-India Rank & Eligible Colleges'}
+              {predLoading
+                ? 'Predicting…'
+                : rankPredictionLocked
+                ? '🔒 Premium Feature — AI Rank Prediction'
+                : 'Predict All-India Rank & Eligible Colleges'}
             </button>
           </form>
 

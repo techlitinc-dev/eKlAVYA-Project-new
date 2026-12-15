@@ -31,8 +31,8 @@ export const ResultCard: React.FC<ResultCardProps> = ({
   return (
     <GlassCard className={`flex flex-col items-center p-6 ${className}`} aria-label={announcement}>
       <div className="w-full flex items-center justify-between mb-6">
-        <h2 className="text-xl font-semibold text-[#F5F6FA]">Test Result</h2>
-        <span className="px-2.5 py-1 rounded-lg bg-[#6C5CE7]/24 border border-[#A29BFE] text-xs font-bold text-[#A29BFE]">
+        <h2 className="text-xl font-semibold text-[var(--color-text-primary)]">Test Result</h2>
+        <span className="px-2.5 py-1 rounded-lg bg-[var(--color-primary)]/24 border border-[var(--color-primary-variant)] text-xs font-bold text-[var(--color-primary-variant)]">
           {examType}
         </span>
       </div>
@@ -40,7 +40,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
       <div className="relative flex items-center justify-center my-4">
         <svg height={radius * 2} width={radius * 2} className="transform -rotate-90">
           <circle
-            stroke="rgba(255, 255, 255, 0.14)"
+            stroke="rgba(124, 58, 237, 0.12)"
             fill="transparent"
             strokeWidth={stroke}
             r={normalizedRadius}
@@ -48,7 +48,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
             cy={radius}
           />
           <circle
-            stroke="#6C5CE7"
+            stroke="var(--color-primary)"
             fill="transparent"
             strokeWidth={stroke}
             strokeDasharray={`${circumference} ${circumference}`}
@@ -62,12 +62,12 @@ export const ResultCard: React.FC<ResultCardProps> = ({
         </svg>
 
         <div className="absolute flex flex-col items-center justify-center text-center">
-          <span className="text-2xl font-bold text-[#F5F6FA]">{pctFormatted}</span>
-          <span className="text-xs text-[#B8F5F6FA]">Accuracy</span>
+          <span className="text-2xl font-bold text-[var(--color-text-primary)]">{pctFormatted}</span>
+          <span className="text-xs text-[var(--color-text-secondary)]">Accuracy</span>
         </div>
       </div>
 
-      <p className="mt-4 text-sm font-medium text-[#B8F5F6FA] text-center">
+      <p className="mt-4 text-sm font-medium text-[var(--color-text-secondary)] text-center">
         Scored {scoreFormatted} of {totalMarksFormatted} ({pctFormatted})
       </p>
     </GlassCard>

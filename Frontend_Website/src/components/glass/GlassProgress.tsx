@@ -18,9 +18,9 @@ export const GlassProgress: React.FC<GlassProgressProps> = ({
   return (
     <div className={`flex flex-col gap-1.5 w-full ${className}`}>
       {label && (
-        <div className="flex justify-between items-center text-xs text-[#B8F5F6FA]">
+        <div className="flex justify-between items-center text-xs text-[var(--color-text-secondary)]">
           <span>{label}</span>
-          {!isIndeterminate && <span className="font-medium text-[#F5F6FA]">{rounded}%</span>}
+          {!isIndeterminate && <span className="font-medium text-[var(--color-text-primary)]">{rounded}%</span>}
         </div>
       )}
 
@@ -30,13 +30,13 @@ export const GlassProgress: React.FC<GlassProgressProps> = ({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-label={label || 'Progress'}
-        className="w-full h-1 rounded-full glass-strong overflow-hidden relative"
+        className="w-full h-1.5 rounded-full glass-well overflow-hidden relative"
       >
         {isIndeterminate ? (
-          <div className="h-full bg-[#00CEC9] rounded-full animate-pulse w-1/3 absolute inset-y-0" />
+          <div className="h-full bg-gradient-to-r from-[var(--color-primary)] to-[var(--color-accent-orchid)] rounded-full animate-pulse w-1/3 absolute inset-y-0" />
         ) : (
           <div
-            className="h-full bg-[#6C5CE7] rounded-full transition-all duration-250 ease-out"
+            className="h-full bg-gradient-to-r from-[var(--color-primary-strong)] to-[var(--color-primary)] rounded-full shadow-glow-purple transition-all duration-250 ease-out"
             style={{ width: `${clamped}%` }}
           />
         )}

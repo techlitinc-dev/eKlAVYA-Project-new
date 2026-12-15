@@ -362,7 +362,13 @@ async def generate_summary(
     resolved_child_id, _ = resolve_child_access(current_user, child_id)
     gating.require(resolved_child_id, "hermes_daily_summary")
     date_str = date or (request.date if request else None) or today_ist()
-    return await service.generate(resolved_child_id, date_str)
+    try:
+        return await service.generate(resolved_child_id, date_str)
+    except AIProviderUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        )
 
 
 @router.get(
@@ -384,8 +390,11 @@ async def get_summary(
     if summary is None:
         try:
             summary = await service.generate(resolved_child_id, date or today_ist())
-        except Exception:
-            pass
+        except AIProviderUnavailableError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            )
     if summary is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

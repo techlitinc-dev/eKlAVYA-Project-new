@@ -1184,7 +1184,7 @@ export const StudentTestsAndCbt: React.FC = () => {
 
         {/* SUBMISSION CONFIRMATION DIALOG MODAL (§7.4) */}
         {showSubmitModal && (
-          <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 bg-[var(--color-scrim)] backdrop-blur-sm flex items-center justify-center p-4">
             <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-md w-full space-y-5 shadow-2xl">
               <div>
                 <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Final Confirmation</span>

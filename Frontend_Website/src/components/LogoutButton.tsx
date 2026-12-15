@@ -78,12 +78,12 @@ export const LogoutButton: React.FC<{ role: UserRole; className?: string }> = ({
 
       {confirming && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--color-scrim)] backdrop-blur-md p-4 animate-fadeIn"
           role="dialog"
           aria-modal="true"
           aria-label="Confirm logout"
         >
-          <div className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4 shadow-2xl">
+          <div className="w-full max-w-sm rounded-3xl glass-strong bg-[var(--color-glass-fallback-solid)]/95 border-[var(--color-glass-border)] p-6 space-y-4 shadow-2xl animate-scaleUp">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 shrink-0">
                 <AlertTriangle className="w-5 h-5" />

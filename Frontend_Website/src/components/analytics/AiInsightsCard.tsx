@@ -60,11 +60,11 @@ export const AiInsightsCard: React.FC<AiInsightsCardProps> = ({
         data-testid="ai-insights-empty"
         className={`p-6 sm:p-8 text-center flex flex-col items-center justify-center gap-3 ${className}`}
       >
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/[0.03] border border-white/10 text-[#F5F6FA]/40">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--color-glass-surface)] border border-[var(--color-glass-border)] text-[var(--color-text-primary)]/40">
           <Brain className="h-6 w-6" aria-hidden="true" />
         </div>
-        <h3 className="text-base font-bold text-[#F5F6FA]">AI Insights Unavailable</h3>
-        <p className="text-xs text-[#F5F6FA]/60 max-w-md">
+        <h3 className="text-base font-bold text-[var(--color-text-primary)]">AI Insights Unavailable</h3>
+        <p className="text-xs text-[var(--color-text-primary)]/60 max-w-md">
           AI insights are currently not available for this assessment.
         </p>
       </GlassCard>
@@ -77,13 +77,13 @@ export const AiInsightsCard: React.FC<AiInsightsCardProps> = ({
       className={`flex flex-col gap-5 p-6 sm:p-8 ${className}`}
     >
       {/* Header */}
-      <div className="flex items-center gap-3 border-b border-white/10 pb-4">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#6C5CE7]/20 border border-[#6C5CE7]/40 text-[#A29BFE]">
+      <div className="flex items-center gap-3 border-b border-[var(--color-glass-border)] pb-4">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-primary)]/20 border border-[var(--color-primary)]/40 text-[var(--color-primary-variant)]">
           <Sparkles className="h-5 w-5" aria-hidden="true" />
         </div>
         <div>
-          <h2 className="text-xl font-bold text-[#F5F6FA] tracking-tight">AI Evaluation & Insights</h2>
-          <p className="text-xs text-[#F5F6FA]/60">
+          <h2 className="text-xl font-bold text-[var(--color-text-primary)] tracking-tight">AI Evaluation & Insights</h2>
+          <p className="text-xs text-[var(--color-text-primary)]/60">
             Automated qualitative diagnostic assessment
           </p>
         </div>
@@ -93,13 +93,13 @@ export const AiInsightsCard: React.FC<AiInsightsCardProps> = ({
       {hasOverall && (
         <div
           data-testid="insights-overall-assessment"
-          className="p-4 rounded-xl bg-[#6C5CE7]/10 border border-[#6C5CE7]/25 space-y-1.5"
+          className="p-4 rounded-xl bg-[var(--color-primary)]/10 border border-[var(--color-primary)]/25 space-y-1.5"
         >
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#A29BFE]">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--color-primary-variant)]">
             <Brain className="h-4 w-4" aria-hidden="true" />
             <span>Overall Diagnostic Assessment</span>
           </div>
-          <p className="text-sm text-[#F5F6FA]/90 leading-relaxed font-normal">
+          <p className="text-sm text-[var(--color-text-primary)]/90 leading-relaxed font-normal">
             {insights?.overall_assessment}
           </p>
         </div>
@@ -109,13 +109,13 @@ export const AiInsightsCard: React.FC<AiInsightsCardProps> = ({
       {hasStrategy && (
         <div
           data-testid="insights-study-strategy"
-          className="p-4 rounded-xl bg-[#00CEC9]/10 border border-[#00CEC9]/25 space-y-1.5"
+          className="p-4 rounded-xl bg-[var(--color-secondary)]/10 border border-[var(--color-secondary)]/25 space-y-1.5"
         >
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#00CEC9]">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--color-secondary)]">
             <Compass className="h-4 w-4" aria-hidden="true" />
             <span>Recommended Study Strategy</span>
           </div>
-          <p className="text-sm text-[#F5F6FA]/90 leading-relaxed font-normal">
+          <p className="text-sm text-[var(--color-text-primary)]/90 leading-relaxed font-normal">
             {insights?.study_strategy}
           </p>
         </div>
@@ -128,9 +128,9 @@ export const AiInsightsCard: React.FC<AiInsightsCardProps> = ({
           {strengths.length > 0 && (
             <div
               data-testid="insights-strengths-section"
-              className="p-4 rounded-xl bg-white/[0.02] border border-white/5 space-y-3"
+              className="p-4 rounded-xl bg-[var(--color-glass-surface)] border border-[var(--color-glass-border)] space-y-3"
             >
-              <div className="flex items-center gap-2 text-xs font-bold text-[#00B894]">
+              <div className="flex items-center gap-2 text-xs font-bold text-[var(--color-success)]">
                 <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                 <span>Observed Strengths</span>
               </div>
@@ -138,17 +138,17 @@ export const AiInsightsCard: React.FC<AiInsightsCardProps> = ({
                 {strengths.map((item, idx) => {
                   const formatted = formatInsightItem(item);
                   return (
-                    <li key={idx} className="text-xs text-[#F5F6FA]/90 flex items-start gap-2">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#00B894] shrink-0 mt-1.5" aria-hidden="true" />
+                    <li key={idx} className="text-xs text-[var(--color-text-primary)]/90 flex items-start gap-2">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-success)] shrink-0 mt-1.5" aria-hidden="true" />
                       <div>
                         {formatted.title && (
-                          <span className="font-semibold text-[#F5F6FA] mr-1.5">
+                          <span className="font-semibold text-[var(--color-text-primary)] mr-1.5">
                             {formatted.title}:
                           </span>
                         )}
                         <span>{formatted.description}</span>
                         {formatted.badge && (
-                          <span className="ml-1.5 px-1.5 py-0.2 rounded text-[10px] bg-white/5 border border-white/10 text-[#F5F6FA]/60">
+                          <span className="ml-1.5 px-1.5 py-0.2 rounded text-[10px] bg-[var(--color-glass-surface)] border border-[var(--color-glass-border)] text-[var(--color-text-primary)]/60">
                             {formatted.badge}
                           </span>
                         )}
@@ -164,9 +164,9 @@ export const AiInsightsCard: React.FC<AiInsightsCardProps> = ({
           {weaknesses.length > 0 && (
             <div
               data-testid="insights-weaknesses-section"
-              className="p-4 rounded-xl bg-white/[0.02] border border-white/5 space-y-3"
+              className="p-4 rounded-xl bg-[var(--color-glass-surface)] border border-[var(--color-glass-border)] space-y-3"
             >
-              <div className="flex items-center gap-2 text-xs font-bold text-[#D63031]">
+              <div className="flex items-center gap-2 text-xs font-bold text-[var(--color-error)]">
                 <AlertCircle className="h-4 w-4" aria-hidden="true" />
                 <span>Areas Needing Intervention</span>
               </div>
@@ -174,17 +174,17 @@ export const AiInsightsCard: React.FC<AiInsightsCardProps> = ({
                 {weaknesses.map((item, idx) => {
                   const formatted = formatInsightItem(item);
                   return (
-                    <li key={idx} className="text-xs text-[#F5F6FA]/90 flex items-start gap-2">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#D63031] shrink-0 mt-1.5" aria-hidden="true" />
+                    <li key={idx} className="text-xs text-[var(--color-text-primary)]/90 flex items-start gap-2">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-error)] shrink-0 mt-1.5" aria-hidden="true" />
                       <div>
                         {formatted.title && (
-                          <span className="font-semibold text-[#F5F6FA] mr-1.5">
+                          <span className="font-semibold text-[var(--color-text-primary)] mr-1.5">
                             {formatted.title}:
                           </span>
                         )}
                         <span>{formatted.description}</span>
                         {formatted.badge && (
-                          <span className="ml-1.5 px-1.5 py-0.2 rounded text-[10px] bg-white/5 border border-white/10 text-[#F5F6FA]/60">
+                          <span className="ml-1.5 px-1.5 py-0.2 rounded text-[10px] bg-[var(--color-glass-surface)] border border-[var(--color-glass-border)] text-[var(--color-text-primary)]/60">
                             {formatted.badge}
                           </span>
                         )}
@@ -202,16 +202,16 @@ export const AiInsightsCard: React.FC<AiInsightsCardProps> = ({
       {patterns.length > 0 && (
         <div
           data-testid="insights-learning-patterns-section"
-          className="p-4 rounded-xl bg-white/[0.02] border border-white/5 space-y-2.5"
+          className="p-4 rounded-xl bg-[var(--color-glass-surface)] border border-[var(--color-glass-border)] space-y-2.5"
         >
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#A29BFE]">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--color-primary-variant)]">
             <Lightbulb className="h-4 w-4" aria-hidden="true" />
             <span>Observed Learning & Test-Taking Patterns</span>
           </div>
           <ul className="space-y-2">
             {patterns.map((pattern, idx) => (
-              <li key={idx} className="text-xs text-[#F5F6FA]/90 flex items-start gap-2">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#A29BFE] shrink-0 mt-1.5" aria-hidden="true" />
+              <li key={idx} className="text-xs text-[var(--color-text-primary)]/90 flex items-start gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-primary-variant)] shrink-0 mt-1.5" aria-hidden="true" />
                 <span>{pattern}</span>
               </li>
             ))}

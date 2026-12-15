@@ -144,6 +144,7 @@ async function main() {
       SEED_ON_STARTUP: 'false',
       DEMO_SEEDING: 'false',
       MOCK_PROVIDERS: 'true',
+      HERMES_MOCK: 'true',
     };
     const be = spawn(
       join(ROOT, 'Backend', 'venv_linux', 'bin', 'python3'),
@@ -153,13 +154,15 @@ async function main() {
     const fe = spawn(
       process.execPath,
       [join(ROOT, 'Frontend_Website', 'node_modules', 'vite', 'bin', 'vite.js'), '--port', String(FE_PORT), '--strictPort'],
-      { cwd: join(ROOT, 'Frontend_Website'), stdio: 'ignore', detached: true }
+      { cwd: join(ROOT, 'Frontend_Website'), env: { ...process.env, BACKEND_URL: BE }, stdio: 'ignore', detached: true }
     );
     servers.push(be, fe);
   }
 
   let chrome;
   let cdp;
+  const uncaughtErrors = [];
+  const rankPredictCalls = [];
   try {
     await Promise.all([waitFor(`${BE}/health`), waitFor(FE)]);
 
@@ -176,6 +179,7 @@ async function main() {
       body: regBody,
     });
     check('isolated parent account registration (API)', reg.status === 201, `HTTP ${reg.status}`);
+    const { parent_id: parentId } = await reg.json();
 
     const dup = await fetch(`${BE}/api/auth/register/parent/email`, {
       method: 'POST',
@@ -196,10 +200,28 @@ async function main() {
     const targets = await (await fetch(`http://localhost:${port}/json`)).json();
     const page = targets.find((t) => t.type === 'page');
     cdp = new Cdp(page.webSocketDebuggerUrl);
+    await cdp.send('Runtime.enable');
+    await cdp.send('Network.enable');
+    cdp.ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.method === 'Runtime.exceptionThrown') {
+        const d = msg.params.exceptionDetails;
+        uncaughtErrors.push(d.exception?.description || d.text || 'unknown exception');
+      }
+      if (msg.method === 'Network.requestWillBeSent' && msg.params.request.url.includes('/api/ai-hub/rank/predict')) {
+        rankPredictCalls.push(msg.params.request.url);
+      }
+    });
 
     // 1. Desktop landing + anonymous route guards
-    await cdp.nav(FE, 5000);
-    check('landing renders portal links', (await cdp.js("document.body.innerText.includes('Parent Login')")) === true);
+    await cdp.nav(FE, 4000);
+    let landingReady = false;
+    for (let i = 0; i < 20; i++) {
+      landingReady = await cdp.js("document.body.innerText.includes('Parent Login')");
+      if (landingReady) break;
+      await sleep(500);
+    }
+    check('landing renders portal links', landingReady === true);
     check('desktop has no horizontal overflow', (await cdp.js('document.documentElement.scrollWidth <= window.innerWidth')) === true);
 
     await cdp.nav(`${FE}/parent/dashboard`, 3500);
@@ -254,6 +276,73 @@ async function main() {
     check('linked child persists after page refresh',
       (await cdp.js(`document.body.innerText.includes(${JSON.stringify(`E2E Child ${stamp}`)})`)) === true);
 
+    // 4b. Parent Briefings: Free plan locked -> SuperAdmin grant_premium -> Premium generate + voice + weekly AI
+    await cdp.nav(`${FE}/parent/reports`, 5000);
+    const clickBtn = (reSrc) => `(() => { const b = [...document.querySelectorAll('button')].find(x => ${reSrc}.test(x.innerText || '')); if (!b) throw new Error('button not found: ${reSrc}'); b.click(); })()`;
+    const btnDisabled = (reSrc) => `(() => { const b = [...document.querySelectorAll('button')].find(x => ${reSrc}.test(x.innerText || '')); return b ? b.disabled : null; })()`;
+    const freeReportsText = await cdp.js('document.body.innerText');
+    check('Free parent sees clarified Premium banner + basic weekly metrics',
+      freeReportsText.includes('Basic weekly metrics below remain available') &&
+      freeReportsText.includes('Weekly Progress Report') &&
+      freeReportsText.includes('AI Weekly Insights (Hermes 7-Day Activity)'));
+    check('Free parent briefing buttons disabled',
+      (await cdp.js(btnDisabled('/Generate Fresh Briefing Now/'))) === true &&
+      (await cdp.js(btnDisabled('/Listen \\(Voice Briefing\\)/'))) === true);
+
+    const adminLogin = await fetch(`${BE}/api/superadmin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
+    });
+    const { token: adminToken } = await adminLogin.json();
+    const grant = await fetch(`${BE}/api/superadmin/users/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ action: 'grant_premium', target_id: parentId }),
+    });
+    check('SuperAdmin grants Premium to isolated parent (API)', grant.status === 200, `HTTP ${grant.status}`);
+
+    await cdp.nav(`${FE}/parent/reports`, 5000);
+    check('Premium parent sees unlocked briefing buttons',
+      (await cdp.js(btnDisabled('/Generate Fresh Briefing Now/'))) === false);
+    await cdp.js(clickBtn('/Generate Fresh Briefing Now/'));
+    let briefingReady = false;
+    let weeklyReady = false;
+    for (let i = 0; i < 30; i++) {
+      await sleep(500);
+      const t = (await cdp.js('document.body.innerText')).toLowerCase();
+      briefingReady = t.includes('recommended parent action:');
+      weeklyReady = t.includes('mentor turns') && t.includes('active days');
+      if (briefingReady && weeklyReady) break;
+    }
+    check('Premium daily briefing + recommended parent action render', briefingReady);
+    check('AI Weekly Insights render for Premium parent', weeklyReady);
+
+    await cdp.js(`(() => {
+      window.__spokenLang = null;
+      window.__speaking = false;
+      class MockUtterance { constructor(text) { this.text = text; this.lang = ''; } }
+      Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: MockUtterance, configurable: true });
+      Object.defineProperty(window, 'speechSynthesis', {
+        configurable: true,
+        value: {
+          speak(u) { window.__spokenLang = u.lang; window.__speaking = true; },
+          cancel() { window.__speaking = false; },
+          getVoices() { return []; },
+        },
+      });
+    })()`);
+    await cdp.js(clickBtn('/Listen \\(Voice Briefing\\)/'));
+    await sleep(400);
+    check('Voice briefing starts with en-IN locale and toggles to Stop Voice',
+      (await cdp.js('window.__spokenLang')) === 'en-IN' &&
+      (await cdp.js(btnDisabled('/Stop Voice/'))) === false);
+    await cdp.js(clickBtn('/Stop Voice/'));
+    await sleep(400);
+    check('Stop Voice cancels speech and restores Listen button',
+      (await cdp.js('window.__speaking')) === false &&
+      (await cdp.js(btnDisabled('/Listen \\(Voice Briefing\\)/'))) === false);
+
     // 5. Logout confirmation clears session and re-protects dashboard
     await cdp.js("[...document.querySelectorAll('button')].find(b => /logout/i.test(b.innerText))?.click()");
     await sleep(400);
@@ -276,6 +365,47 @@ async function main() {
     const studentOnAdmin = await cdp.js('document.body.innerText');
     check('student session denied on SuperAdmin route',
       studentOnAdmin.includes('SuperAdmin Privileges Required') && !studentOnAdmin.includes('LIVE MONITORING ACTIVE'));
+
+    // 6b. AppShell hook-order regression: client-side transition between full
+    // shell and /student/exam/* early return, plus Smart Notebook creation.
+    await cdp.nav(`${FE}/student/revision`, 4500);
+    const clickByText = (txt) => `(() => { const b = [...document.querySelectorAll('button')].find(x => (x.innerText || '').includes(${JSON.stringify(txt)})); if (!b) throw new Error('button not found: ${txt}'); b.click(); })()`;
+    const setInput = (sel, v) => `(() => { const el = document.querySelector(${JSON.stringify(sel)}); const s = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set; s.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('input', { bubbles: true })); })()`;
+    await cdp.js(clickByText('Smart Notebooks'));
+    await sleep(500);
+    await cdp.js(setInput('input[placeholder*="Create custom Smart Notebook"]', `E2E Notebook ${stamp}`));
+    await cdp.js(clickByText('Create Notebook'));
+    await sleep(3000);
+    check('student creates Smart Notebook',
+      (await cdp.js(`document.body.innerText.includes(${JSON.stringify(`E2E Notebook ${stamp}`)})`)) === true);
+    await cdp.js("window.history.pushState({}, '', '/student/exam/e2e_hook_check'); window.dispatchEvent(new PopStateEvent('popstate'))");
+    await sleep(1500);
+    await cdp.js("window.history.pushState({}, '', '/student/revision'); window.dispatchEvent(new PopStateEvent('popstate'))");
+    await sleep(2000);
+    check('AppShell fullscreen exam <-> revision transition has no hook-order error',
+      uncaughtErrors.length === 0 && (await cdp.js("document.body.innerText.includes('Smart Notebooks')")) === true,
+      uncaughtErrors[0]?.slice(0, 140) || '');
+
+    // 6c. Rank Predictor entitlement gate: Free -> locked, zero blind 403s; Premium -> unlocked & 200
+    const adminAction = (action) => fetch(`${BE}/api/superadmin/users/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ action, target_id: parentId }),
+    });
+    await adminAction('revoke_premium');
+    await cdp.nav(`${FE}/student/tools`, 5000);
+    const lockedPredict = await cdp.js(`(() => { const b = [...document.querySelectorAll('button')].find(x => (x.innerText || '').includes('Premium Feature — AI Rank Prediction')); return b ? b.disabled : null; })()`);
+    check('Free student sees locked Rank Predictor and fires zero /rank/predict calls',
+      lockedPredict === true && rankPredictCalls.length === 0);
+
+    await adminAction('grant_premium');
+    await cdp.nav(`${FE}/student/tools`, 5000);
+    await cdp.js(clickByText('Predict All-India Rank & Eligible Colleges'));
+    await sleep(3500);
+    check('Premium student runs Rank Prediction successfully (200, no 403)',
+      (await cdp.js("document.body.innerText.includes('Predicted Percentile')")) === true &&
+      rankPredictCalls.length === 1,
+      `calls=${rankPredictCalls.length}`);
 
     // 7. Mobile 375px viewport — overflow, 44px drawer, Escape
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
@@ -314,6 +444,7 @@ async function main() {
     check('SuperAdmin monitoring shows live banner', adminText.includes('LIVE MONITORING ACTIVE'));
     check('SuperAdmin monitoring shows no blocked notice', !adminText.includes('NOT AVAILABLE YET'));
     await cdp.shot('superadmin_monitoring_live.png');
+    check('zero uncaught browser exceptions across all journeys', uncaughtErrors.length === 0, uncaughtErrors.join(' | ').slice(0, 200));
   } catch (err) {
     if (cdp) {
       try { await cdp.shot('failure_state.png'); } catch {}

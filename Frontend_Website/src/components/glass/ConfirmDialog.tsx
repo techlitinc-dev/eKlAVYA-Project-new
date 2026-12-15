@@ -62,8 +62,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       <div className="flex flex-col gap-4 mt-2">
         {confirmTextRequired && (
           <div>
-            <p className="text-xs text-[#B8F5F6FA] mb-2 select-none">
-              Type <span className="font-mono font-bold text-[#F5F6FA]">{confirmTextRequired}</span> to confirm:
+            <p className="text-xs text-[var(--color-text-secondary)] mb-2 select-none">
+              Type <span className="font-mono font-bold text-[var(--color-text-primary)]">{confirmTextRequired}</span> to confirm:
             </p>
             <GlassTextField
               label="Confirmation Text"
@@ -76,12 +76,12 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
         )}
 
         {requireCheckbox && (
-          <label className="flex items-start gap-2.5 text-xs text-[#B8F5F6FA] cursor-pointer select-none">
+          <label className="flex items-start gap-2.5 text-xs text-[var(--color-text-secondary)] cursor-pointer select-none">
             <input
               type="checkbox"
               checked={isChecked}
               onChange={(e) => setIsChecked(e.target.checked)}
-              className="mt-0.5 w-4 h-4 rounded border-white/25 bg-white/10 text-[#6C5CE7] focus:ring-2 focus:ring-[#A29BFE] cursor-pointer"
+              className="mt-0.5 w-4 h-4 rounded border-[var(--color-glass-border)] bg-[var(--color-glass-surface-strong)] text-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary-variant)] cursor-pointer"
             />
             <span>{checkboxLabel}</span>
           </label>

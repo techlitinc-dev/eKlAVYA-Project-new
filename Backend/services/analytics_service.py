@@ -922,7 +922,7 @@ class AnalyticsService:
             try:
                 analytics_query = (
                     self.db.collection(self.analytics_collection)
-                    .where(filter=FieldFilter("overview.student_id", "==", student_id))
+                    .where("overview.student_id", "==", student_id)
                     .limit(limit)
                 )
                 analytics_docs = analytics_query.stream()

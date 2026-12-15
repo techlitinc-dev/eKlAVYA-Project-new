@@ -97,24 +97,24 @@ export const DesignSystemPreview: React.FC = () => {
   ];
 
   return (
-    <div className="glass-page-bg text-[#F5F6FA] min-h-screen py-10 px-4 sm:px-8 max-w-7xl mx-auto">
+    <div className="glass-page-bg text-[var(--color-text-primary)] min-h-screen py-10 px-4 sm:px-8 max-w-7xl mx-auto">
       {/* Header Banner */}
       <header className="mb-10 flex flex-col gap-3">
         <div className="flex items-center gap-3">
-          <span className="p-2.5 rounded-xl bg-[#6C5CE7]/24 border border-[#A29BFE] text-[#A29BFE]">
+          <span className="p-2.5 rounded-xl bg-[var(--color-primary)]/24 border border-[var(--color-primary-variant)] text-[var(--color-primary-variant)]">
             <Sparkles className="w-6 h-6" aria-hidden="true" />
           </span>
           <div>
-            <h1 className="text-3xl font-bold tracking-tight text-[#F5F6FA]">
+            <h1 className="text-3xl font-bold tracking-tight text-[var(--color-text-primary)]">
               Superadmin Design System
             </h1>
-            <p className="text-sm text-[#B8F5F6FA]">
+            <p className="text-sm text-[var(--color-text-secondary)]">
               Glassmorphism 2.0 component catalog &amp; visual token verification
             </p>
           </div>
         </div>
 
-        <div className="p-3 rounded-xl glass-strong border border-[#A29BFE]/50 text-xs text-[#A29BFE]">
+        <div className="p-3 rounded-xl glass-strong border border-[var(--color-primary-variant)]/50 text-xs text-[var(--color-primary-variant)]">
           DEVELOPMENT ONLY: Visual state fixtures displayed here are for token and component verification. They are strictly excluded from production domain data.
         </div>
       </header>
@@ -122,28 +122,28 @@ export const DesignSystemPreview: React.FC = () => {
       <div className="flex flex-col gap-12">
         {/* 1. Surfaces */}
         <section aria-labelledby="sec-surfaces">
-          <h2 id="sec-surfaces" className="text-xl font-semibold text-[#A29BFE] mb-4">
+          <h2 id="sec-surfaces" className="text-xl font-semibold text-[var(--color-primary-variant)] mb-4">
             1. Glass Surfaces
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <GlassCard>
-              <h3 className="font-semibold text-[#F5F6FA] mb-1">Default GlassCard</h3>
-              <p className="text-xs text-[#B8F5F6FA]">
-                White 8% translucent with backdrop blur, 1px highlight, and border.
+              <h3 className="font-semibold text-[var(--color-text-primary)] mb-1">Default GlassCard</h3>
+              <p className="text-xs text-[var(--color-text-secondary)]">
+                Frosted white glass (58% white, 16px blur) with soft lavender border and purple shadow.
               </p>
             </GlassCard>
 
             <GlassCard strong>
-              <h3 className="font-semibold text-[#F5F6FA] mb-1">Strong GlassCard</h3>
-              <p className="text-xs text-[#B8F5F6FA]">
-                White 14% translucent for inputs, chips, and elevated surfaces.
+              <h3 className="font-semibold text-[var(--color-text-primary)] mb-1">Strong GlassCard</h3>
+              <p className="text-xs text-[var(--color-text-secondary)]">
+                Elevated frosted white glass (80% white, 24px blur) for modals, chips, and menus.
               </p>
             </GlassCard>
 
             <GlassCard fallback>
-              <h3 className="font-semibold text-[#F5F6FA] mb-1">Fallback GlassCard</h3>
-              <p className="text-xs text-[#B8F5F6FA]">
-                Opaque solid #1B2547 for environments without backdrop-filter support.
+              <h3 className="font-semibold text-[var(--color-text-primary)] mb-1">Fallback GlassCard</h3>
+              <p className="text-xs text-[var(--color-text-secondary)]">
+                Opaque solid var(--color-glass-fallback-solid) for environments without backdrop-filter support.
               </p>
             </GlassCard>
           </div>
@@ -151,7 +151,7 @@ export const DesignSystemPreview: React.FC = () => {
 
         {/* 2. Buttons */}
         <section aria-labelledby="sec-buttons">
-          <h2 id="sec-buttons" className="text-xl font-semibold text-[#A29BFE] mb-4">
+          <h2 id="sec-buttons" className="text-xl font-semibold text-[var(--color-primary-variant)] mb-4">
             2. Buttons &amp; Icon Buttons
           </h2>
           <div className="flex flex-wrap items-center gap-3">
@@ -171,7 +171,7 @@ export const DesignSystemPreview: React.FC = () => {
 
         {/* 3. Status Pills */}
         <section aria-labelledby="sec-status">
-          <h2 id="sec-status" className="text-xl font-semibold text-[#A29BFE] mb-4">
+          <h2 id="sec-status" className="text-xl font-semibold text-[var(--color-primary-variant)] mb-4">
             3. Status Pills (Mandatory Icon + Text)
           </h2>
           <div className="flex flex-wrap items-center gap-3">
@@ -186,7 +186,7 @@ export const DesignSystemPreview: React.FC = () => {
 
         {/* 4. Chips */}
         <section aria-labelledby="sec-chips">
-          <h2 id="sec-chips" className="text-xl font-semibold text-[#A29BFE] mb-4">
+          <h2 id="sec-chips" className="text-xl font-semibold text-[var(--color-primary-variant)] mb-4">
             4. Chips &amp; Filter Chips
           </h2>
           <div className="flex flex-wrap items-center gap-3">
@@ -207,7 +207,7 @@ export const DesignSystemPreview: React.FC = () => {
 
         {/* 5. Inputs */}
         <section aria-labelledby="sec-inputs">
-          <h2 id="sec-inputs" className="text-xl font-semibold text-[#A29BFE] mb-4">
+          <h2 id="sec-inputs" className="text-xl font-semibold text-[var(--color-primary-variant)] mb-4">
             5. Text Fields
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -232,7 +232,7 @@ export const DesignSystemPreview: React.FC = () => {
 
         {/* 6. Dialogs & Sheets */}
         <section aria-labelledby="sec-dialogs">
-          <h2 id="sec-dialogs" className="text-xl font-semibold text-[#A29BFE] mb-4">
+          <h2 id="sec-dialogs" className="text-xl font-semibold text-[var(--color-primary-variant)] mb-4">
             6. Dialogs &amp; Bottom Sheets
           </h2>
           <div className="flex flex-wrap items-center gap-3">
@@ -268,7 +268,7 @@ export const DesignSystemPreview: React.FC = () => {
             onClose={() => setIsSheetOpen(false)}
             title="Session Instructions"
           >
-            <p className="text-sm text-[#B8F5F6FA] leading-relaxed py-2">
+            <p className="text-sm text-[var(--color-text-secondary)] leading-relaxed py-2">
               All questions have equal weighting. Marking scheme applies: +4 for correct, -1 for incorrect. Review answers before final submission.
             </p>
           </GlassBottomSheet>
@@ -287,7 +287,7 @@ export const DesignSystemPreview: React.FC = () => {
 
         {/* 7. Progress */}
         <section aria-labelledby="sec-progress">
-          <h2 id="sec-progress" className="text-xl font-semibold text-[#A29BFE] mb-4">
+          <h2 id="sec-progress" className="text-xl font-semibold text-[var(--color-primary-variant)] mb-4">
             7. Progress Bars
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
@@ -298,7 +298,7 @@ export const DesignSystemPreview: React.FC = () => {
 
         {/* 8. Feature Cards */}
         <section aria-labelledby="sec-feature-cards">
-          <h2 id="sec-feature-cards" className="text-xl font-semibold text-[#A29BFE] mb-4">
+          <h2 id="sec-feature-cards" className="text-xl font-semibold text-[var(--color-primary-variant)] mb-4">
             8. Endpoint-Backed Feature Cards
           </h2>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -351,7 +351,7 @@ export const DesignSystemPreview: React.FC = () => {
 
         {/* 9. Data Table & Filter Bar */}
         <section aria-labelledby="sec-data-table">
-          <h2 id="sec-data-table" className="text-xl font-semibold text-[#A29BFE] mb-4">
+          <h2 id="sec-data-table" className="text-xl font-semibold text-[var(--color-primary-variant)] mb-4">
             9. Superadmin DataTable &amp; FilterBar
           </h2>
           <div className="flex flex-col gap-4">
@@ -365,7 +365,7 @@ export const DesignSystemPreview: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setTableLoading(!tableLoading)}
-                className="px-2.5 py-1 rounded-lg glass-strong text-[#B8F5F6FA] hover:text-[#F5F6FA] cursor-pointer"
+                className="px-2.5 py-1 rounded-lg glass-strong text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] cursor-pointer"
               >
                 Toggle Loading State ({tableLoading ? 'ON' : 'OFF'})
               </button>
@@ -396,12 +396,12 @@ export const DesignSystemPreview: React.FC = () => {
 
         {/* 10. States & Skeletons */}
         <section aria-labelledby="sec-states">
-          <h2 id="sec-states" className="text-xl font-semibold text-[#A29BFE] mb-4">
+          <h2 id="sec-states" className="text-xl font-semibold text-[var(--color-primary-variant)] mb-4">
             10. Loading, Empty, Error, &amp; Permission States
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <GlassCard>
-              <h3 className="text-sm font-semibold text-[#A29BFE] mb-4">Skeleton Loaders</h3>
+              <h3 className="text-sm font-semibold text-[var(--color-primary-variant)] mb-4">Skeleton Loaders</h3>
               <div className="flex flex-col gap-3">
                 <SkeletonLoader height={28} width="60%" />
                 <SkeletonLoader height={18} width="90%" />

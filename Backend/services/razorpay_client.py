@@ -466,6 +466,18 @@ class RazorpayClient:
             logger.exception("Full traceback:")
             raise RazorpayOrderError(error_msg)
     
+    def fetch_order_payments(self, order_id: str) -> List[Dict[str, Any]]:
+        """Fetch all payment attempts for an order so reconcile can verify capture."""
+        if not order_id or not order_id.strip():
+            raise ValueError("order_id cannot be empty")
+        try:
+            resp = self.client.order.payments(order_id)
+            items = resp.get("items", []) if isinstance(resp, dict) else []
+            return [p for p in items if isinstance(p, dict)]
+        except Exception as e:
+            logger.error(f"Error fetching payments for order {order_id}: {e}")
+            raise RazorpayOrderError(f"Unable to fetch order payments: {e}")
+
     @staticmethod
     def generate_receipt_id() -> str:
         """

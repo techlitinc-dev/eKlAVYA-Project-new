@@ -25,34 +25,34 @@ export const AnalysisCard: React.FC<AnalysisCardProps> = ({
     switch (priority.toUpperCase()) {
       case 'HIGH':
         return {
-          icon: <AlertCircle className="w-3 h-3 text-[#D63031]" aria-hidden="true" />,
-          bg: 'bg-[#D63031]/12',
-          border: 'border-[#D63031]',
-          text: 'text-[#D63031]',
+          icon: <AlertCircle className="w-3 h-3 text-[var(--color-error)]" aria-hidden="true" />,
+          bg: 'bg-[var(--color-error)]/12',
+          border: 'border-[var(--color-error)]',
+          text: 'text-[var(--color-error)]',
           label: 'HIGH',
         };
       case 'MEDIUM':
         return {
-          icon: <Minus className="w-3 h-3 text-[#FDCB6E]" aria-hidden="true" />,
-          bg: 'bg-[#FDCB6E]/12',
-          border: 'border-[#FDCB6E]',
-          text: 'text-[#FDCB6E]',
+          icon: <Minus className="w-3 h-3 text-[var(--color-warning)]" aria-hidden="true" />,
+          bg: 'bg-[var(--color-warning)]/12',
+          border: 'border-[var(--color-warning)]',
+          text: 'text-[var(--color-warning)]',
           label: 'MEDIUM',
         };
       case 'LOW':
         return {
-          icon: <ArrowDown className="w-3 h-3 text-[#00B894]" aria-hidden="true" />,
-          bg: 'bg-[#00B894]/12',
-          border: 'border-[#00B894]',
-          text: 'text-[#00B894]',
+          icon: <ArrowDown className="w-3 h-3 text-[var(--color-success)]" aria-hidden="true" />,
+          bg: 'bg-[var(--color-success)]/12',
+          border: 'border-[var(--color-success)]',
+          text: 'text-[var(--color-success)]',
           label: 'LOW',
         };
       default:
         return {
           icon: null,
-          bg: 'bg-[#A29BFE]/12',
-          border: 'border-[#A29BFE]',
-          text: 'text-[#A29BFE]',
+          bg: 'bg-[var(--color-primary-variant)]/12',
+          border: 'border-[var(--color-primary-variant)]',
+          text: 'text-[var(--color-primary-variant)]',
           label: priority,
         };
     }
@@ -61,18 +61,18 @@ export const AnalysisCard: React.FC<AnalysisCardProps> = ({
   return (
     <GlassCard className={`flex flex-col gap-4 ${className}`}>
       <div className="flex items-center gap-2.5">
-        <BarChart3 className="w-5 h-5 text-[#A29BFE]" aria-hidden="true" />
-        <h2 className="text-xl font-semibold text-[#F5F6FA]">{title}</h2>
+        <BarChart3 className="w-5 h-5 text-[var(--color-primary-variant)]" aria-hidden="true" />
+        <h2 className="text-xl font-semibold text-[var(--color-text-primary)]">{title}</h2>
       </div>
 
-      <div className="flex flex-col gap-4 divide-y divide-white/10 mt-1">
+      <div className="flex flex-col gap-4 divide-y divide-[var(--color-glass-border)] mt-1">
         {rows.map((row, idx) => {
           const badge = getPriorityBadge(row.priority);
 
           return (
             <div key={idx} className={idx > 0 ? 'pt-4' : ''}>
               <div className="flex items-center justify-between gap-3 mb-2">
-                <span className="text-sm font-medium text-[#F5F6FA] truncate">
+                <span className="text-sm font-medium text-[var(--color-text-primary)] truncate">
                   {row.topic}
                 </span>
 

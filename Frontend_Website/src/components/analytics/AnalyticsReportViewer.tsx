@@ -30,10 +30,10 @@ export const AnalyticsReportViewer: React.FC<AnalyticsReportViewerProps> = ({
 }) => {
   if (!report || !report.overview) {
     return (
-      <div className="p-8 text-center text-[#F5F6FA]/70" data-testid="report-viewer-empty">
-        <FileText className="h-10 w-10 text-[#F5F6FA]/40 mx-auto mb-2" aria-hidden="true" />
-        <p className="text-base font-semibold text-[#F5F6FA]">No Analytics Report Data Available</p>
-        <p className="text-xs text-[#F5F6FA]/50 mt-1">
+      <div className="p-8 text-center text-[var(--color-text-primary)]/70" data-testid="report-viewer-empty">
+        <FileText className="h-10 w-10 text-[var(--color-text-primary)]/40 mx-auto mb-2" aria-hidden="true" />
+        <p className="text-base font-semibold text-[var(--color-text-primary)]">No Analytics Report Data Available</p>
+        <p className="text-xs text-[var(--color-text-primary)]/50 mt-1">
           The requested diagnostic report could not be found or has not been generated yet.
         </p>
       </div>
@@ -51,7 +51,7 @@ export const AnalyticsReportViewer: React.FC<AnalyticsReportViewerProps> = ({
       aria-label={`Analytics Report for ${examType}`}
     >
       {/* Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--color-glass-border)] pb-4">
         <div className="flex items-center gap-3">
           {onBack && (
             <GlassButton
@@ -65,13 +65,13 @@ export const AnalyticsReportViewer: React.FC<AnalyticsReportViewerProps> = ({
           )}
 
           <div>
-            <h1 className="text-2xl font-extrabold text-[#F5F6FA] tracking-tight">
+            <h1 className="text-2xl font-extrabold text-[var(--color-text-primary)] tracking-tight">
               Diagnostic Test Analysis
             </h1>
-            <p className="text-xs text-[#F5F6FA]/60">
-              Exam: <strong className="text-[#A29BFE]">{examType}</strong>
+            <p className="text-xs text-[var(--color-text-primary)]/60">
+              Exam: <strong className="text-[var(--color-primary-variant)]">{examType}</strong>
               {report.analytics_id && (
-                <span className="ml-2 font-mono text-[11px] text-[#F5F6FA]/40">
+                <span className="ml-2 font-mono text-[11px] text-[var(--color-text-primary)]/40">
                   ID: {report.analytics_id}
                 </span>
               )}
@@ -81,8 +81,8 @@ export const AnalyticsReportViewer: React.FC<AnalyticsReportViewerProps> = ({
 
         <div className="flex items-center gap-3">
           {isParentView ? (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#A29BFE]/15 border border-[#A29BFE]/40 text-[#A29BFE]">
-              <ShieldCheck className="h-4 w-4 text-[#A29BFE]" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--color-primary-variant)]/15 border border-[var(--color-primary-variant)]/40 text-[var(--color-primary-variant)]">
+              <ShieldCheck className="h-4 w-4 text-[var(--color-primary-variant)]" aria-hidden="true" />
               <span>Parent Portal View</span>
             </span>
           ) : (

@@ -63,7 +63,7 @@ export const GlassDialog: React.FC<GlassDialogProps> = ({
   return (
     <div
       role="presentation"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-[4px] animate-fadeIn"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--color-scrim)] backdrop-blur-md animate-fadeIn"
       onClick={(e) => {
         if (e.target === e.currentTarget && !preventScrimClose && onCancel) {
           onCancel();
@@ -76,14 +76,14 @@ export const GlassDialog: React.FC<GlassDialogProps> = ({
         aria-modal="true"
         aria-labelledby="dialog-title"
         aria-describedby={description ? 'dialog-description' : undefined}
-        className="w-full max-w-lg p-6 rounded-2xl glass-strong border border-white/25 shadow-2xl animate-scaleUp"
+        className="w-full max-w-lg p-6 rounded-3xl glass-strong border-[var(--color-glass-border)] bg-[var(--color-glass-fallback-solid)]/90 shadow-2xl animate-scaleUp"
       >
-        <h2 id="dialog-title" className="text-xl font-semibold text-[#F5F6FA]">
+        <h2 id="dialog-title" className="text-xl font-semibold text-[var(--color-text-primary)]">
           {title}
         </h2>
 
         {description && (
-          <p id="dialog-description" className="mt-2 text-sm text-[#B8F5F6FA]">
+          <p id="dialog-description" className="mt-2 text-sm text-[var(--color-text-secondary)]">
             {description}
           </p>
         )}

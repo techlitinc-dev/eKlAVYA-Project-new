@@ -45,7 +45,7 @@ export const GlassBottomSheet: React.FC<GlassBottomSheetProps> = ({
   return (
     <div
       role="presentation"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[4px] animate-fadeIn"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--color-scrim)] backdrop-blur-md animate-fadeIn"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -56,7 +56,7 @@ export const GlassBottomSheet: React.FC<GlassBottomSheetProps> = ({
         aria-modal="true"
         aria-labelledby={title ? 'sheet-title' : undefined}
         tabIndex={-1}
-        className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-t-3xl p-6 glass-strong border-t border-x border-white/25 shadow-2xl flex flex-col focus:outline-none"
+        className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-t-3xl p-6 glass-strong border-t border-x border-[var(--color-glass-border)] bg-[var(--color-glass-fallback-solid)]/92 shadow-2xl flex flex-col focus:outline-none"
       >
         {showDragHandle && (
           <div className="flex justify-center -mt-2 mb-4">
@@ -66,7 +66,7 @@ export const GlassBottomSheet: React.FC<GlassBottomSheetProps> = ({
 
         <div className="flex items-center justify-between mb-4">
           {title ? (
-            <h2 id="sheet-title" className="text-xl font-semibold text-[#F5F6FA]">
+            <h2 id="sheet-title" className="text-xl font-semibold text-[var(--color-text-primary)]">
               {title}
             </h2>
           ) : (
@@ -77,7 +77,7 @@ export const GlassBottomSheet: React.FC<GlassBottomSheetProps> = ({
             type="button"
             aria-label="Close sheet"
             onClick={onClose}
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[#B8F5F6FA] hover:text-[#F5F6FA] hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[#A29BFE] cursor-pointer"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-pressed-overlay)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-variant)] cursor-pointer"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>

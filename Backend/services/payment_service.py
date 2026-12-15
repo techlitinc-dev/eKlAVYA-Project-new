@@ -152,7 +152,8 @@ class PaymentService:
     def create_payment_order(
         self,
         parent_id: str,
-        plan_id: str
+        plan_id: str,
+        payer_role: str = "parent",
     ) -> OrderResponse:
         """
         Create a Razorpay payment order for a subscription plan.
@@ -184,23 +185,20 @@ class PaymentService:
         )
         
         try:
-            # Step 1: Validate parent exists
-            if not self._validate_parent_exists(parent_id):
-                error_msg = f"Parent not found: {parent_id}"
-                logger.error(error_msg)
-                raise ParentNotFoundError(error_msg)
-            
-            # Step 2: Get plan details
+            if plan_id == "free":
+                raise ValueError("The Free plan does not require a payment order")
+            if not self._validate_account_exists(parent_id, payer_role):
+                raise ValueError(f"{payer_role.title()} account not found: {parent_id}")
+
             plan = self.subscription_service.get_plan_by_id(plan_id)
-            
-            # Step 3: Validate plan is active
+
             if not plan.is_active:
-                error_msg = f"Plan is not active: {plan_id}"
-                logger.error(error_msg)
-                raise PaymentServiceError(error_msg)
-            
+                raise ValueError(f"Plan is currently unavailable: {plan_id}")
+
             # Step 4: Get final price (with discount if applicable)
             amount = plan.get_discounted_price() if plan.discount_percentage else plan.price
+            if amount <= 0:
+                raise ValueError(f"Plan {plan_id} is not purchasable online")
             
             # Step 5: Generate unique receipt ID
             receipt_id = self.razorpay_client.generate_receipt_id()
@@ -208,8 +206,10 @@ class PaymentService:
             # Step 6: Create Razorpay order with metadata
             order_notes = {
                 "parent_id": parent_id,
+                "account_id": parent_id,
+                "payer_role": payer_role,
                 "plan_id": plan_id,
-                "plan_name": plan.name
+                "plan_name": plan.name,
             }
             
             razorpay_order = self.razorpay_client.create_order(
@@ -261,6 +261,8 @@ class PaymentService:
             error_msg = f"Razorpay order creation failed: {e}"
             logger.error(error_msg)
             raise PaymentServiceError(error_msg)
+        except ValueError:
+            raise
         except Exception as e:
             error_msg = f"Failed to create payment order: {e}"
             logger.error(error_msg)
@@ -366,6 +368,11 @@ class PaymentService:
             if str(payment.get("currency", "")).upper() != str(order.get("currency", "")).upper():
                 raise PaymentServiceError("Payment currency does not match the order")
 
+            plan = self.subscription_service.get_plan_by_id(plan_id)
+            expected_amount = plan.get_discounted_price() if plan.discount_percentage else plan.price
+            if int(order.get("amount", -1)) != int(expected_amount):
+                raise PaymentServiceError("Order amount does not match the plan price")
+
             logger.info(
                 f"Order details retrieved: parent_id={parent_id}, plan_id={plan_id}"
             )
@@ -375,7 +382,9 @@ class PaymentService:
                 parent_id=parent_id,
                 plan_id=plan_id,
                 payment_id=payment_id,
-                order_id=order_id
+                order_id=order_id,
+                amount_paid=int(order["amount"]),
+                payer_role=notes.get("payer_role", "parent"),
             )
             
             logger.info(
@@ -531,7 +540,7 @@ class PaymentService:
             # indexes in real Firestore); recency sorting client-side.
             docs = sorted(
                 db.collection(TRANSACTIONS_COLLECTION)
-                .where(filter=firestore.FieldFilter("parent_id", "==", parent_id))
+                .where("parent_id", "==", parent_id)
                 .stream(),
                 key=lambda d: str((d.to_dict() or {}).get("created_at") or ""),
                 reverse=True,
@@ -601,6 +610,16 @@ class PaymentService:
             logger.error(f"Failed to handle payment failure: {e}")
             # Don't raise - this is a background operation
     
+    def _validate_account_exists(self, account_id: str, role: str = "parent") -> bool:
+        if role == "parent":
+            return self._validate_parent_exists(account_id)
+        try:
+            db = get_firestore_client()
+            return db.collection("children").document(str(account_id)).get().exists
+        except Exception as e:
+            logger.error(f"Error validating student existence: {e}")
+            return False
+
     def _validate_parent_exists(self, parent_id: str) -> bool:
         """
         Validate that parent exists in Firestore.
@@ -654,7 +673,7 @@ class PaymentService:
             # Query for transaction by order_id
             query = (
                 db.collection(TRANSACTIONS_COLLECTION)
-                .where(filter=firestore.FieldFilter("order_id", "==", order_id))
+                .where("order_id", "==", order_id)
                 .limit(1)
             )
             

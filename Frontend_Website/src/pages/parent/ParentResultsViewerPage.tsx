@@ -197,9 +197,9 @@ export const ParentResultsViewerPage: React.FC = () => {
             />
           </div>
           <GlassCard className="p-12 text-center space-y-4">
-            <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#A29BFE] mx-auto" />
-            <p className="text-sm font-semibold text-[#F5F6FA]">Loading Student Report...</p>
-            <p className="text-xs text-[#F5F6FA]/50">Retrieving diagnostic analytics in Parent Read-Only mode</p>
+            <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[var(--color-primary-variant)] mx-auto" />
+            <p className="text-sm font-semibold text-[var(--color-text-primary)]">Loading Student Report...</p>
+            <p className="text-xs text-[var(--color-text-primary)]/50">Retrieving diagnostic analytics in Parent Read-Only mode</p>
           </GlassCard>
         </div>
       );
@@ -217,12 +217,12 @@ export const ParentResultsViewerPage: React.FC = () => {
             />
           </div>
           <GlassCard className="p-8 sm:p-12 text-center flex flex-col items-center justify-center gap-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#D63031]/15 text-[#D63031] border border-[#D63031]/30">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--color-error)]/15 text-[var(--color-error)] border border-[var(--color-error)]/30">
               <AlertTriangle className="h-6 w-6" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-[#F5F6FA]">Analysis Report Not Found</h2>
-              <p className="text-xs text-[#F5F6FA]/60 mt-1 max-w-md mx-auto">
+              <h2 className="text-lg font-bold text-[var(--color-text-primary)]">Analysis Report Not Found</h2>
+              <p className="text-xs text-[var(--color-text-primary)]/60 mt-1 max-w-md mx-auto">
                 {detailError}
               </p>
             </div>
@@ -284,19 +284,19 @@ export const ParentResultsViewerPage: React.FC = () => {
   return (
     <div className="max-w-6xl mx-auto py-8 px-4 sm:px-6 space-y-8" data-testid="parent-results-history">
       {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--color-glass-border)] pb-5">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#A29BFE]/20 border border-[#A29BFE]/40 text-[#A29BFE]">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--color-primary-variant)]/20 border border-[var(--color-primary-variant)]/40 text-[var(--color-primary-variant)]">
             <ShieldCheck className="h-6 w-6" aria-hidden="true" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-black text-[#F5F6FA] tracking-tight">Child Test Results</h1>
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#A29BFE]/15 border border-[#A29BFE]/30 text-[#A29BFE]">
+              <h1 className="text-2xl font-black text-[var(--color-text-primary)] tracking-tight">Child Test Results</h1>
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[var(--color-primary-variant)]/15 border border-[var(--color-primary-variant)]/30 text-[var(--color-primary-variant)]">
                 Read-Only
               </span>
             </div>
-            <p className="text-xs text-[#F5F6FA]/60">
+            <p className="text-xs text-[var(--color-text-primary)]/60">
               Verified evaluation reports, strengths & weaknesses, and recommended intervention areas
             </p>
           </div>
@@ -311,9 +311,9 @@ export const ParentResultsViewerPage: React.FC = () => {
       </div>
 
       {/* Child Switcher Chips */}
-      <div className="flex items-center gap-2 p-3 rounded-xl bg-white/[0.02] border border-white/5 text-xs text-[#F5F6FA]/80">
-        <Users className="h-4 w-4 text-[#A29BFE] shrink-0" aria-hidden="true" />
-        <span className="text-[#F5F6FA]/60 font-medium">Viewing Student:</span>
+      <div className="flex items-center gap-2 p-3 rounded-xl bg-[var(--color-glass-surface)] border border-[var(--color-glass-border)] text-xs text-[var(--color-text-primary)]/80">
+        <Users className="h-4 w-4 text-[var(--color-primary-variant)] shrink-0" aria-hidden="true" />
+        <span className="text-[var(--color-text-primary)]/60 font-medium">Viewing Student:</span>
         <div className="flex items-center gap-2 flex-wrap">
           {childrenList.length > 0 ? (
             childrenList.map((c: any) => {
@@ -325,8 +325,8 @@ export const ParentResultsViewerPage: React.FC = () => {
                   onClick={() => handleChildSelect(cid)}
                   className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                     selectedChildId === cid
-                      ? 'bg-[#6C5CE7] text-white'
-                      : 'bg-white/5 text-[#F5F6FA]/70 hover:text-white border border-white/10'
+                      ? 'bg-[var(--color-primary)] text-white'
+                      : 'bg-[var(--color-glass-surface)] text-[var(--color-text-primary)]/70 hover:text-white border border-[var(--color-glass-border)]'
                   }`}
                 >
                   {c.name || cid}
@@ -334,14 +334,14 @@ export const ParentResultsViewerPage: React.FC = () => {
               );
             })
           ) : selectedChildId ? (
-            <span className="px-3 py-1 rounded-lg text-xs font-semibold bg-[#6C5CE7] text-white">
+            <span className="px-3 py-1 rounded-lg text-xs font-semibold bg-[var(--color-primary)] text-white">
               Linked Student
             </span>
           ) : (
-            <span className="text-xs text-[#F5F6FA]/50">No child linked to this account</span>
+            <span className="text-xs text-[var(--color-text-primary)]/50">No child linked to this account</span>
           )}
           {selectedChildId && (
-            <span className="font-mono text-[11px] text-[#F5F6FA]/40">
+            <span className="font-mono text-[11px] text-[var(--color-text-primary)]/40">
               ID: {selectedChildId}
             </span>
           )}
@@ -351,14 +351,14 @@ export const ParentResultsViewerPage: React.FC = () => {
       {/* History List Content */}
       {historyLoading ? (
         <GlassCard className="p-12 text-center space-y-3">
-          <div className="animate-spin rounded-full h-9 w-9 border-b-2 border-[#A29BFE] mx-auto" />
-          <p className="text-sm font-semibold text-[#F5F6FA]">Loading Student Reports...</p>
+          <div className="animate-spin rounded-full h-9 w-9 border-b-2 border-[var(--color-primary-variant)] mx-auto" />
+          <p className="text-sm font-semibold text-[var(--color-text-primary)]">Loading Student Reports...</p>
         </GlassCard>
       ) : historyError ? (
         <GlassCard className="p-8 text-center space-y-3">
-          <AlertTriangle className="h-8 w-8 text-[#D63031] mx-auto" aria-hidden="true" />
-          <p className="text-sm font-semibold text-[#F5F6FA]">Failed to load reports</p>
-          <p className="text-xs text-[#F5F6FA]/60">{historyError}</p>
+          <AlertTriangle className="h-8 w-8 text-[var(--color-error)] mx-auto" aria-hidden="true" />
+          <p className="text-sm font-semibold text-[var(--color-text-primary)]">Failed to load reports</p>
+          <p className="text-xs text-[var(--color-text-primary)]/60">{historyError}</p>
           <GlassButton
             kind="primary"
             label="Try Again"
@@ -371,12 +371,12 @@ export const ParentResultsViewerPage: React.FC = () => {
           className="p-10 sm:p-14 text-center flex flex-col items-center justify-center gap-4"
           data-testid="parent-history-empty"
         >
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/[0.03] border border-white/10 text-[#F5F6FA]/40">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--color-glass-surface)] border border-[var(--color-glass-border)] text-[var(--color-text-primary)]/40">
             <ClipboardList className="h-7 w-7" aria-hidden="true" />
           </div>
           <div className="space-y-1">
-            <h2 className="text-lg font-bold text-[#F5F6FA]">No test analyses available for this student.</h2>
-            <p className="text-xs text-[#F5F6FA]/60 max-w-md mx-auto">
+            <h2 className="text-lg font-bold text-[var(--color-text-primary)]">No test analyses available for this student.</h2>
+            <p className="text-xs text-[var(--color-text-primary)]/60 max-w-md mx-auto">
               Your child has not completed any diagnostic tests yet. Schedule a diagnostic test to generate in-depth evaluation reports.
             </p>
           </div>
@@ -391,7 +391,7 @@ export const ParentResultsViewerPage: React.FC = () => {
         </GlassCard>
       ) : (
         <div className="space-y-4" data-testid="parent-history-list">
-          <div className="flex items-center justify-between text-xs text-[#F5F6FA]/60 px-1">
+          <div className="flex items-center justify-between text-xs text-[var(--color-text-primary)]/60 px-1">
             <span>Verified Evaluation Reports ({historyReports.length})</span>
             <span>Parent Read-Only Mode</span>
           </div>
@@ -424,15 +424,15 @@ export const ParentResultsViewerPage: React.FC = () => {
                 <GlassCard
                   key={repId}
                   data-testid={`parent-history-item-${repId}`}
-                  className="p-5 flex flex-col justify-between space-y-4 hover:border-white/20 transition-all cursor-pointer"
+                  className="p-5 flex flex-col justify-between space-y-4 hover:border-[var(--color-glass-border)] transition-all cursor-pointer"
                   onClick={() => navigate(`/parent/results/${encodeURIComponent(repId)}?childId=${encodeURIComponent(selectedChildId)}`)}
                 >
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#A29BFE]/20 border border-[#A29BFE]/40 text-[#A29BFE]">
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--color-primary-variant)]/20 border border-[var(--color-primary-variant)]/40 text-[var(--color-primary-variant)]">
                         {exam}
                       </span>
-                      <span className="flex items-center gap-1.5 text-xs text-[#F5F6FA]/60">
+                      <span className="flex items-center gap-1.5 text-xs text-[var(--color-text-primary)]/60">
                         <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{formattedDate}</span>
                       </span>
@@ -440,26 +440,26 @@ export const ParentResultsViewerPage: React.FC = () => {
 
                     <div className="flex items-baseline justify-between pt-1">
                       <div>
-                        <span className="text-2xl font-black text-[#F5F6FA]">{score}</span>
-                        <span className="text-xs text-[#F5F6FA]/50 ml-1">/ {maxScore} Marks</span>
+                        <span className="text-2xl font-black text-[var(--color-text-primary)]">{score}</span>
+                        <span className="text-xs text-[var(--color-text-primary)]/50 ml-1">/ {maxScore} Marks</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-[#00B894]/15 text-[#00B894] border border-[#00B894]/30">
+                        <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-[var(--color-success)]/15 text-[var(--color-success)] border border-[var(--color-success)]/30">
                           {pct}% Score
                         </span>
-                        <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-[#00CEC9]/15 text-[#00CEC9] border border-[#00CEC9]/30">
+                        <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-[var(--color-secondary)]/15 text-[var(--color-secondary)] border border-[var(--color-secondary)]/30">
                           {accuracy}% Accuracy
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-3 border-t border-white/10 text-xs">
-                    <span className="text-[#A29BFE] font-medium flex items-center gap-1">
+                  <div className="flex items-center justify-between pt-3 border-t border-[var(--color-glass-border)] text-xs">
+                    <span className="text-[var(--color-primary-variant)] font-medium flex items-center gap-1">
                       <FileText className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>View Detailed Performance Report</span>
                     </span>
-                    <ChevronRight className="h-4 w-4 text-[#F5F6FA]/40 group-hover:text-[#F5F6FA]" aria-hidden="true" />
+                    <ChevronRight className="h-4 w-4 text-[var(--color-text-primary)]/40 group-hover:text-[var(--color-text-primary)]" aria-hidden="true" />
                   </div>
                 </GlassCard>
               );

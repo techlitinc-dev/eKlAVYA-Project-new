@@ -27,8 +27,8 @@ export const GlassChip: React.FC<GlassChipProps> = ({
   };
 
   const selectedClasses = selected
-    ? 'bg-[#6C5CE7]/24 border-[#A29BFE] text-[#F5F6FA] font-medium'
-    : 'glass-strong border-white/25 text-[#B8F5F6FA] hover:text-[#F5F6FA] hover:bg-white/20';
+    ? 'bg-[var(--color-primary)]/24 border-[var(--color-primary-variant)] text-[var(--color-text-primary)] font-medium'
+    : 'glass-strong border-[var(--color-glass-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-glass-surface-strong)]';
 
   return (
     <button
@@ -41,7 +41,7 @@ export const GlassChip: React.FC<GlassChipProps> = ({
       className={`
         inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg border text-sm
         transition-all duration-150 cursor-pointer select-none
-        focus:outline-none focus:ring-2 focus:ring-[#A29BFE]
+        focus:outline-none focus:ring-2 focus:ring-[var(--color-primary-variant)]
         ${disabled ? 'opacity-40 cursor-not-allowed pointer-events-none' : ''}
         ${selectedClasses}
         ${className}
@@ -49,7 +49,7 @@ export const GlassChip: React.FC<GlassChipProps> = ({
       {...props}
     >
       {selected ? (
-        <Check className="w-4 h-4 text-[#A29BFE] shrink-0" aria-hidden="true" />
+        <Check className="w-4 h-4 text-[var(--color-primary-variant)] shrink-0" aria-hidden="true" />
       ) : (
         leadingIcon && <span className="w-4 h-4 flex items-center justify-center shrink-0">{leadingIcon}</span>
       )}

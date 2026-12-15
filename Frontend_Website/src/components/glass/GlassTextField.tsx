@@ -32,20 +32,20 @@ export const GlassTextField: React.FC<GlassTextFieldProps> = ({
     <div className={`flex flex-col gap-1.5 w-full ${containerClassName}`}>
       <label
         htmlFor={inputId}
-        className="text-sm font-medium text-[#F5F6FA] select-none"
+        className="text-sm font-medium text-[var(--color-text-primary)] select-none"
       >
         {label}
       </label>
 
       <div
         className={`
-          flex items-center min-h-[44px] px-3.5 rounded-xl glass-strong border transition-all duration-150
-          ${error ? 'border-[#D63031]' : 'border-white/25 focus-within:border-[#A29BFE] focus-within:ring-2 focus-within:ring-[#A29BFE]/60'}
+          flex items-center min-h-[44px] px-3.5 rounded-xl glass-well transition-all duration-150
+          ${error ? 'border-[var(--color-error)]/60' : 'border-[var(--color-glass-border)] focus-within:border-[var(--color-primary)] focus-within:ring-2 focus-within:ring-[var(--color-focus-ring)]'}
           ${disabled ? 'opacity-40 cursor-not-allowed' : ''}
         `}
       >
         {prefixIcon && (
-          <span className="w-5 h-5 mr-2.5 text-[#B8F5F6FA] flex items-center justify-center shrink-0">
+          <span className="w-5 h-5 mr-2.5 text-[var(--color-text-secondary)] flex items-center justify-center shrink-0">
             {prefixIcon}
           </span>
         )}
@@ -56,7 +56,7 @@ export const GlassTextField: React.FC<GlassTextFieldProps> = ({
           aria-invalid={Boolean(error)}
           aria-describedby={error ? errorId : helperText ? helperId : undefined}
           className={`
-            w-full bg-transparent text-[#F5F6FA] placeholder-[#61F5F6FA] text-base sm:text-sm
+            w-full bg-transparent text-[var(--color-text-primary)] placeholder-[var(--color-text-disabled)] text-base sm:text-sm
             outline-none border-none py-2 disabled:cursor-not-allowed
             ${className}
           `}
@@ -64,7 +64,7 @@ export const GlassTextField: React.FC<GlassTextFieldProps> = ({
         />
 
         {suffixIcon && (
-          <span className="w-5 h-5 ml-2.5 text-[#B8F5F6FA] flex items-center justify-center shrink-0">
+          <span className="w-5 h-5 ml-2.5 text-[var(--color-text-secondary)] flex items-center justify-center shrink-0">
             {suffixIcon}
           </span>
         )}
@@ -72,11 +72,11 @@ export const GlassTextField: React.FC<GlassTextFieldProps> = ({
 
       <div className="flex justify-between items-center text-xs">
         {error ? (
-          <p id={errorId} role="alert" className="text-[#D63031] font-medium">
+          <p id={errorId} role="alert" className="text-[var(--color-error)] font-medium">
             {error}
           </p>
         ) : helperText ? (
-          <p id={helperId} className="text-[#B8F5F6FA]">
+          <p id={helperId} className="text-[var(--color-text-secondary)]">
             {helperText}
           </p>
         ) : (
@@ -84,7 +84,7 @@ export const GlassTextField: React.FC<GlassTextFieldProps> = ({
         )}
 
         {counterText && (
-          <span className="text-[#B8F5F6FA] ml-auto shrink-0 select-none">
+          <span className="text-[var(--color-text-secondary)] ml-auto shrink-0 select-none">
             {counterText}
           </span>
         )}

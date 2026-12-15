@@ -380,7 +380,14 @@ class VerifyPaymentRequest(BaseModel):
         min_length=1,
         description="Razorpay signature for verification"
     )
-    
+
+    @model_validator(mode='before')
+    @classmethod
+    def accept_razorpay_signature_alias(cls, data: Any) -> Any:
+        if isinstance(data, dict) and not data.get("signature") and data.get("razorpay_signature"):
+            data = {**data, "signature": data["razorpay_signature"]}
+        return data
+
     @field_validator('order_id', 'payment_id', 'signature')
     @classmethod
     def validate_not_empty(cls, v: str) -> str:
@@ -496,7 +503,15 @@ class SubscriptionDetails(BaseModel):
         default_factory=datetime.utcnow,
         description="Last update timestamp"
     )
-    
+    cancel_at_period_end: bool = Field(
+        default=False,
+        description="User cancelled renewal; access continues until end_date"
+    )
+    payer_role: Optional[str] = Field(
+        default=None,
+        description="Account role that owns this subscription (parent or student)"
+    )
+
     @field_validator('amount_paid')
     @classmethod
     def validate_amount(cls, v: int) -> int:
@@ -738,6 +753,14 @@ class SubscriptionStatusResponse(BaseModel):
     auto_renew: bool = Field(
         default=False,
         description="Whether subscription will auto-renew"
+    )
+    status: Optional[str] = Field(
+        default=None,
+        description="Subscription status (active, expired, cancelled, pending, free)"
+    )
+    cancel_at_period_end: bool = Field(
+        default=False,
+        description="Whether renewal was cancelled with access until expiry"
     )
     amount_paid: Optional[int] = Field(
         default=None,

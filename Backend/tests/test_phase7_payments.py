@@ -246,9 +246,10 @@ class TestWebhookAndReconciliation:
         monkeypatch.setattr(
             svc.razorpay_client,
             "fetch_order",
-            lambda oid: {"id": oid, "status": "created",
+            lambda oid: {"id": oid, "status": "created", "amount": 99900, "currency": "INR",
                          "notes": {"parent_id": pid, "plan_id": "premium_monthly"}},
         )
+        monkeypatch.setattr(svc.razorpay_client, "fetch_order_payments", lambda oid: [])
         monkeypatch.setattr(pr, "get_payment_service", lambda: svc)
 
         # Wrong parent cannot reconcile.
@@ -261,12 +262,18 @@ class TestWebhookAndReconciliation:
         assert pend.json()["reconciled"] is False
         assert pend.json()["order_status"] == "created"
 
-        # Paid order -> reconciles and activates.
+        # Paid order with a captured payment -> reconciles and activates.
         monkeypatch.setattr(
             svc.razorpay_client,
             "fetch_order",
-            lambda oid: {"id": oid, "status": "paid",
+            lambda oid: {"id": oid, "status": "paid", "amount": 99900, "currency": "INR",
                          "notes": {"parent_id": pid, "plan_id": "premium_monthly"}},
+        )
+        monkeypatch.setattr(
+            svc.razorpay_client,
+            "fetch_order_payments",
+            lambda oid: [{"id": "pay_p7_rec_1", "order_id": oid, "status": "captured", "captured": True,
+                          "amount": 99900, "currency": "INR"}],
         )
         done = client.post("/api/payment/reconcile/order_p7_1", headers=pauth(pid))
         assert done.status_code == 200 and done.json()["reconciled"] is True

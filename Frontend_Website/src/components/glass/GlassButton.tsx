@@ -29,17 +29,17 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
 
   const kindClasses: Record<GlassButtonKind, string> = {
     primary:
-      'bg-[#6C5CE7] hover:bg-[#5b4bc4] active:bg-[#4d3eb0] text-[#F5F6FA] border border-[#A29BFE]',
+      'bg-gradient-to-r from-sky-400 via-[var(--color-primary)] to-[var(--color-primary-strong)] text-white border border-white/50 shadow-glow-purple hover:brightness-105 hover:-translate-y-px active:translate-y-0',
     secondary:
-      'glass-strong hover:bg-white/20 active:bg-white/25 text-[#F5F6FA] border border-white/25',
+      'glass-strong hover:bg-[var(--color-glass-surface-strong)] active:bg-[var(--color-pressed-overlay)] text-[var(--color-text-primary)] border-[var(--color-glass-border)] hover:border-[var(--color-primary)]',
     ghost:
-      'bg-transparent hover:bg-white/10 active:bg-white/15 text-[#F5F6FA] border border-transparent',
+      'bg-transparent hover:bg-[var(--color-pressed-overlay)] active:bg-[var(--color-glass-surface)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] border border-transparent',
     danger:
-      'bg-[#D63031] hover:bg-[#b82829] active:bg-[#992021] text-[#F5F6FA] border border-[#ff7675]',
+      'bg-[var(--color-error)]/10 hover:bg-[var(--color-error)]/18 active:bg-[var(--color-error)]/24 text-[var(--color-danger-text)] border border-[var(--color-error)]/35',
   };
 
   const disabledClasses =
-    'opacity-40 cursor-not-allowed hover:bg-transparent active:bg-transparent hover:border-inherit pointer-events-none';
+    'opacity-40 cursor-not-allowed hover:transform-none hover:filter-none pointer-events-none shadow-none';
 
   return (
     <button
@@ -51,7 +51,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
       className={`
         inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-4 py-2.5 rounded-xl
         font-semibold text-sm transition-all duration-150 cursor-pointer select-none
-        focus:outline-none focus:ring-2 focus:ring-[#A29BFE] focus:ring-offset-1 focus:ring-offset-[#0B1026]
+        focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-glass-bg-gradient-start)]
         ${fullWidth ? 'w-full' : ''}
         ${isActionDisabled ? disabledClasses : kindClasses[kind]}
         ${className}

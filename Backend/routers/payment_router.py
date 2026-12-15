@@ -32,7 +32,11 @@ from models.payment_models import (
     SubscriptionStatusResponse
 )
 from services.payment_service import PaymentService, PaymentServiceError, PaymentVerificationError
-from services.subscription_service import SubscriptionService
+from services.subscription_service import (
+    SubscriptionNotFoundError,
+    SubscriptionService,
+    SubscriptionServiceError,
+)
 from middleware.testing_auth import get_current_user_testing as get_current_user
 
 # Configure logging
@@ -73,6 +77,28 @@ def get_subscription_service() -> SubscriptionService:
     if _subscription_service is None:
         _subscription_service = SubscriptionService()
     return _subscription_service
+
+
+def _resolve_payer_scope(current_user: Any, requested_id: Optional[str] = None) -> tuple[str, str]:
+    """Allow a parent or student to manage ONLY their own subscription account."""
+    role = current_user.get("role")
+    if role == "parent":
+        uid = str(current_user.get("parent_id") or "")
+    elif role == "student":
+        uid = str(current_user.get("student_id") or current_user.get("child_id") or "")
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only student or parent accounts can manage subscriptions",
+        )
+    if not uid:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid account token")
+    if requested_id and str(requested_id) != uid:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only manage your own subscription",
+        )
+    return uid, role
 
 
 # ==================== Endpoints ====================
@@ -149,7 +175,7 @@ async def get_subscription_plans(
     """
     try:
         logger.info("Request to retrieve all subscription plans")
-        plans = subscription_service.get_all_plans()
+        plans = subscription_service.get_all_plans(include_inactive=False)
         logger.info(f"Successfully retrieved {len(plans)} subscription plans")
         return plans
     
@@ -243,31 +269,18 @@ async def create_payment_order(
         ```
     """
     try:
-        if current_user.get("role") != "parent":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only a parent account can create payment orders"
-            )
-        pid = str(current_user.get("parent_id"))
-        # Verify parent can only create order for themselves
-        if request.parent_id and request.parent_id != pid:
-            logger.warning(
-                f"Parent {pid} attempted to create order for {request.parent_id}"
-            )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You can only create payment orders for your own account"
-            )
-        
+        pid, payer_role = _resolve_payer_scope(current_user, request.parent_id)
+
         logger.info(
-            f"Creating payment order for parent {pid}, "
+            f"Creating payment order for {payer_role} {pid}, "
             f"plan {request.plan_id}"
         )
-        
+
         # Create payment order
         order = payment_service.create_payment_order(
             parent_id=pid,
-            plan_id=request.plan_id
+            plan_id=request.plan_id,
+            payer_role=payer_role,
         )
         
         logger.info(
@@ -394,12 +407,7 @@ async def verify_payment(
         ```
     """
     try:
-        if current_user.get("role") != "parent":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only a parent account can verify subscription payments"
-            )
-        expected_parent_id = str(current_user.get("parent_id"))
+        expected_parent_id, _ = _resolve_payer_scope(current_user)
         logger.info(
             f"Verifying payment for order {request.order_id}, "
             f"payment {request.payment_id}"
@@ -409,16 +417,12 @@ async def verify_payment(
         subscription = payment_service.verify_and_activate(
             order_id=request.order_id,
             payment_id=request.payment_id,
-            signature=request.razorpay_signature,
+            signature=request.signature,
             expected_parent_id=expected_parent_id
         )
 
-        # Verify current user owns this subscription
         if subscription.parent_id != expected_parent_id:
-            logger.error(
-                f"Parent {current_user} attempted to verify payment "
-                f"for parent {subscription.parent_id}"
-            )
+            logger.error("Authenticated account attempted to verify another account's payment")
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You can only verify payments for your own account"
@@ -532,16 +536,7 @@ async def get_subscription_status(
         ```
     """
     try:
-        # Verify parent can only access own subscription
-        if current_user.get("role") != "parent" or parent_id != str(current_user.get("parent_id")):
-            logger.warning(
-                f"Parent {current_user} attempted to access subscription "
-                f"of parent {parent_id}"
-            )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You can only access your own subscription information"
-            )
+        _resolve_payer_scope(current_user, parent_id)
         
         logger.info(f"Retrieving subscription status for parent {parent_id}")
         
@@ -646,16 +641,7 @@ async def get_transaction_history(
         ```
     """
     try:
-        # Verify parent can only access own transactions
-        if current_user.get("role") != "parent" or parent_id != str(current_user.get("parent_id")):
-            logger.warning(
-                f"Parent {current_user} attempted to access transactions "
-                f"of parent {parent_id}"
-            )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You can only access your own transaction history"
-            )
+        _resolve_payer_scope(current_user, parent_id)
         
         logger.info(f"Retrieving transaction history for parent {parent_id}")
         
@@ -760,18 +746,9 @@ async def cancel_subscription(
         ```
     """
     try:
-        # Verify parent can only cancel own subscription
-        if current_user.get("role") != "parent" or parent_id != str(current_user.get("parent_id")):
-            logger.warning(
-                f"Parent {current_user} attempted to cancel subscription "
-                f"of parent {parent_id}"
-            )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You can only cancel your own subscription"
-            )
-        
-        logger.info(f"Cancelling subscription for parent {parent_id}")
+        _resolve_payer_scope(current_user, parent_id)
+
+        logger.info(f"Cancelling subscription for account {parent_id}")
         
         # Cancel subscription
         subscription = subscription_service.cancel_subscription(parent_id)
@@ -787,11 +764,16 @@ async def cancel_subscription(
         # Re-raise HTTP exceptions
         raise
     
-    except ValueError as e:
-        # Handle no subscription found
+    except SubscriptionNotFoundError as e:
         logger.warning(f"Cannot cancel subscription: {e}")
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e)
+        )
+    except SubscriptionServiceError as e:
+        logger.warning(f"No active subscription to cancel: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
             detail=str(e)
         )
     
@@ -888,16 +870,35 @@ async def razorpay_webhook(request: Request) -> dict:
             logger.error(f"SECURITY INCIDENT: webhook currency mismatch for {order_id}")
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Currency mismatch")
 
+        plan = payment_service.subscription_service.get_plan_by_id(str(plan_id))
+        expected_amount = plan.get_discounted_price() if plan.discount_percentage else plan.price
+        if int(order.get("amount", -1)) != int(expected_amount):
+            logger.error(f"SECURITY INCIDENT: webhook order amount != plan price for {order_id}")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Order amount does not match plan price")
+
         if event_type == "payment.captured":
             payment = payment_service.razorpay_client.fetch_payment(payment_id)
             if str(payment.get("status", "")).lower() != "captured":
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Payment not yet captured")
+        elif not payment_id.startswith("pay_"):
+            # order.paid without an embedded payment entity: wait for payment.captured
+            # rather than recording an order ID as a payment ID.
+            ledger.set({
+                "event_id": event_id,
+                "event_type": event_type,
+                "processed": False,
+                "outcome": "awaiting_payment_captured",
+                "received_at": datetime.now(timezone.utc).isoformat(),
+            })
+            return {"status": True, "duplicate": False, "event_id": event_id, "outcome": "awaiting_payment_captured"}
 
         subscription = payment_service.subscription_service.activate_subscription(
             parent_id=str(parent_id),
             plan_id=str(plan_id),
             payment_id=payment_id,
             order_id=order_id,
+            amount_paid=int(order["amount"]),
+            payer_role=notes.get("payer_role", "parent"),
         )
         payment_service._update_transaction_status(
             order_id=order_id, payment_id=payment_id, status=TransactionStatus.COMPLETED
@@ -928,9 +929,7 @@ async def reconcile_payment_order(
     """
     from services.razorpay_client import RazorpayConfigurationError
 
-    if current_user.get("role") != "parent":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Parent account required")
-    parent_id = str(current_user.get("parent_id"))
+    parent_id, _ = _resolve_payer_scope(current_user)
 
     from services.razorpay_client import RazorpayConfigurationError
     try:
@@ -944,23 +943,36 @@ async def reconcile_payment_order(
 
     notes = order.get("notes") or {}
     if str(notes.get("parent_id")) != parent_id:
-        logger.warning(f"Parent {parent_id} attempted to reconcile unowned order {order_id}")
+        logger.warning(f"Account {parent_id} attempted to reconcile unowned order {order_id}")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Order does not belong to this account")
 
     order_status = str(order.get("status") or "").lower()
-    if order_status != "paid":
-        return {"status": True, "reconciled": False, "order_status": order_status,
-                "message": "Payment is still pending. Complete checkout or retry later."}
+    plan_id = str(notes.get("plan_id") or "")
+    plan = payment_service.subscription_service.get_plan_by_id(plan_id)
+    expected_amount = plan.get_discounted_price() if plan.discount_percentage else plan.price
+    if int(order.get("amount", -1)) != int(expected_amount):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Order amount does not match plan price")
 
-    # Order is paid at the provider: recover the captured payment if the
-    # client exposes it on the order, else verify via the pending transaction.
-    plan_id = notes.get("plan_id")
-    payment_id = str(order.get("payment_id") or f"reconciled_{order_id}")
+    try:
+        payments = payment_service.razorpay_client.fetch_order_payments(order_id)
+    except Exception:
+        payments = []
+    captured = next(
+        (p for p in payments if str(p.get("status", "")).lower() == "captured" and p.get("captured") is True),
+        None,
+    )
+    if captured is None:
+        return {"status": True, "reconciled": False, "order_status": order_status,
+                "message": "No captured payment found yet for that order. Complete checkout or retry shortly."}
+
+    payment_id = str(captured["id"])
     subscription = payment_service.subscription_service.activate_subscription(
         parent_id=parent_id,
-        plan_id=str(plan_id),
+        plan_id=plan_id,
         payment_id=payment_id,
         order_id=order_id,
+        amount_paid=int(order["amount"]),
+        payer_role=notes.get("payer_role", "parent"),
     )
     payment_service._update_transaction_status(
         order_id=order_id, payment_id=payment_id, status=TransactionStatus.COMPLETED

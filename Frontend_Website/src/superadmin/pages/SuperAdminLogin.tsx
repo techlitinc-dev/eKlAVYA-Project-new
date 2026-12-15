@@ -74,15 +74,15 @@ export const SuperAdminLogin: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-center items-center px-4 py-8 relative">
+    <div className="min-h-screen glass-page-bg text-slate-100 flex flex-col justify-center items-center px-4 py-8 relative">
       {/* Background ambient lighting */}
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-amber-900/10 via-slate-950 to-slate-950 pointer-events-none" />
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-[var(--color-primary)]/12 via-transparent to-transparent pointer-events-none" />
 
       <div className="w-full max-w-xl relative z-10">
         {/* Security Notice must be rendered ABOVE the form per text.md §5.1 */}
         <SuperadminSecurityNotice />
 
-        <GlassCard className="p-8 sm:p-10 border-slate-800 bg-slate-900/60 shadow-2xl">
+        <GlassCard className="p-8 sm:p-10 soft-3d-card">
           <div className="flex items-center gap-3 mb-6">
             <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400">
               <ShieldCheck className="w-6 h-6" aria-hidden="true" />

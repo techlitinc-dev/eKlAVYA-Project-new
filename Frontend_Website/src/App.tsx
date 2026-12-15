@@ -50,6 +50,12 @@ const DayDetailPage = lazy(() =>
 const ParentPortal = lazy(() =>
   import('./pages/ParentPortal').then((m) => ({ default: m.ParentPortal }))
 );
+const StudentSubscriptionPage = lazy(() =>
+  import('./pages/student/StudentSubscriptionPage').then((m) => ({ default: m.StudentSubscriptionPage }))
+);
+const SuperAdminSubscriptions = lazy(() =>
+  import('./superadmin/pages/SuperAdminSubscriptions').then((m) => ({ default: m.SuperAdminSubscriptions }))
+);
 const SuperAdminPortal = lazy(() =>
   import('./pages/SuperAdminPortal').then((m) => ({ default: m.SuperAdminPortal }))
 );
@@ -94,8 +100,8 @@ const SchedulesMonitoring = lazy(() =>
 );
 
 const RouteLoader: React.FC = () => (
-  <div className="min-h-[50vh] flex items-center justify-center bg-slate-950" role="status" aria-live="polite">
-    <div className="h-10 w-10 rounded-full border-4 border-sky-500/20 border-t-sky-500 animate-spin" />
+  <div className="min-h-[50vh] flex items-center justify-center glass-page-bg" role="status" aria-live="polite">
+    <div className="h-10 w-10 rounded-full border-4 border-[var(--color-glass-surface-strong)] border-t-[var(--color-primary)] shadow-glow-purple animate-spin" />
     <span className="sr-only">Loading page…</span>
   </div>
 );
@@ -221,6 +227,14 @@ export const App: React.FC = () => {
               </AppShell>
             }
           />
+          <Route
+            path="/student/subscription"
+            element={
+              <AppShell>
+                <StudentSubscriptionPage />
+              </AppShell>
+            }
+          />
 
           {/* Parent Portal Routes */}
           <Route
@@ -341,6 +355,7 @@ export const App: React.FC = () => {
             <Route index element={<Navigate to="/superadmin/dashboard" replace />} />
             <Route path="dashboard" element={<SuperAdminDashboard />} />
             <Route path="users" element={<SuperAdminUsers />} />
+            <Route path="subscriptions" element={<SuperAdminSubscriptions />} />
             <Route path="questions" element={<SuperAdminQuestions />} />
             <Route path="content" element={<SuperAdminContent />} />
             <Route path="assessments" element={<SuperAdminAssessments />} />

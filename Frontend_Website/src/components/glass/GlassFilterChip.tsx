@@ -19,8 +19,8 @@ export const GlassFilterChip: React.FC<GlassFilterChipProps> = ({
   className = '',
 }) => {
   const selectedClasses = selected
-    ? 'bg-[#6C5CE7]/24 border-[#A29BFE] text-[#F5F6FA] font-medium'
-    : 'glass-strong border-white/25 text-[#B8F5F6FA] hover:text-[#F5F6FA] hover:bg-white/20';
+    ? 'bg-[var(--color-primary)]/24 border-[var(--color-primary-variant)] text-[var(--color-text-primary)] font-medium'
+    : 'glass-strong border-[var(--color-glass-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-glass-surface-strong)]';
 
   return (
     <span
@@ -52,7 +52,7 @@ export const GlassFilterChip: React.FC<GlassFilterChipProps> = ({
             e.stopPropagation();
             if (!disabled) onClear();
           }}
-          className="p-1 rounded-md text-[#B8F5F6FA] hover:text-[#F5F6FA] hover:bg-white/10 focus:outline-none focus:ring-1 focus:ring-[#A29BFE] cursor-pointer"
+          className="p-1 rounded-md text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-pressed-overlay)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary-variant)] cursor-pointer"
         >
           <X className="w-3.5 h-3.5" aria-hidden="true" />
         </button>

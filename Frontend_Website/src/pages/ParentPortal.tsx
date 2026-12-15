@@ -39,6 +39,7 @@ import {
   ChevronRight,
   Sliders,
   CheckSquare,
+  Square,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { FEATURE_NAMES } from '../lib/featureNames';
@@ -86,8 +87,10 @@ const ATTENTION_FLAG_CONTENT: Record<string, any> = {
   },
 };
 import { apiFetch } from '../lib/api';
+import { SubscriptionPlansPanel } from '../components/subscription/SubscriptionPlansPanel';
 import { LogoutButton } from '../components/LogoutButton';
 import { StatusPill, EmptyState, ErrorState, GlassBottomSheet } from '../components/glass';
+import { Soft3DIcon } from '../components/Soft3DIcon';
 
 export const ParentPortal: React.FC = () => {
   const { session, logout, loginWithSession, switchActiveRole } = useAuth();
@@ -219,7 +222,10 @@ export const ParentPortal: React.FC = () => {
   // Plan gating: hermes daily summary + weekly report are Premium-only, so
   // the portal checks the subscription before calling them (avoids 403 spam).
   const [planId, setPlanId] = useState<string>('free');
+  const [planLoadError, setPlanLoadError] = useState<string | null>(null);
   const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const isPremium = planId !== 'free';
 
   // Goals State (Phase 05 §3.10)
@@ -252,19 +258,20 @@ export const ParentPortal: React.FC = () => {
   const [hwAssignment, setHwAssignment] = useState<any>(null);
   const [hwLookupError, setHwLookupError] = useState<string>('');
 
-  // Billing & Razorpay State
-  const [plans, setPlans] = useState<any[]>([]);
-  const [paymentMessage, setPaymentMessage] = useState<string>('');
-  const [checkoutBusy, setCheckoutBusy] = useState<boolean>(false);
-  const [pendingOrderId, setPendingOrderId] = useState<string>('');
-
   const loadChildren = async (isRetryAfterResync = false) => {
     // Attach the parent session's OWN token explicitly — the request identity
     // and credential can never diverge, regardless of shared-token state.
     const authHeader = session?.token ? { headers: { Authorization: `Bearer ${session.token}` } } : undefined;
     try {
-      const sub = await apiFetch(`/api/payment/subscription/${encodeURIComponent(parentId)}`, authHeader).catch(() => null);
-      if (sub?.plan_id) setPlanId(sub.plan_id);
+      const sub = await apiFetch(`/api/payment/subscription/${encodeURIComponent(parentId)}`, authHeader).catch((subErr: any) => {
+        setPlanId('free');
+        setPlanLoadError(subErr?.message || 'Could not verify subscription status.');
+        return null;
+      });
+      if (sub) {
+        setPlanId(sub.is_active && sub.plan_id ? sub.plan_id : 'free');
+        setPlanLoadError(null);
+      }
       const res = await apiFetch(`/api/parent/children?parent_id=${encodeURIComponent(parentId)}`, authHeader);
       if (Array.isArray(res) && res.length > 0) {
         setChildrenList(res);
@@ -325,7 +332,7 @@ export const ParentPortal: React.FC = () => {
     setChildDashboard(null);
     setParentOverview(null);
     try {
-      const [ovRes, wkRes, sumRes, plRes, hwRes, pDashRes, pWkRes, goalsRes, notifRes] = await Promise.all([
+      const [ovRes, wkRes, sumRes, hwRes, pDashRes, pWkRes, goalsRes, notifRes] = await Promise.all([
         apiFetch(`/api/hermes/parent/overview?child_id=${encodeURIComponent(targetChildId)}`).catch(() => null),
         isPremium
           ? apiFetch(`/api/hermes/parent/weekly?child_id=${encodeURIComponent(targetChildId)}`).catch(() => null)
@@ -333,7 +340,6 @@ export const ParentPortal: React.FC = () => {
         isPremium
           ? apiFetch(`/api/hermes/summary/${encodeURIComponent(targetChildId)}?audience=parent`).catch(() => null)
           : Promise.resolve(null),
-        apiFetch(`/api/payment/plans`).catch(() => null),
         lookupCode
           ? apiFetch(`/api/assignment/student/id/${encodeURIComponent(lookupCode.trim().toUpperCase())}`).catch(() => null)
           : Promise.resolve(null),
@@ -349,32 +355,6 @@ export const ParentPortal: React.FC = () => {
       setParentWeekly(pWkRes);
       if (Array.isArray(goalsRes)) setGoalsList(goalsRes);
       if (notifRes) setNotificationSettings(notifRes);
-
-      const normalizedPlans = Array.isArray(plRes)
-        ? plRes.map((p: any) => ({
-            id: p.plan_id,
-            name: p.name,
-            price_inr: p.price ? Math.round(p.price / 100) : 0,
-            duration: `${p.duration_days} Days`,
-            features: p.features || [],
-          }))
-        : plRes?.plans || [
-            {
-              id: 'plan_monthly',
-              name: 'Mentor AI Pro Monthly',
-              price_inr: 999,
-              duration: '30 Days',
-              features: ['Unlimited Hermes Socratic Tutoring', 'Full PYQ & NTA CBT Simulator', 'Daily Parent Briefings'],
-            },
-            {
-              id: 'plan_yearly',
-              name: 'Mentor AI Scholar Yearly (Best Value)',
-              price_inr: 9999,
-              duration: '365 Days',
-              features: ['Everything in Monthly', '11 Regional Languages + Voice Summary', 'Priority Vision OCR & Rank Predictor'],
-            },
-          ];
-      setPlans(normalizedPlans);
       if (hwRes) setHwAssignment(hwRes);
     } catch (e) {
       console.error(e);
@@ -385,7 +365,7 @@ export const ParentPortal: React.FC = () => {
     if (childrenLoaded && activeChildId) {
       loadParentData(activeChildId);
     }
-  }, [activeChildId, childrenLoaded]);
+  }, [activeChildId, childrenLoaded, isPremium]);
 
   const handleCreateStudent = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -571,6 +551,11 @@ export const ParentPortal: React.FC = () => {
   };
 
   const handleGenerateDailySummary = async () => {
+    if (!isPremium) return;
+    if (!childId) {
+      setSummaryError('Link or select a student before generating a briefing.');
+      return;
+    }
     setGeneratingSummary(true);
     setSummaryError(null);
     try {
@@ -579,25 +564,52 @@ export const ParentPortal: React.FC = () => {
       });
       setSummaryData(res);
     } catch (err: any) {
-      let msg = 'Failed to generate the briefing. Please try again.';
-      try {
-        const parsed = JSON.parse(err?.message || '');
-        msg = parsed?.error?.message || parsed?.detail || msg;
-      } catch {}
-      setSummaryError(msg);
+      setSummaryError(err?.message || 'Failed to generate the briefing. Please try again.');
     } finally {
       setGeneratingSummary(false);
     }
   };
 
-  const handleSpeakSummary = (text: string) => {
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = 0.98;
-      window.speechSynthesis.speak(utterance);
-    }
+  const VOICE_LANG_MAP: Record<string, string> = { en: 'en-IN', hi: 'hi-IN', mr: 'mr-IN' };
+
+  const handleStopSpeaking = () => {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    setIsSpeaking(false);
   };
+
+  const handleSpeakSummary = (text: string) => {
+    setVoiceError(null);
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+      setVoiceError('Voice readout is not supported in this browser. Please use Chrome or Edge.');
+      return;
+    }
+    if (isSpeaking) {
+      handleStopSpeaking();
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    const langCode = VOICE_LANG_MAP[summaryData?.language] || 'en-IN';
+    utterance.lang = langCode;
+    utterance.rate = 0.98;
+    const voice = window.speechSynthesis
+      .getVoices()
+      .find((v) => v.lang === langCode || v.lang.startsWith(langCode.split('-')[0]));
+    if (voice) utterance.voice = voice;
+    utterance.onend = () => setIsSpeaking(false);
+    utterance.onerror = () => {
+      setIsSpeaking(false);
+      setVoiceError('Voice playback could not complete. Please try again.');
+    };
+    setIsSpeaking(true);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  useEffect(() => {
+    return () => {
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    };
+  }, []);
 
   const handleLookupAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -613,116 +625,6 @@ export const ParentPortal: React.FC = () => {
       setHwAssignment(res);
     } catch (err: any) {
       setHwLookupError(err?.message || 'Assignment not found for this join code.');
-    }
-  };
-
-  // GAP-024: real Razorpay web checkout — create order → Razorpay Checkout →
-  // signed callback → server verification → entitlement refresh. No demo
-  // payment payload is ever fabricated.
-  const handleRazorpayCheckout = async (plan: any) => {
-    setCheckoutBusy(true);
-    setPaymentMessage(`Creating Razorpay order for ${plan.name} (₹${plan.price_inr || plan.price / 100})...`);
-    try {
-      const order = await apiFetch(`/api/payment/create-order`, {
-        method: 'POST',
-        body: JSON.stringify({ plan_id: plan.id }),
-      });
-      if (!order?.order_id) {
-        setPaymentMessage('Order creation failed — please try again.');
-        return;
-      }
-      const keyId = order.key_id;
-      if (!keyId || !(window as any).Razorpay) {
-        setPendingOrderId(order.order_id);
-        setPaymentMessage(
-          `Order ${order.order_id} created (₹${(order.amount / 100).toFixed(0)} ${order.currency}), but online checkout is unavailable in this environment. No payment was taken.`
-        );
-        return;
-      }
-
-      setPaymentMessage(`Order ${order.order_id} created — complete checkout securely in the Razorpay window…`);
-      const options = {
-        key: keyId,
-        order_id: order.order_id,
-        amount: order.amount,
-        currency: order.currency,
-        name: 'eKlAVYA — Mentor AI',
-        description: `${plan.name} subscription`,
-        prefill: {
-          email: session?.email || '',
-          name: session?.name || '',
-        },
-        handler: async (response: any) => {
-          setPaymentMessage('Verifying your payment signature on the server…');
-          try {
-            const verified = await apiFetch(`/api/payment/verify`, {
-              method: 'POST',
-              body: JSON.stringify({
-                order_id: response.razorpay_order_id || order.order_id,
-                payment_id: response.razorpay_payment_id,
-                razorpay_signature: response.razorpay_signature,
-              }),
-            });
-            setPaymentMessage(
-              `Payment verified and Premium activated! Active until ${verified?.end_date || verified?.current_period_end || 'period end'}.`
-            );
-            setPendingOrderId('');
-            await loadChildren();
-          } catch (verifyErr: any) {
-            setPendingOrderId(order.order_id);
-            setPaymentMessage(
-              `Payment submitted, but server verification is pending (${verifyErr?.message || 'verification error'}). Use "Reconcile pending payment" below — do not pay again.`
-            );
-          }
-        },
-        modal: {
-          ondismiss: () => {
-            setPendingOrderId(order.order_id);
-            setPaymentMessage(
-              `Checkout closed for order ${order.order_id}. If you completed the payment, use "Reconcile pending payment" below.`
-            );
-          },
-        },
-      };
-      const rz = new (window as any).Razorpay(options);
-      rz.open();
-    } catch (err: any) {
-      // GAP-043: apiFetch now normalizes the envelope into err.message.
-      const detail = err?.message || 'Could not reach the billing service. Please check your connection and retry.';
-      setPaymentMessage(detail.startsWith('HTTP') ? detail.replace(/^HTTP \d+:\s*/, '') : detail);
-    } finally {
-      setCheckoutBusy(false);
-    }
-  };
-
-  const handleReconcilePending = async (orderId: string) => {
-    setCheckoutBusy(true);
-    try {
-      const res = await apiFetch(`/api/payment/reconcile/${encodeURIComponent(orderId)}`, { method: 'POST' });
-      if (res?.reconciled) {
-        setPaymentMessage('Pending payment reconciled and Premium activated!');
-        await loadChildren();
-      } else {
-        setPaymentMessage(res?.message || 'No captured payment found yet for that order.');
-      }
-    } catch (err: any) {
-      setPaymentMessage(`Reconciliation failed: ${err?.message || 'provider unreachable'}`);
-    } finally {
-      setCheckoutBusy(false);
-    }
-  };
-
-  const handleCancelSubscription = async () => {
-    if (!parentId) return;
-    setCheckoutBusy(true);
-    try {
-      await apiFetch(`/api/payment/cancel/${encodeURIComponent(parentId)}`, { method: 'POST' });
-      setPaymentMessage('Subscription cancelled (no further renewal). Premium remains until the current period ends.');
-      await loadChildren();
-    } catch (err: any) {
-      setPaymentMessage(`Could not cancel: ${err?.message || 'no active subscription found'}`);
-    } finally {
-      setCheckoutBusy(false);
     }
   };
 
@@ -939,7 +841,7 @@ export const ParentPortal: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800">
+        <div className="flex flex-wrap gap-1.5 glass-panel p-1.5 rounded-2xl">
           <button
             onClick={() => setActiveTab('overview')}
             className={`px-3 py-2 rounded-lg text-xs font-bold cursor-pointer ${
@@ -1007,7 +909,7 @@ export const ParentPortal: React.FC = () => {
       </div>
 
       {/* Children Switcher & Add Child Bar (Section 1, 5, 6, 7) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-slate-900/90 border border-slate-800 shadow-xl">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl soft-3d-card">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs font-bold text-slate-400 flex items-center gap-1.5 mr-1">
             <UserCheck className="w-4 h-4 text-sky-400" /> Linked Children:
@@ -1079,8 +981,8 @@ export const ParentPortal: React.FC = () => {
 
       {/* Add Child Modal (Option A & Option B) */}
       {showAddChildModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
-          <div className="relative w-full max-w-lg p-6 rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl space-y-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--color-scrim)] backdrop-blur-md animate-fadeIn">
+          <div className="relative w-full max-w-lg p-6 rounded-3xl soft-3d-card shadow-2xl space-y-5 animate-scaleUp">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-xl bg-sky-500/20 text-sky-400 font-bold">
@@ -1373,7 +1275,7 @@ export const ParentPortal: React.FC = () => {
 
       {/* Unlink Child Confirmation Dialog (Section 7) */}
       {showUnlinkDialog && childToUnlink && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--color-scrim)] backdrop-blur-md">
           <div className="relative w-full max-w-md p-6 rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl space-y-4">
             <div className="flex items-center gap-3">
               <div className="p-3 rounded-2xl bg-rose-500/20 text-rose-400">
@@ -1434,11 +1336,11 @@ export const ParentPortal: React.FC = () => {
       {activeTab === 'overview' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5">
-              <div className="text-xs text-slate-400 flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-emerald-400" /> Linked Student
+            <div className="rounded-3xl soft-3d-card p-5 hover:-translate-y-0.5 transition-all">
+              <div className="flex items-center gap-2.5 text-xs text-slate-400 font-semibold">
+                <Soft3DIcon size="sm" tone="mint"><Users /></Soft3DIcon> Linked Student
               </div>
-              <div className="text-xl font-black text-white mt-1">
+              <div className="text-xl font-black text-white mt-2.5">
                 {childDashboard?.child_name || activeChild?.name || '—'}
               </div>
               <div className="text-xs text-emerald-400 mt-0.5">
@@ -1446,11 +1348,11 @@ export const ParentPortal: React.FC = () => {
               </div>
             </div>
 
-            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5">
-              <div className="text-xs text-slate-400 flex items-center gap-1.5">
-                <Flame className="w-4 h-4 text-amber-400" /> Consistency Streak
+            <div className="rounded-3xl soft-3d-card p-5 hover:-translate-y-0.5 transition-all">
+              <div className="flex items-center gap-2.5 text-xs text-slate-400 font-semibold">
+                <Soft3DIcon size="sm" tone="amber"><Flame /></Soft3DIcon> Consistency Streak
               </div>
-              <div className="text-xl font-black text-white mt-1">
+              <div className="text-xl font-black text-white mt-2.5">
                 {childDashboard?.current_streak ?? parentOverview?.streak_days ?? 0} Days Active
               </div>
               <div className="text-xs text-slate-400 mt-0.5">
@@ -1458,11 +1360,11 @@ export const ParentPortal: React.FC = () => {
               </div>
             </div>
 
-            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5">
-              <div className="text-xs text-slate-400 flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-indigo-400" /> Syllabus Mastered
+            <div className="rounded-3xl soft-3d-card p-5 hover:-translate-y-0.5 transition-all">
+              <div className="flex items-center gap-2.5 text-xs text-slate-400 font-semibold">
+                <Soft3DIcon size="sm" tone="lavender"><CheckCircle2 /></Soft3DIcon> Syllabus Mastered
               </div>
-              <div className="text-xl font-black text-white mt-1">
+              <div className="text-xl font-black text-white mt-2.5">
                 {parentOverview?.counts?.MASTERED ?? 0} /{' '}
                 {Object.values(parentOverview?.counts || {}).reduce((a: number, b: any) => a + (Number(b) || 0), 0) || 126} Nodes
               </div>
@@ -1472,9 +1374,9 @@ export const ParentPortal: React.FC = () => {
               </div>
             </div>
 
-            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5">
-              <div className="text-xs text-slate-400 flex items-center gap-1.5">
-                <Activity className="w-4 h-4 text-purple-400" /> Exam Countdown &amp; Status
+            <div className="rounded-3xl soft-3d-card p-5 hover:-translate-y-0.5 transition-all">
+              <div className="flex items-center gap-2.5 text-xs text-slate-400 font-semibold">
+                <Soft3DIcon size="sm" tone="rose"><Activity /></Soft3DIcon> Exam Countdown &amp; Status
               </div>
               <div className="text-xl font-black text-white mt-1">
                 {childDashboard?.days_until_exam ?? '—'} Days Left
@@ -1640,12 +1542,23 @@ export const ParentPortal: React.FC = () => {
       {/* TAB 2: Hermes Daily AI Briefings & Voice Readout */}
       {activeTab === 'reports' && (
         <div className="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-5">
-          {!isPremium && (
+          {planLoadError && (
+            <div role="alert" className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-300">
+              <span>Could not verify your subscription status ({planLoadError}). Premium features remain locked until verified.</span>
+              <button
+                onClick={() => loadChildren()}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {!isPremium && !planLoadError && (
             <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-amber-200 leading-relaxed">
                 <span className="font-bold text-amber-300">Premium feature:</span> Hermes Daily
-                Briefings and AI weekly reports require the Premium plan — your account is on the
-                Free plan.
+                Briefings, Voice Readout, and AI Weekly Insights require the Premium plan — your account is on the
+                Free plan. Basic weekly metrics below remain available.
               </div>
               <button
                 onClick={() => setActiveTab('billing')}
@@ -1676,12 +1589,22 @@ export const ParentPortal: React.FC = () => {
               </button>
               <button
                 onClick={() =>
-                  handleSpeakSummary(summaryData?.text || summaryData?.summary_text || '')
+                  isSpeaking
+                    ? handleStopSpeaking()
+                    : handleSpeakSummary(summaryData?.text || summaryData?.summary_text || '')
                 }
-                disabled={!isPremium || !(summaryData?.text || summaryData?.summary_text)}
+                disabled={!isPremium || (!isSpeaking && !(summaryData?.text || summaryData?.summary_text))}
                 className="px-4 py-2 rounded-xl bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 disabled:opacity-50 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
-                <Volume2 className="w-4 h-4" /> Listen (Voice Briefing)
+                {isSpeaking ? (
+                  <>
+                    <Square className="w-4 h-4" /> Stop Voice
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="w-4 h-4" /> Listen (Voice Briefing)
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -1691,8 +1614,13 @@ export const ParentPortal: React.FC = () => {
               Today's Executive Summary for Parent
             </div>
             {summaryError && (
-              <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+              <div role="alert" className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
                 {summaryError}
+              </div>
+            )}
+            {voiceError && (
+              <div role="alert" className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300">
+                {voiceError}
               </div>
             )}
             <p className="text-sm text-slate-200 leading-relaxed">
@@ -1781,6 +1709,65 @@ export const ParentPortal: React.FC = () => {
                 )}
               </div>
             </div>
+          </div>
+
+          {/* Premium Hermes 7-day AI weekly insights (Option B: basic metrics above stay Free) */}
+          <div className="space-y-4 pt-4 border-t border-slate-800">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-indigo-400" />
+                AI Weekly Insights (Hermes 7-Day Activity)
+              </h3>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                PREMIUM
+              </span>
+            </div>
+            {!isPremium ? (
+              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400">
+                Upgrade to Premium to unlock your child's 7-day Hermes mentor turns, quiz attempts, syllabus mastery %, streak, XP, and day-by-day activity breakdown.
+              </div>
+            ) : weeklyReport ? (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-center">
+                    <div className="text-[11px] text-slate-400">Active Days</div>
+                    <div className="text-base font-black text-white mt-0.5">{weeklyReport.active_days ?? 0}/7</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-center">
+                    <div className="text-[11px] text-slate-400">Mentor Turns</div>
+                    <div className="text-base font-black text-sky-400 mt-0.5">{weeklyReport.chat_turns ?? 0}</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-center">
+                    <div className="text-[11px] text-slate-400">Quiz Attempts</div>
+                    <div className="text-base font-black text-indigo-400 mt-0.5">{weeklyReport.quiz_attempts ?? 0}</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-center">
+                    <div className="text-[11px] text-slate-400">Syllabus Mastery</div>
+                    <div className="text-base font-black text-emerald-400 mt-0.5">{weeklyReport.completion_pct ?? 0}%</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-center">
+                    <div className="text-[11px] text-slate-400">Streak / XP</div>
+                    <div className="text-base font-black text-amber-400 mt-0.5">
+                      {weeklyReport.streak_days ?? 0}d · {weeklyReport.xp ?? 0}
+                    </div>
+                  </div>
+                </div>
+                {Array.isArray(weeklyReport.days) && weeklyReport.days.length > 0 && (
+                  <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+                    {[...weeklyReport.days].reverse().map((d: any) => (
+                      <div key={d.date} className="p-2 rounded-lg bg-slate-950 border border-slate-800 text-center">
+                        <div className="text-[10px] text-slate-400">{String(d.date).slice(5)}</div>
+                        <div className={`text-[11px] font-bold mt-1 ${d.chat_turns || d.quiz_attempts ? 'text-emerald-400' : 'text-slate-500'}`}>
+                          {d.chat_turns || d.quiz_attempts ? `${d.chat_turns}C · ${d.quiz_attempts}Q` : 'Rest'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="text-xs text-slate-400">Loading AI weekly insights…</div>
+            )}
           </div>
         </div>
       )}
@@ -2027,107 +2014,14 @@ export const ParentPortal: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 4: Subscription Plans & Razorpay Verification */}
+      {/* TAB 4: Subscription Plans & Razorpay Verification (shared panel) */}
       {activeTab === 'billing' && (
-        <div className="space-y-5">
-          {paymentMessage && (
-            <div
-              role="status"
-              aria-live="polite"
-              className={`p-4 rounded-xl border text-xs font-bold ${
-                /could not|failed|unavailable/i.test(paymentMessage)
-                  ? 'bg-amber-950/60 border-amber-500/40 text-amber-200'
-                  : 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
-              }`}
-            >
-              {paymentMessage}
-            </div>
-          )}
-
-          {/* GAP-052: current plan, cancellation, and pending-order recovery */}
-          <div className="max-w-4xl p-5 rounded-2xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Current plan</div>
-              <div className="text-lg font-extrabold text-white">{planId.replace(/_/g, ' ').toUpperCase()}</div>
-              <div className="text-[11px] text-slate-400">Entitlements update only after server-side payment verification.</div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {pendingOrderId && (
-                <button
-                  type="button"
-                  disabled={checkoutBusy}
-                  onClick={() => handleReconcilePending(pendingOrderId)}
-                  className="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-bold disabled:opacity-50"
-                >
-                  Reconcile pending payment
-                </button>
-              )}
-              {planId !== 'free' && (
-                <button
-                  type="button"
-                  disabled={checkoutBusy}
-                  onClick={handleCancelSubscription}
-                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-rose-500/20 border border-slate-700 hover:border-rose-500/40 text-slate-300 hover:text-rose-300 text-xs font-bold disabled:opacity-50"
-                >
-                  Cancel subscription
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl">
-            {plans.map((p: any) => (
-              <div
-                key={p.id}
-                className="rounded-2xl bg-slate-900 border border-slate-800 p-6 flex flex-col justify-between space-y-5"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="px-2.5 py-1 rounded-full bg-purple-500/20 text-purple-300 text-xs font-bold">
-                      {p.duration || 'Full Access'}
-                    </span>
-                    <CreditCard className="w-5 h-5 text-purple-400" />
-                  </div>
-                  <h3 className="text-lg font-extrabold text-white">{p.name}</h3>
-                  <div className="text-3xl font-black text-white">
-                    {Number(p.price_inr ?? p.price ?? 0) === 0
-                      ? 'Free'
-                      : `₹${p.price_inr ?? p.price}`}
-                  </div>
-                  <ul className="space-y-2 pt-2 text-xs text-slate-300">
-                    {(p.features || [
-                      'Unlimited Hermes 1-to-1 Socratic Tutoring',
-                      'Complete Chapter-wise PYQ Bank & NTA CBT Simulator',
-                      'Daily Parent AI Briefings & Voice Readout',
-                    ]).map((f: string, idx: number) => (
-                      <li key={idx} className="flex items-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                        <span>{f}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                {Number(p.price_inr ?? p.price ?? 0) === 0 ? (
-                  <button
-                    disabled
-                    className="w-full py-3 rounded-xl bg-slate-800 text-slate-400 text-xs font-extrabold cursor-not-allowed"
-                  >
-                    Free Plan — No Payment Needed
-                  </button>
-                ) : (
-                  <button
-                    disabled={checkoutBusy}
-                    onClick={() => handleRazorpayCheckout(p)}
-                    className="w-full py-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
-                  >
-                    {checkoutBusy ? 'Opening checkout…' : 'Activate / Renew Plan via Razorpay'}
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
+        <SubscriptionPlansPanel
+          role="parent"
+          accountId={parentId}
+          childName={activeChild?.name}
+          onPlanChange={loadChildren}
+        />
       )}
 
       {/* TAB 5: Child Profile & Settings (Phase 06 & Gap #2) */}
@@ -2575,7 +2469,7 @@ export const ParentPortal: React.FC = () => {
 
       {/* SCHEDULE TEST MODAL (Step 3 & Step 4) */}
       {showScheduleModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--color-scrim)] backdrop-blur-md overflow-y-auto">
           <div className="w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 my-8 max-h-[90vh] overflow-y-auto">
             {scheduleSuccessResponse ? (
               /* STEP 4: SCHEDULING CONFIRMATION SCREEN */
@@ -2985,7 +2879,7 @@ export const ParentPortal: React.FC = () => {
 
       {/* EDIT TEST PREFERENCES MODAL (Step 7) */}
       {showEditPrefsModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--color-scrim)] backdrop-blur-md">
           <div className="w-full max-w-lg bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
@@ -3078,7 +2972,7 @@ export const ParentPortal: React.FC = () => {
 
       {/* TEST DETAIL BOTTOM SHEET / MODAL */}
       {selectedTestForDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--color-scrim)] backdrop-blur-md">
           <div className="w-full max-w-lg bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">

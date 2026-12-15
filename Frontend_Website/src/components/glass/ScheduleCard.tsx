@@ -49,8 +49,8 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
     <GlassCard className={`flex flex-col gap-4 ${className}`}>
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-xl font-semibold text-[#F5F6FA]">Day {dayNumber}</h2>
-          <p className="text-xs text-[#B8F5F6FA]">{date}</p>
+          <h2 className="text-xl font-semibold text-[var(--color-text-primary)]">Day {dayNumber}</h2>
+          <p className="text-xs text-[var(--color-text-secondary)]">{date}</p>
         </div>
 
         {status && (
@@ -70,24 +70,24 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
         {topics.map((t, idx) => (
           <div
             key={idx}
-            className="flex items-center justify-between gap-3 min-h-[36px] px-3 py-2 rounded-xl glass-strong border border-white/10 text-xs"
+            className="flex items-center justify-between gap-3 min-h-[36px] px-3 py-2 rounded-xl glass-strong border border-[var(--color-glass-border)] text-xs"
           >
             <div className="flex items-center gap-2 min-w-0">
               {t.isCompleted ? (
-                <CheckCircle2 className="w-4 h-4 text-[#00B894] shrink-0" aria-hidden="true" />
+                <CheckCircle2 className="w-4 h-4 text-[var(--color-success)] shrink-0" aria-hidden="true" />
               ) : (
-                <Circle className="w-4 h-4 text-[#B8F5F6FA] shrink-0" aria-hidden="true" />
+                <Circle className="w-4 h-4 text-[var(--color-text-secondary)] shrink-0" aria-hidden="true" />
               )}
               <span
                 className={`truncate ${
-                  t.isCompleted ? 'line-through text-[#B8F5F6FA]' : 'text-[#F5F6FA]'
+                  t.isCompleted ? 'line-through text-[var(--color-text-secondary)]' : 'text-[var(--color-text-primary)]'
                 }`}
               >
                 {t.name}
               </span>
             </div>
 
-            <span className="text-[#B8F5F6FA] shrink-0 font-medium">
+            <span className="text-[var(--color-text-secondary)] shrink-0 font-medium">
               {t.allocatedHours.toFixed(1)}h
             </span>
           </div>
