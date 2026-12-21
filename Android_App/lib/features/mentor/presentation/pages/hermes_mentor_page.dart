@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/design_system/components/ai_fallback_badge.dart';
 import '../../../../core/design_system/components/error_state.dart';
 import '../../../../core/design_system/components/glass_button.dart';
 import '../../../../core/design_system/components/glass_card.dart';
@@ -11,9 +12,15 @@ import '../../../../core/design_system/glass_background.dart';
 import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
+import '../../../ai_hub/presentation/widgets/doubt_solver_sheet.dart';
+import '../../../ai_hub/presentation/widgets/snap_and_solve_sheet.dart';
 import '../../data/dtos/mentor_dtos.dart';
 import '../controllers/mentor_controller.dart';
 import '../providers/mentor_providers.dart';
+import '../widgets/mastery_quiz_sheet.dart';
+import '../widgets/mentor_chat_bubbles.dart';
+import '../widgets/mentor_language_sheet.dart';
+import '../widgets/micro_topic_panel.dart';
 
 /// Hermes 1-to-1 Socratic mentor screen (Phase 11 / FR-J3).
 ///
@@ -49,6 +56,28 @@ class _HermesMentorPageState extends ConsumerState<HermesMentorPage> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         actions: [
+          // Turn-cap chip opening Free/Premium budget breakdown (Task 9.3)
+          Padding(
+            padding: const EdgeInsets.only(right: EklavyaSpacing.space2),
+            child: InkWell(
+              key: const Key('mentor_turn_cap_chip'),
+              borderRadius: BorderRadius.circular(999),
+              onTap: () => showMentorTurnCapSheet(
+                context,
+                turnsRemaining: state.turnsRemaining,
+                dailyCap: state.dailyCap,
+                plan: state.plan,
+              ),
+              child: StatusPill(
+                label: state.turnsRemaining > 0
+                    ? '${state.turnsRemaining} turns left'
+                    : '0 left • Upgrade',
+                type: state.turnsRemaining > 0
+                    ? StatusPillType.success
+                    : StatusPillType.error,
+              ),
+            ),
+          ),
           // 11-language selector (FR-J3-2)
           Padding(
             padding: const EdgeInsets.only(right: EklavyaSpacing.space3),
@@ -67,10 +96,14 @@ class _HermesMentorPageState extends ConsumerState<HermesMentorPage> {
           ),
         ],
       ),
-      drawer: _TopicDrawer(state: state, onSelect: (id) {
-        controller.selectTopic(id);
-        Navigator.of(context).pop();
-      }),
+      drawer: _TopicDrawer(
+        state: state,
+        onSelect: (id) {
+          controller.selectTopic(id);
+          Navigator.of(context).pop();
+        },
+        onRetry: controller.loadTopics,
+      ),
       body: GlassBackground(
         child: SafeArea(
           child: Column(
@@ -97,6 +130,8 @@ class _HermesMentorPageState extends ConsumerState<HermesMentorPage> {
                       state: state,
                       controller: controller,
                       inputController: _chatController,
+                      onSwitchTab: (tabIndex) =>
+                          setState(() => _tab = tabIndex),
                     ),
                   1 => _DoubtSolverTab(
                       state: state,
@@ -117,10 +152,15 @@ class _HermesMentorPageState extends ConsumerState<HermesMentorPage> {
 // ─── Topic tree drawer ──────────────────────────────────────────────────────
 
 class _TopicDrawer extends StatelessWidget {
-  const _TopicDrawer({required this.state, required this.onSelect});
+  const _TopicDrawer({
+    required this.state,
+    required this.onSelect,
+    required this.onRetry,
+  });
 
   final MentorState state;
   final ValueChanged<String> onSelect;
+  final VoidCallback onRetry;
 
   StatusPillType _pillType(String displayState) => switch (displayState) {
         'MASTERED' => StatusPillType.success,
@@ -168,7 +208,7 @@ class _TopicDrawer extends StatelessWidget {
                         ? ErrorState(
                             title: 'Could not load topics',
                             message: state.topicsError!,
-                            onRetry: () {},
+                            onRetry: onRetry,
                           )
                         : ListView(
                             padding: const EdgeInsets.symmetric(
@@ -267,32 +307,104 @@ class _TopicDrawer extends StatelessWidget {
 
 // ─── Tab 1: Socratic chat ───────────────────────────────────────────────────
 
-class _ChatTab extends ConsumerWidget {
+class _ChatTab extends StatefulWidget {
   const _ChatTab({
     required this.state,
     required this.controller,
     required this.inputController,
+    required this.onSwitchTab,
   });
 
   final MentorState state;
   final MentorController controller;
   final TextEditingController inputController;
+  final ValueChanged<int> onSwitchTab;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  State<_ChatTab> createState() => _ChatTabState();
+}
+
+class _ChatTabState extends State<_ChatTab> {
+  final ScrollController _scrollController = ScrollController();
+  bool _summaryDismissed = false;
+
+  @override
+  void didUpdateWidget(covariant _ChatTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.state.messages.length != oldWidget.state.messages.length ||
+        widget.state.chatLoading != oldWidget.state.chatLoading ||
+        widget.state.chatError != oldWidget.state.chatError) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_scrollController.hasClients) return;
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  bool _isSameDay(DateTime? a, DateTime? b) {
+    if (a == null || b == null) return true;
+    return a.year == b.year && a.month == b.month && a.day == b.day;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    final controller = widget.controller;
     final topic = state.selectedTopic;
+    final summary = state.dailySummary;
+    final hasErrorBubble = state.chatError != null;
+    final totalListItems = state.messages.length +
+        (state.chatLoading ? 1 : 0) +
+        (hasErrorBubble ? 1 : 0);
+
     return Column(
       children: [
+        if (!_summaryDismissed && summary != null)
+          DailySummaryCard(
+            summary: summary,
+            onDismiss: () => setState(() => _summaryDismissed = true),
+          ),
+        // Collapsible micro-topic strip (Task 9.3)
+        MicroTopicPanel(
+          topics: state.topics,
+          selectedTopicId: state.selectedTopicId,
+          onSelectTopic: controller.selectTopic,
+          onLockedTopicTap: (lockedTopic) => showConceptWallSheet(
+            context,
+            topic: lockedTopic,
+            onPracticeWithHermes: () =>
+                controller.selectTopic(lockedTopic.microTopicId),
+            onTakeMasteryQuiz: () {
+              controller.selectTopic(lockedTopic.microTopicId);
+              showMasteryQuizSheet(context);
+            },
+          ),
+        ),
         // Concept Wall banner (FR-J3-4, persistent while active)
         if (state.conceptWallActive)
           Padding(
-            padding: const EdgeInsets.all(EklavyaSpacing.space3),
+            padding: const EdgeInsets.symmetric(
+              horizontal: EklavyaSpacing.space4,
+              vertical: EklavyaSpacing.space1,
+            ),
             child: GlassCard(
               borderColor: EklavyaColors.warning,
               child: Row(
                 children: [
-                  const Icon(Icons.warning_amber_rounded,
-                      color: EklavyaColors.warning),
+                  const Icon(
+                    Icons.warning_amber_rounded,
+                    color: EklavyaColors.warning,
+                  ),
                   const SizedBox(width: EklavyaSpacing.space2),
                   Expanded(
                     child: Text(
@@ -306,8 +418,8 @@ class _ChatTab extends ConsumerWidget {
             ),
           ),
         Padding(
-          padding: const EdgeInsets.symmetric(
-              horizontal: EklavyaSpacing.space4),
+          padding:
+              const EdgeInsets.symmetric(horizontal: EklavyaSpacing.space4),
           child: Row(
             children: [
               Expanded(
@@ -321,84 +433,118 @@ class _ChatTab extends ConsumerWidget {
                   ),
                 ),
               ),
-              StatusPill(
-                label: '${state.turnsRemaining} turns left',
-                type: state.turnsRemaining > 0
-                    ? StatusPillType.success
-                    : StatusPillType.error,
+              TextButton.icon(
+                key: const Key('mentor_open_quiz_sheet_btn'),
+                onPressed: topic == null
+                    ? null
+                    : () => showMasteryQuizSheet(context),
+                icon: const Icon(Icons.quiz_outlined, size: 16),
+                label: const Text('Quiz'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: EklavyaSpacing.space2),
+        const SizedBox(height: EklavyaSpacing.space1),
         Expanded(
           child: ListView.builder(
+            controller: _scrollController,
             padding: const EdgeInsets.symmetric(
-                horizontal: EklavyaSpacing.space4),
-            itemCount: state.messages.length + (state.chatLoading ? 1 : 0),
+              horizontal: EklavyaSpacing.space4,
+            ),
+            itemCount: totalListItems,
             itemBuilder: (context, i) {
-              if (i >= state.messages.length) {
-                return const Padding(
-                  padding: EdgeInsets.all(EklavyaSpacing.space3),
-                  child: Center(child: CircularProgressIndicator()),
+              if (i < state.messages.length) {
+                final m = state.messages[i];
+                final prevDate = i > 0 ? state.messages[i - 1].createdAt : null;
+                final showDivider = m.createdAt != null &&
+                    (i == 0 || !_isSameDay(prevDate, m.createdAt));
+
+                final bubble = MentorChatBubble(
+                  isUser: m.role == 'user',
+                  text: m.text,
+                  meta: m.meta,
+                  isMockFallback: m.isMockFallback,
+                  isError: m.isError,
+                );
+
+                if (!showDivider) return bubble;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    MentorDateDivider(date: m.createdAt!),
+                    bubble,
+                  ],
                 );
               }
-              final m = state.messages[i];
-              final isUser = m.role == 'user';
-              return Align(
-                alignment:
-                    isUser ? Alignment.centerRight : Alignment.centerLeft,
-                child: Container(
-                  margin: const EdgeInsets.only(
-                      bottom: EklavyaSpacing.space2),
-                  padding: const EdgeInsets.all(EklavyaSpacing.space3),
-                  constraints: const BoxConstraints(maxWidth: 320),
-                  decoration: BoxDecoration(
-                    color: isUser
-                        ? EklavyaColors.primary.withAlpha(0x33)
-                        : EklavyaColors.glassSurfaceStrong,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: EklavyaColors.glassBorder),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (m.meta != null)
-                        Text(
-                          m.meta!,
-                          style: EklavyaTypography.caption.copyWith(
-                            color: EklavyaColors.primaryVariant,
-                          ),
-                        ),
-                      LatexRenderer(
-                        content: m.text,
-                        style: EklavyaTypography.bodySmall
-                            .copyWith(color: EklavyaColors.textPrimary),
-                      ),
-                    ],
-                  ),
-                ),
+
+              if (state.chatLoading && i == state.messages.length) {
+                return const ThreeDotTypingIndicator();
+              }
+
+              return MentorChatBubble(
+                key: const Key('mentor_error_bubble'),
+                isUser: false,
+                isError: true,
+                text: 'Mentor unavailable — try again (${state.chatError})',
+                onRetry: controller.retryLastMessage,
               );
             },
           ),
         ),
-        if (state.chatError != null)
-          Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: EklavyaSpacing.space4),
-            child: Text(
-              state.chatError!,
-              style: EklavyaTypography.caption
-                  .copyWith(color: EklavyaColors.error),
-            ),
-          ),
         Padding(
           padding: const EdgeInsets.all(EklavyaSpacing.space3),
           child: Row(
             children: [
+              ActionChip(
+                key: const Key('mentor_input_lang_chip'),
+                avatar: const Icon(Icons.translate_rounded, size: 16),
+                label: Text(state.language.toUpperCase()),
+                onPressed: () async {
+                  final picked = await showMentorLanguageSheet(
+                    context,
+                    selectedCode: state.language,
+                  );
+                  if (picked != null) {
+                    controller.onLanguageChanged(picked);
+                  }
+                },
+              ),
+              const SizedBox(width: EklavyaSpacing.space1),
+              IconButton(
+                key: const Key('mentor_snap_solve_shortcut'),
+                tooltip: 'Snap & Solve OCR',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.photo_camera_outlined),
+                onPressed: () => showSnapAndSolveSheet(
+                  context,
+                  onAskFollowUpInChat: (prompt) {
+                    widget.inputController.text = prompt;
+                  },
+                  onSimilarQuestions: (_) => widget.onSwitchTab(1),
+                ),
+              ),
+              IconButton(
+                key: const Key('mentor_doubt_solver_shortcut'),
+                tooltip: 'Open Doubt Solver',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.psychology_alt_outlined),
+                onPressed: () => showDoubtSolverSheet(
+                  context,
+                  initialQuery: widget.inputController.text,
+                  subject: topic?.subject ?? 'Physics',
+                  language: state.language,
+                  onAskFollowUpInChat: (prompt) {
+                    widget.inputController.text = prompt;
+                  },
+                  onSimilarQuestions: (_) => widget.onSwitchTab(1),
+                ),
+              ),
               Expanded(
                 child: TextField(
-                  controller: inputController,
+                  controller: widget.inputController,
                   decoration: const InputDecoration(
                     hintText: 'Ask a conceptual doubt…',
                     border: OutlineInputBorder(),
@@ -422,9 +568,9 @@ class _ChatTab extends ConsumerWidget {
   }
 
   void _send() {
-    final text = inputController.text;
-    inputController.clear();
-    controller.sendMessage(text);
+    final text = widget.inputController.text;
+    widget.inputController.clear();
+    widget.controller.sendMessage(text);
   }
 }
 
@@ -513,15 +659,28 @@ class _DoubtSolverTab extends ConsumerWidget {
         ),
         if (state.sseError != null) ...[
           const SizedBox(height: EklavyaSpacing.space3),
-          ErrorState(title: 'Stream failed', message: state.sseError!),
+          ErrorState(
+            title: 'Stream failed',
+            message: state.sseError!,
+            onRetry: controller.runDoubtSolver,
+          ),
         ],
         if (state.sseBuffer.isNotEmpty) ...[
           const SizedBox(height: EklavyaSpacing.space4),
           GlassCard(
-            child: LatexRenderer(
-              content: state.sseBuffer,
-              style: EklavyaTypography.body
-                  .copyWith(color: EklavyaColors.textPrimary),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (state.sseIsMockFallback) ...[
+                  const AiFallbackBadge(),
+                  const SizedBox(height: EklavyaSpacing.space2),
+                ],
+                LatexRenderer(
+                  content: state.sseBuffer,
+                  style: EklavyaTypography.body
+                      .copyWith(color: EklavyaColors.textPrimary),
+                ),
+              ],
             ),
           ),
           if (!state.sseStreaming)
@@ -541,183 +700,17 @@ class _DoubtSolverTab extends ConsumerWidget {
 
 // ─── Tab 3: Mastery quiz ────────────────────────────────────────────────────
 
-class _QuizTab extends ConsumerWidget {
+class _QuizTab extends StatelessWidget {
   const _QuizTab({required this.state, required this.controller});
 
   final MentorState state;
   final MentorController controller;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final topic = state.selectedTopic;
-    final result = state.quizResult; // legacy DTO retained for API stability
-    return ListView(
-      padding: const EdgeInsets.all(EklavyaSpacing.space4),
-      children: [
-        Text(
-          'Mastery Gate Quiz',
-          style: EklavyaTypography.h2.copyWith(
-            color: EklavyaColors.textPrimary,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        const SizedBox(height: EklavyaSpacing.space2),
-        Text(
-          'Answer 5 real questions on "${topic?.name ?? 'the selected topic'}". The server grades your answers and derives the score — passing twice (≥70%) transitions the node to MASTERED; three failures lock a Concept Wall.',
-          style: EklavyaTypography.bodySmall
-              .copyWith(color: EklavyaColors.textSecondary),
-        ),
-        const SizedBox(height: EklavyaSpacing.space4),
-        // GAP-016: server-graded quiz — questions come from the backend and
-        // the score is derived server-side (no self-reported slider).
-        if (state.quizPhase == MasteryQuizPhase.running) ...[
-          for (final q in state.quizQuestions) ...[
-            GlassCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    q.type,
-                    style: EklavyaTypography.caption
-                        .copyWith(color: EklavyaColors.primaryVariant),
-                  ),
-                  const SizedBox(height: EklavyaSpacing.space1),
-                  Text(
-                    q.statementHtml.replaceAll(RegExp(r'<[^>]*>'), ''),
-                    style: EklavyaTypography.body,
-                  ),
-                  const SizedBox(height: EklavyaSpacing.space2),
-                  for (final opt in q.options) ...[
-                    RadioGroup<String>(
-                      groupValue: state.quizAnswers[q.questionId],
-                      onChanged: (v) =>
-                          controller.selectQuizAnswer(q.questionId, v),
-                      child: RadioListTile<String>(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        value: opt['key']?.toString() ?? '',
-                        title: Text(
-                          '${opt['key']}. ${(opt['html'] ?? '').toString().replaceAll(RegExp(r'<[^>]*>'), '')}',
-                          style: EklavyaTypography.bodySmall,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: EklavyaSpacing.space2),
-          ],
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed:
-                  state.quizSubmitting ? null : controller.submitQuizAnswers,
-              icon: const Icon(Icons.fact_check_outlined),
-              label: Text(state.quizSubmitting
-                  ? 'Grading on the server…'
-                  : 'Submit answers for grading'),
-            ),
-          ),
-          const SizedBox(height: EklavyaSpacing.space3),
-        ] else if (state.quizPhase == MasteryQuizPhase.graded &&
-            state.quizGraded != null) ...[
-          GlassCard(
-            child: Column(
-              children: [
-                Text(
-                  'Server-graded score: ${state.quizGraded!.scorePct}%',
-                  style: EklavyaTypography.h2.copyWith(
-                    color: state.quizGraded!.passed
-                        ? EklavyaColors.success
-                        : EklavyaColors.warning,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                Text(
-                  '${state.quizGraded!.correct}/${state.quizGraded!.totalQuestions} correct — state: ${state.quizGraded!.state}',
-                  style: EklavyaTypography.bodySmall
-                      .copyWith(color: EklavyaColors.textSecondary),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: EklavyaSpacing.space3),
-        ] else ...[
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed:
-                  (topic == null || state.quizSubmitting) ? null : controller.startQuiz,
-              icon: const Icon(Icons.quiz_outlined),
-              label: const Text('Start 5-question mastery quiz'),
-            ),
-          ),
-          const SizedBox(height: EklavyaSpacing.space3),
-        ],
-        if (state.quizError != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: EklavyaSpacing.space2),
-            child: ErrorState(
-              title: 'Quiz attempt failed',
-              message: state.quizError!,
-              onRetry: state.quizPhase == MasteryQuizPhase.running
-                  ? controller.submitQuizAnswers
-                  : controller.startQuiz,
-            ),
-          ),
-        // GAP-016: the old client-score submission button is gone — grading
-        // flows through startQuiz → submitQuizAnswers above.
-        if (result != null) ...[
-          const SizedBox(height: EklavyaSpacing.space4),
-          GlassCard(
-            borderColor: result.conceptWallLocked
-                ? EklavyaColors.warning
-                : result.passed
-                    ? EklavyaColors.success
-                    : EklavyaColors.glassBorder,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      result.conceptWallLocked
-                          ? Icons.lock_rounded
-                          : result.passed
-                              ? Icons.emoji_events_rounded
-                              : Icons.refresh_rounded,
-                      color: result.conceptWallLocked
-                          ? EklavyaColors.warning
-                          : result.passed
-                              ? EklavyaColors.success
-                              : EklavyaColors.textSecondary,
-                    ),
-                    const SizedBox(width: EklavyaSpacing.space2),
-                    Expanded(
-                      child: Text(
-                        'State: ${result.state} — ${result.passed ? 'quiz passed' : 'quiz failed'}',
-                        style: EklavyaTypography.h2.copyWith(
-                          color: EklavyaColors.textPrimary,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: EklavyaSpacing.space2),
-                Text(
-                  'Consecutive passes: ${result.consecutivePasses} • failures: ${result.consecutiveFailures}'
-                  '${result.conceptWallLocked ? ' • Concept Wall LOCKED' : ''}'
-                  '${result.events.isNotEmpty ? ' • Events: ${result.events.join(', ')}' : ''}',
-                  style: EklavyaTypography.bodySmall
-                      .copyWith(color: EklavyaColors.textSecondary),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
+  Widget build(BuildContext context) {
+    return MasteryQuizPanel(
+      state: state,
+      controller: controller,
     );
   }
 }

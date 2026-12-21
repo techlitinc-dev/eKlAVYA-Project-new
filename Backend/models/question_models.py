@@ -17,9 +17,13 @@ Author: Mentor AI Team
 Version: 1.0.0
 """
 
-from datetime import datetime
-from typing import Dict, List, Optional, Literal, Union, Any
-from pydantic import BaseModel, Field, field_validator, ConfigDict
+from datetime import datetime, timezone
+from html import escape
+from html.parser import HTMLParser
+import math
+import re
+from typing import Dict, List, Optional, Literal, Union, Any, Tuple
+from pydantic import BaseModel, Field, field_validator, model_validator, ConfigDict
 
 
 class QuestionOptions(BaseModel):
@@ -829,3 +833,615 @@ class GeneratedQuestionsResponse(BaseModel):
             }
         }
     )
+
+
+# ==================== PYQ CMS Storage Contract Models (Phase 05 Task 5.1) ====================
+
+
+STATEMENT_HTML_MAX_BYTES = 20 * 1024  # 20 KB
+SOLUTION_HTML_MAX_BYTES = 50 * 1024   # 50 KB
+NAT_MAX_ABS_VALUE = 1_000_000.0       # |value| <= 10^6
+
+ALLOWED_CMS_EXAMS: Dict[str, Tuple[str, str]] = {
+    "jee main": ("JEE Main", "jee_main"),
+    "jee_main": ("JEE Main", "jee_main"),
+    "jee-main": ("JEE Main", "jee_main"),
+    "jeemain": ("JEE Main", "jee_main"),
+    "jee advanced": ("JEE Advanced", "jee_advanced"),
+    "jee_advanced": ("JEE Advanced", "jee_advanced"),
+    "jee-advanced": ("JEE Advanced", "jee_advanced"),
+    "jeeadvanced": ("JEE Advanced", "jee_advanced"),
+    "neet": ("NEET-UG", "neet"),
+    "neet-ug": ("NEET-UG", "neet"),
+    "neet_ug": ("NEET-UG", "neet"),
+    "neet ug": ("NEET-UG", "neet"),
+    "neetug": ("NEET-UG", "neet"),
+    "mht-cet": ("MHT-CET", "mht_cet"),
+    "mht_cet": ("MHT-CET", "mht_cet"),
+    "mht cet": ("MHT-CET", "mht_cet"),
+    "mhtcet": ("MHT-CET", "mht_cet"),
+}
+
+ALLOWED_CMS_SUBJECTS: Dict[str, Tuple[str, str]] = {
+    "physics": ("Physics", "physics"),
+    "chemistry": ("Chemistry", "chemistry"),
+    "mathematics": ("Mathematics", "mathematics"),
+    "maths": ("Mathematics", "mathematics"),
+    "math": ("Mathematics", "mathematics"),
+    "biology": ("Biology", "biology"),
+}
+
+ALLOWED_CMS_TYPES = ("MCQ", "NAT")
+ALLOWED_CMS_DIFFICULTIES = ("easy", "medium", "hard")
+
+_LATEX_DELIM_RE = re.compile(
+    r"\$\$.*?\$\$"
+    r"|\\\[.*?\\\]"
+    r"|\\\(.*?\\\)"
+    r"|(?<!\$)\$(?!\$)(?:[^$\\]|\\.)+?(?<!\$)\$(?!\$)",
+    re.DOTALL,
+)
+_SAFE_IMG_SRC_RE = re.compile(
+    r"^(?:https?://|/|data:image/(?:png|jpeg|jpg|webp|gif);base64,)",
+    re.IGNORECASE,
+)
+_ALLOWED_HTML_TAGS = frozenset({
+    "p", "br", "b", "strong", "i", "em", "u", "s", "sub", "sup",
+    "ul", "ol", "li", "span", "div", "code", "pre", "blockquote",
+    "table", "thead", "tbody", "tr", "th", "td", "img", "hr",
+    "h1", "h2", "h3", "h4", "h5", "h6",
+})
+_DROP_CONTENT_HTML_TAGS = frozenset({
+    "script", "style", "iframe", "object", "embed", "noscript",
+})
+_VOID_HTML_TAGS = frozenset({"br", "hr", "img"})
+_ALLOWED_HTML_ATTRS: Dict[str, frozenset[str]] = {
+    "*": frozenset({"class"}),
+    "img": frozenset({"src", "alt", "width", "height"}),
+    "td": frozenset({"colspan", "rowspan"}),
+    "th": frozenset({"colspan", "rowspan"}),
+}
+
+
+class _AllowListHTMLSanitizer(HTMLParser):
+    """HTML allow-list parser that strips dangerous tags (`script`, etc.) and all `on*` attrs."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._parts: List[str] = []
+        self._drop_stack: List[str] = []
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        t = tag.lower()
+        if t in _DROP_CONTENT_HTML_TAGS:
+            self._drop_stack.append(t)
+            return
+        if self._drop_stack or t not in _ALLOWED_HTML_TAGS:
+            return
+        attr_str = self._format_safe_attrs(t, attrs)
+        self._parts.append(f"<{t}{attr_str}>")
+
+    def handle_startendtag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        t = tag.lower()
+        if t in _DROP_CONTENT_HTML_TAGS or self._drop_stack or t not in _ALLOWED_HTML_TAGS:
+            return
+        attr_str = self._format_safe_attrs(t, attrs)
+        if t in _VOID_HTML_TAGS:
+            self._parts.append(f"<{t}{attr_str} />")
+        else:
+            self._parts.append(f"<{t}{attr_str}></{t}>")
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in _DROP_CONTENT_HTML_TAGS:
+            for idx in range(len(self._drop_stack) - 1, -1, -1):
+                if self._drop_stack[idx] == t:
+                    del self._drop_stack[idx:]
+                    break
+            return
+        if self._drop_stack or t not in _ALLOWED_HTML_TAGS or t in _VOID_HTML_TAGS:
+            return
+        self._parts.append(f"</{t}>")
+
+    def handle_data(self, data: str) -> None:
+        if not self._drop_stack:
+            self._parts.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        if not self._drop_stack:
+            self._parts.append(f"&{name};")
+
+    def handle_charref(self, name: str) -> None:
+        if not self._drop_stack:
+            self._parts.append(f"&#{name};")
+
+    def _format_safe_attrs(
+        self, tag: str, attrs: List[Tuple[str, Optional[str]]]
+    ) -> str:
+        allowed = _ALLOWED_HTML_ATTRS["*"] | _ALLOWED_HTML_ATTRS.get(tag, frozenset())
+        kept: List[str] = []
+        for raw_name, raw_val in attrs:
+            if not raw_name:
+                continue
+            name = raw_name.strip().lower()
+            if name.startswith("on") or name not in allowed:
+                continue
+            val = "" if raw_val is None else str(raw_val)
+            if name == "src":
+                if not _SAFE_IMG_SRC_RE.match(val.strip()):
+                    continue
+            elif name in ("colspan", "rowspan") and not val.strip().isdigit():
+                continue
+            kept.append(f' {name}="{escape(val, quote=True)}"')
+        return "".join(kept)
+
+    def result(self) -> str:
+        return "".join(self._parts)
+
+
+def sanitize_cms_html(raw_html: str) -> str:
+    """Apply HTML allow-list sanitization while preserving LaTeX delimiter blocks verbatim."""
+    if not isinstance(raw_html, str):
+        raise ValueError("HTML field must be a string")
+
+    placeholders: Dict[str, str] = {}
+
+    def _protect_latex(match: re.Match[str]) -> str:
+        span = match.group(0)
+        # Never shield embedded <script tags if someone crafts $ <script> $
+        if "<script" in span.lower():
+            return span
+        token = f"EKLAVYA__LATEX_{len(placeholders)}__TOKEN"
+        while token in raw_html or token in placeholders:
+            token = f"{token}_X"
+        placeholders[token] = span
+        return token
+
+    protected = _LATEX_DELIM_RE.sub(_protect_latex, raw_html)
+    parser = _AllowListHTMLSanitizer()
+    parser.feed(protected)
+    parser.close()
+    cleaned = parser.result()
+    for token, latex_span in placeholders.items():
+        cleaned = cleaned.replace(token, latex_span)
+    return cleaned.strip()
+
+
+def validate_and_sanitize_statement_html(value: Any) -> str:
+    """Enforce 20 KB UTF-8 limit and HTML allow-list on question statements."""
+    if not isinstance(value, str):
+        raise ValueError("statement_html must be a string")
+    if len(value.encode("utf-8")) > STATEMENT_HTML_MAX_BYTES:
+        raise ValueError(
+            f"statement_html exceeds max size of {STATEMENT_HTML_MAX_BYTES} bytes (20 KB)"
+        )
+    cleaned = sanitize_cms_html(value)
+    if not cleaned:
+        raise ValueError("statement_html cannot be empty")
+    if len(cleaned.encode("utf-8")) > STATEMENT_HTML_MAX_BYTES:
+        raise ValueError(
+            f"statement_html exceeds max size of {STATEMENT_HTML_MAX_BYTES} bytes (20 KB)"
+        )
+    return cleaned
+
+
+def validate_and_sanitize_solution_html(value: Any) -> str:
+    """Enforce 50 KB UTF-8 limit and HTML allow-list on question solutions."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("solution_html must be a string")
+    if len(value.encode("utf-8")) > SOLUTION_HTML_MAX_BYTES:
+        raise ValueError(
+            f"solution_html exceeds max size of {SOLUTION_HTML_MAX_BYTES} bytes (50 KB)"
+        )
+    cleaned = sanitize_cms_html(value)
+    if len(cleaned.encode("utf-8")) > SOLUTION_HTML_MAX_BYTES:
+        raise ValueError(
+            f"solution_html exceeds max size of {SOLUTION_HTML_MAX_BYTES} bytes (50 KB)"
+        )
+    return cleaned
+
+
+def normalize_cms_exam(exam: Optional[str] = None, exam_id: Optional[str] = None) -> Tuple[str, str]:
+    """Validate and resolve `(canonical_exam, canonical_exam_id)` against allowed exams."""
+    raw = (exam if exam is not None and str(exam).strip() else exam_id) or ""
+    key = str(raw).strip().lower()
+    if key not in ALLOWED_CMS_EXAMS:
+        raise ValueError(
+            f"Unsupported exam '{raw}'. Allowed: {sorted({v[0] for v in ALLOWED_CMS_EXAMS.values()})}"
+        )
+    return ALLOWED_CMS_EXAMS[key]
+
+
+def normalize_cms_subject(subject: Optional[str] = None, subject_id: Optional[str] = None) -> Tuple[str, str]:
+    """Validate and resolve `(canonical_subject, canonical_subject_id)` against allowed subjects."""
+    raw = (subject if subject is not None and str(subject).strip() else subject_id) or ""
+    key = str(raw).strip().lower()
+    if key not in ALLOWED_CMS_SUBJECTS:
+        raise ValueError(
+            f"Unsupported subject '{raw}'. Allowed: {sorted({v[0] for v in ALLOWED_CMS_SUBJECTS.values()})}"
+        )
+    return ALLOWED_CMS_SUBJECTS[key]
+
+
+def validate_nat_numeric(value: Any) -> float:
+    """Validate NAT numeric answer is finite float within |value| <= 10^6."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError("correct_numeric must be a valid finite number for NAT questions")
+    try:
+        num = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"correct_numeric must be a float: {exc}") from exc
+    if not math.isfinite(num):
+        raise ValueError("correct_numeric must be finite")
+    if abs(num) > NAT_MAX_ABS_VALUE:
+        raise ValueError(f"correct_numeric magnitude must satisfy |value| <= {int(NAT_MAX_ABS_VALUE)}")
+    return num
+
+
+def slugify_cms_segment(text: str, default: str = "topic") -> str:
+    """Normalize display strings cleanly into lowercase snake-case identifier segments."""
+    slug = re.sub(r"[^a-z0-9]+", "_", str(text or "").strip().lower()).strip("_")
+    return slug or default
+
+
+class CMSOption(BaseModel):
+    """Canonical MCQ option item `{key, html}` with HTML allow-list sanitization."""
+
+    key: str = Field(..., min_length=1, max_length=10)
+    html: str = Field(..., min_length=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_legacy_option_keys(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            copied = dict(data)
+            if "key" not in copied and copied.get("id") is not None:
+                copied["key"] = copied.get("id")
+            if "html" not in copied:
+                copied["html"] = (
+                    copied.get("textHtml")
+                    if copied.get("textHtml") is not None
+                    else copied.get("text", "")
+                )
+            return copied
+        return data
+
+    @field_validator("key")
+    @classmethod
+    def _norm_key(cls, v: str) -> str:
+        cleaned = str(v).strip().upper()
+        if not cleaned:
+            raise ValueError("Option key cannot be empty")
+        return cleaned
+
+    @field_validator("html")
+    @classmethod
+    def _sanitize_opt_html(cls, v: str) -> str:
+        if not isinstance(v, str):
+            raise ValueError("Option html must be a string")
+        if len(v.encode("utf-8")) > STATEMENT_HTML_MAX_BYTES:
+            raise ValueError("Option html exceeds max size of 20 KB")
+        cleaned = sanitize_cms_html(v)
+        if not cleaned:
+            raise ValueError("Option html cannot be empty")
+        return cleaned
+
+
+class CMSQuestionRecord(BaseModel):
+    """Canonical stored PYQ question row for SuperAdmin CMS (Task 5.1)."""
+
+    id: str = Field(..., min_length=1, max_length=128)
+    exam: str
+    year: int = Field(..., ge=1970, le=2100)
+    shift: str = Field(default="")
+    subject: str
+    chapter: str = Field(..., min_length=1, max_length=200)
+    topic: str = Field(..., min_length=1, max_length=200)
+    type: Literal["MCQ", "NAT"]
+    statement_html: str
+    options: List[CMSOption] = Field(default_factory=list)
+    correct_option: Optional[str] = None
+    correct_numeric: Optional[float] = None
+    solution_html: str = ""
+    difficulty: Literal["easy", "medium", "hard"]
+    source_ref: Optional[str] = None
+    published: bool = True
+    created_at: str
+    updated_at: str
+
+
+def _remap_cms_aliases(raw: Any) -> Any:
+    if not isinstance(raw, dict):
+        return raw
+    d = dict(raw)
+    alias_pairs = (
+        ("statementHtml", "statement_html"),
+        ("solutionHtml", "solution_html"),
+        ("correctOption", "correct_option"),
+        ("numericalAnswer", "correct_numeric"),
+        ("sourceRef", "source_ref"),
+    )
+    for src_key, dst_key in alias_pairs:
+        if dst_key not in d and src_key in d:
+            d[dst_key] = d[src_key]
+    if ("exam" not in d or not str(d.get("exam") or "").strip()) and d.get("examId"):
+        d["exam"] = d["examId"]
+    if ("subject" not in d or not str(d.get("subject") or "").strip()) and d.get("subjectId"):
+        d["subject"] = d["subjectId"]
+    return d
+
+
+def _validate_cms_answer_consistency(
+    q_type: str,
+    options: List[CMSOption],
+    correct_option: Optional[str],
+    correct_numeric: Optional[float],
+) -> Tuple[Optional[str], Optional[float]]:
+    if q_type == "MCQ":
+        if len(options) < 2:
+            raise ValueError("MCQ questions require at least 2 options")
+        if not correct_option or not str(correct_option).strip():
+            raise ValueError("MCQ questions require correct_option")
+        opt_norm = str(correct_option).strip().upper()
+        option_keys = {o.key for o in options}
+        if opt_norm not in option_keys:
+            raise ValueError(
+                f"correct_option '{opt_norm}' must match one of option keys {sorted(option_keys)}"
+            )
+        return opt_norm, None
+
+    num_val = validate_nat_numeric(correct_numeric)
+    return None, num_val
+
+
+class CMSQuestionCreate(BaseModel):
+    """Input payload model for creating a PYQ question in the CMS."""
+
+    id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    exam: str
+    year: int = Field(..., ge=1970, le=2100)
+    shift: str = Field(default="")
+    subject: str
+    chapter: str = Field(..., min_length=1, max_length=200)
+    topic: str = Field(..., min_length=1, max_length=200)
+    type: Literal["MCQ", "NAT"] = "MCQ"
+    statement_html: str
+    options: List[CMSOption] = Field(default_factory=list)
+    correct_option: Optional[str] = None
+    correct_numeric: Optional[float] = None
+    solution_html: str = ""
+    difficulty: Literal["easy", "medium", "hard"] = "medium"
+    source_ref: Optional[str] = Field(default=None, max_length=500)
+    published: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_inputs(cls, data: Any) -> Any:
+        d = _remap_cms_aliases(data)
+        if isinstance(d, dict):
+            if "type" in d and isinstance(d["type"], str):
+                d["type"] = d["type"].strip().upper()
+            if "difficulty" in d and isinstance(d["difficulty"], str):
+                d["difficulty"] = d["difficulty"].strip().lower()
+        return d
+
+    @field_validator("exam")
+    @classmethod
+    def _validate_exam(cls, v: str) -> str:
+        return normalize_cms_exam(v)[0]
+
+    @field_validator("subject")
+    @classmethod
+    def _validate_subject(cls, v: str) -> str:
+        return normalize_cms_subject(v)[0]
+
+    @field_validator("chapter", "topic")
+    @classmethod
+    def _validate_non_empty_label(cls, v: str) -> str:
+        cleaned = str(v).strip()
+        if not cleaned:
+            raise ValueError("Field cannot be blank")
+        return cleaned
+
+    @field_validator("shift")
+    @classmethod
+    def _clean_shift(cls, v: Optional[str]) -> str:
+        return str(v or "").strip()
+
+    @field_validator("statement_html")
+    @classmethod
+    def _validate_statement(cls, v: str) -> str:
+        return validate_and_sanitize_statement_html(v)
+
+    @field_validator("solution_html")
+    @classmethod
+    def _validate_solution(cls, v: Optional[str]) -> str:
+        return validate_and_sanitize_solution_html(v)
+
+    @field_validator("correct_numeric")
+    @classmethod
+    def _validate_numeric_if_present(cls, v: Optional[float]) -> Optional[float]:
+        if v is None:
+            return None
+        return validate_nat_numeric(v)
+
+    @model_validator(mode="after")
+    def _check_type_and_answer(self) -> "CMSQuestionCreate":
+        opt, num = _validate_cms_answer_consistency(
+            self.type, self.options, self.correct_option, self.correct_numeric
+        )
+        self.correct_option = opt
+        self.correct_numeric = num
+        return self
+
+
+class CMSQuestionUpdate(BaseModel):
+    """Partial update payload model for PYQ CMS mutations (Task 5.1/5.2)."""
+
+    exam: Optional[str] = None
+    year: Optional[int] = Field(default=None, ge=1970, le=2100)
+    shift: Optional[str] = None
+    subject: Optional[str] = None
+    chapter: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    topic: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    type: Optional[Literal["MCQ", "NAT"]] = None
+    statement_html: Optional[str] = None
+    options: Optional[List[CMSOption]] = None
+    correct_option: Optional[str] = None
+    correct_numeric: Optional[float] = None
+    solution_html: Optional[str] = None
+    difficulty: Optional[Literal["easy", "medium", "hard"]] = None
+    source_ref: Optional[str] = Field(default=None, max_length=500)
+    published: Optional[bool] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_inputs(cls, data: Any) -> Any:
+        d = _remap_cms_aliases(data)
+        if isinstance(d, dict):
+            if "type" in d and isinstance(d["type"], str):
+                d["type"] = d["type"].strip().upper()
+            if "difficulty" in d and isinstance(d["difficulty"], str):
+                d["difficulty"] = d["difficulty"].strip().lower()
+        return d
+
+    @field_validator("exam")
+    @classmethod
+    def _validate_exam(cls, v: Optional[str]) -> Optional[str]:
+        return normalize_cms_exam(v)[0] if v is not None else None
+
+    @field_validator("subject")
+    @classmethod
+    def _validate_subject(cls, v: Optional[str]) -> Optional[str]:
+        return normalize_cms_subject(v)[0] if v is not None else None
+
+    @field_validator("statement_html")
+    @classmethod
+    def _validate_statement(cls, v: Optional[str]) -> Optional[str]:
+        return validate_and_sanitize_statement_html(v) if v is not None else None
+
+    @field_validator("solution_html")
+    @classmethod
+    def _validate_solution(cls, v: Optional[str]) -> Optional[str]:
+        return validate_and_sanitize_solution_html(v) if v is not None else None
+
+    @field_validator("correct_numeric")
+    @classmethod
+    def _validate_numeric_if_present(cls, v: Optional[float]) -> Optional[float]:
+        if v is None:
+            return None
+        return validate_nat_numeric(v)
+
+
+def cms_record_to_storage(
+    record: CMSQuestionRecord,
+    existing: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Serialize a canonical CMSQuestionRecord into pyq_and_colleges.json format (preserving student CPYQB fields)."""
+    base = dict(existing or {})
+    canon_exam, exam_id = normalize_cms_exam(record.exam)
+    canon_subject, subject_id = normalize_cms_subject(record.subject)
+    chapter_id = slugify_cms_segment(record.chapter, default="general")
+    topic_id = slugify_cms_segment(record.topic, default="general")
+    options_dicts = [o.model_dump(mode="json") for o in record.options]
+
+    base.update({
+        "id": record.id,
+        "examId": exam_id,
+        "exam": canon_exam,
+        "subjectId": subject_id,
+        "subject": canon_subject,
+        "chapterId": base.get("chapterId") if existing and base.get("chapter") == record.chapter else chapter_id,
+        "chapter": record.chapter,
+        "topicId": base.get("topicId") if existing and base.get("topic") == record.topic else topic_id,
+        "topic": record.topic,
+        "year": record.year,
+        "shift": record.shift,
+        "type": record.type,
+        "difficulty": record.difficulty,
+        "statementHtml": record.statement_html,
+        "statement_html": record.statement_html,
+        "options": options_dicts,
+        "correctOption": record.correct_option,
+        "correct_option": record.correct_option,
+        "numericalAnswer": record.correct_numeric,
+        "correct_numeric": record.correct_numeric,
+        "solutionHtml": record.solution_html,
+        "solution_html": record.solution_html,
+        "sourceRef": record.source_ref,
+        "source_ref": record.source_ref,
+        "published": bool(record.published),
+        "created_at": record.created_at,
+        "updated_at": record.updated_at,
+    })
+    base.setdefault("revisionZone", "high_yield")
+    base.setdefault("contentType", "practice")
+    base.setdefault("correctMarks", 4)
+    base.setdefault("negativeMarks", -1 if record.type == "MCQ" else 0)
+    return base
+
+
+def storage_to_cms_dict(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize any pyq_questions JSON row into canonical Task 5.1 CMS fields."""
+    q_type = str(raw.get("type") or "MCQ").strip().upper()
+    num_val = raw.get("correct_numeric")
+    if num_val is None:
+        num_val = raw.get("numericalAnswer")
+    corr_opt = raw.get("correct_option")
+    if corr_opt is None:
+        corr_opt = raw.get("correctOption")
+    stmt = raw.get("statement_html")
+    if stmt is None:
+        stmt = raw.get("statementHtml") or ""
+    sol = raw.get("solution_html")
+    if sol is None:
+        sol = raw.get("solutionHtml") or ""
+    src = raw.get("source_ref")
+    if src is None:
+        src = raw.get("sourceRef")
+
+    fallback_ts = raw.get("updated_at") or raw.get("created_at") or ""
+    exam_str = str(raw.get("exam") or raw.get("examId") or "")
+    subject_str = str(raw.get("subject") or raw.get("subjectId") or "")
+    chapter_str = str(raw.get("chapter") or "")
+    topic_str = str(raw.get("topic") or "")
+    exam_id = str(raw.get("examId") or slugify_cms_segment(exam_str, "jee_main"))
+    subject_id = str(raw.get("subjectId") or slugify_cms_segment(subject_str, "physics"))
+    chapter_id = str(raw.get("chapterId") or slugify_cms_segment(chapter_str, "general"))
+    topic_id = str(raw.get("topicId") or slugify_cms_segment(topic_str, "general"))
+
+    return {
+        "id": str(raw.get("id") or ""),
+        "exam": exam_str,
+        "examId": exam_id,
+        "year": int(raw.get("year") or 0),
+        "shift": str(raw.get("shift") or ""),
+        "subject": subject_str,
+        "subjectId": subject_id,
+        "chapter": chapter_str,
+        "chapterId": chapter_id,
+        "topic": topic_str,
+        "topicId": topic_id,
+        "type": q_type,
+        "statement_html": str(stmt),
+        "statementHtml": str(stmt),
+        "options": list(raw.get("options") or []),
+        "correct_option": corr_opt,
+        "correctOption": corr_opt,
+        "correct_numeric": num_val,
+        "numericalAnswer": num_val,
+        "solution_html": str(sol),
+        "solutionHtml": str(sol),
+        "difficulty": str(raw.get("difficulty") or "medium").lower(),
+        "source_ref": src,
+        "sourceRef": src,
+        "contentType": raw.get("contentType", "practice"),
+        "revisionZone": raw.get("revisionZone", "high_yield"),
+        "correctMarks": raw.get("correctMarks", 4),
+        "negativeMarks": raw.get("negativeMarks", -1 if q_type == "MCQ" else 0),
+        "published": raw.get("published") is not False,
+        "created_at": str(raw.get("created_at") or fallback_ts),
+        "updated_at": str(raw.get("updated_at") or fallback_ts),
+    }

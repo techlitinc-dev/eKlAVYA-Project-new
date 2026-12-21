@@ -1,7 +1,6 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { PermissionDeniedState } from '../../components/glass/PermissionDeniedState';
 import { SkeletonLoader } from '../../components/glass/SkeletonLoader';
 
 export interface RequireSuperadminProps {
@@ -10,11 +9,11 @@ export interface RequireSuperadminProps {
 
 /**
  * Route protection wrapper requiring the active session to hold role === 'superadmin'.
- * Renders PermissionDeniedState with a redirect to login if unauthorized.
+ * Redirects unauthenticated or non-superadmin sessions to `/superadmin/login`.
  */
 export const RequireSuperadmin: React.FC<RequireSuperadminProps> = ({ children }) => {
-  const { user, loading } = useAuth();
-  const navigate = useNavigate();
+  const { user, superadminSession, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -25,18 +24,12 @@ export const RequireSuperadmin: React.FC<RequireSuperadminProps> = ({ children }
     );
   }
 
-  if (user?.role !== 'superadmin') {
-    return (
-      <div className="min-h-[70vh] flex items-center justify-center p-6">
-        <PermissionDeniedState
-          title="SuperAdmin Privileges Required"
-          message="Your active session does not possess SuperAdmin privileges. Please log in with a designated administrator account."
-          backLabel="Go to Login"
-          onBack={() => navigate('/superadmin/login')}
-        />
-      </div>
-    );
+  const isAuthorized = user?.role === 'superadmin' || superadminSession?.role === 'superadmin';
+  if (!isAuthorized) {
+    return <Navigate to="/superadmin/login" replace state={{ from: location }} />;
   }
 
   return <>{children}</>;
 };
+
+export default RequireSuperadmin;

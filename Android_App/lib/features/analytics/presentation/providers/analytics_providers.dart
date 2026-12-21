@@ -64,25 +64,31 @@ final aiProcessingControllerProvider = StateNotifierProvider.autoDispose
 
 /// FutureProvider family to fetch an [AnalyticsReport] by analyticsId.
 final analyticsReportProvider = FutureProvider.autoDispose
-    .family<AnalyticsReport, String>((ref, analyticsId) async {
-  final repo = ref.watch(analyticsRepositoryProvider);
-  final result = await repo.getReport(analyticsId);
-  return switch (result) {
-    ApiSuccess(:final data) => data,
-    ApiFailure(:final error) => throw Exception(error.message),
-  };
-});
+    .family<AnalyticsReport, String>(
+  (ref, analyticsId) async {
+    final repo = ref.watch(analyticsRepositoryProvider);
+    final result = await repo.getReport(analyticsId);
+    return switch (result) {
+      ApiSuccess(:final data) => data,
+      ApiFailure(:final error) => throw error,
+    };
+  },
+  retry: (_, _) => null,
+);
 
 /// FutureProvider family to fetch history of reports for a student.
 final studentAnalyticsHistoryProvider = FutureProvider.autoDispose
-    .family<List<AnalyticsReport>, String>((ref, studentId) async {
-  final repo = ref.watch(analyticsRepositoryProvider);
-  final result = await repo.getStudentHistory(studentId);
-  return switch (result) {
-    ApiSuccess(:final data) => data,
-    ApiFailure(:final error) => throw Exception(error.message),
-  };
-});
+    .family<List<AnalyticsReport>, String>(
+  (ref, studentId) async {
+    final repo = ref.watch(analyticsRepositoryProvider);
+    final result = await repo.getStudentHistory(studentId);
+    return switch (result) {
+      ApiSuccess(:final data) => data,
+      ApiFailure(:final error) => throw error,
+    };
+  },
+  retry: (_, _) => null,
+);
 
 /// FutureProvider family to fetch optional AI insights for an analyticsId.
 final reportInsightsProvider = FutureProvider.autoDispose

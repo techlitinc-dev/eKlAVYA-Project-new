@@ -79,8 +79,13 @@ pages) with `ApiResult<T>` error handling and per-slice loading/error state.
 ```bash
 flutter pub get
 flutter analyze        # "No issues found!" (0 errors / 0 warnings / 0 infos)
-flutter test           # 421 tests passing (verified 2026-12-14)
-flutter run            # device/emulator; backend expected on :8000
+flutter test           # Run unit & widget tests
+flutter run            # Emulator/simulator (defaults to http://10.0.2.2:8000 on Android)
+
+# Debug run with explicit dart-defines (physical device / custom host & Razorpay test key)
+flutter run \
+  --dart-define=EKLAVYA_BASE_URL=http://10.0.2.2:8000 \
+  --dart-define=RAZORPAY_KEY_ID=rzp_test_your_key
 ```
 
 From the repository root, `./scripts/verify_release.sh` runs the full release

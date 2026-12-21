@@ -11,6 +11,7 @@ import 'package:eklavya_app/features/analytics/data/dto/analytics_dtos.dart';
 import 'package:eklavya_app/features/analytics/domain/repositories/analytics_repository.dart';
 import 'package:eklavya_app/features/analytics/presentation/providers/analytics_providers.dart';
 import 'package:eklavya_app/features/schedule/data/dto/schedule_dtos.dart';
+import 'package:eklavya_app/features/schedule/domain/models/schedule_models.dart';
 import 'package:eklavya_app/features/schedule/domain/repositories/schedule_repository.dart';
 import 'package:eklavya_app/features/schedule/presentation/controllers/schedule_generate_controller.dart';
 import 'package:eklavya_app/features/schedule/presentation/pages/child_schedule_page.dart';
@@ -99,7 +100,11 @@ class FlowScheduleRepo implements ParentScheduleRepository, ChildScheduleReposit
   }
 
   @override
-  Future<ApiResult<Schedule>> regenerateSchedule(String scheduleId, int currentDay) async {
+  Future<ApiResult<Schedule>> regenerateSchedule(
+    String scheduleId,
+    int currentDay, {
+    String? reason,
+  }) async {
     currentSchedule = currentSchedule?.copyWith(dailyStudyHours: 5.0);
     return ApiSuccess(currentSchedule!);
   }
@@ -128,6 +133,55 @@ class FlowScheduleRepo implements ParentScheduleRepository, ChildScheduleReposit
   Future<void> clearCachedSchedule(String studentId) async {
     currentSchedule = null;
   }
+
+  @override
+  Future<ApiResult<ScheduleGenerationStatus>> getGenerationStatus(
+    String scheduleOrJobId,
+  ) async =>
+      ApiSuccess(
+        ScheduleGenerationStatus(status: 'completed', schedule: currentSchedule),
+      );
+
+  @override
+  Future<ApiResult<TopicMaterialBundle>> resolveStudyMaterials({
+    required String examType,
+    required String subject,
+    required String topic,
+    List<String> subtopics = const [],
+    String? studentId,
+  }) async =>
+      ApiSuccess(
+        TopicMaterialBundle(examType: examType, subject: subject, topic: topic),
+      );
+
+  @override
+  Future<ApiResult<void>> trackStudyMaterialProgress({
+    required String studentId,
+    required String materialId,
+    required String action,
+    int timeSpentMin = 0,
+  }) async =>
+      const ApiSuccess<void>(null);
+
+  @override
+  Future<ApiResult<MaterialPracticeGrade>> submitStudyMaterialPractice({
+    required String setId,
+    required Map<String, String> answers,
+  }) async =>
+      ApiSuccess(
+        MaterialPracticeGrade(setId: setId, total: 0, correct: 0, scorePercent: 0),
+      );
+
+  @override
+  Future<ApiResult<List<DueRevisionItem>>> getDueRevisions(String studentId) async =>
+      const ApiSuccess<List<DueRevisionItem>>(<DueRevisionItem>[]);
+
+  @override
+  Future<ApiResult<void>> markRevisionComplete({
+    required String studentId,
+    required String topicId,
+  }) async =>
+      const ApiSuccess<void>(null);
 }
 
 class FlowAnalyticsRepo implements AnalyticsRepository {
@@ -262,7 +316,9 @@ void main() {
           const ParentScheduleViewerPage(childId: 'child_flow_user'),
         ),
       );
-      await tester.pumpAndSettle();
+      // Controlled frame pumping: ScheduleCard renders GlassProgress with a repeating sheen animation.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
 
       expect(find.text('Study Plan'), findsOneWidget);
       expect(find.text('Thermodynamics Laws'), findsOneWidget);
@@ -274,7 +330,8 @@ void main() {
           const ChildSchedulePage(),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
 
       expect(find.text('My Study Schedule'), findsOneWidget);
       expect(find.text('Thermodynamics Laws'), findsOneWidget);

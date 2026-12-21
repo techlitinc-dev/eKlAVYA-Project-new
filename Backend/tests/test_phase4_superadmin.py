@@ -128,7 +128,7 @@ class TestDurableAudit:
         events = [
             e.to_dict()
             for e in db.collection("audit_events").stream()
-            if (e.to_dict() or {}).get("action") == "UPDATE_SYSTEM_CONFIG"
+            if (e.to_dict() or {}).get("action") in ("UPDATE_SYSTEM_CONFIG", "config.update")
         ]
         assert events, "audit event must be durable"
         assert events[-1]["actor"] == "admin_test@eklavya.ai"
@@ -137,7 +137,8 @@ class TestDurableAudit:
     def test_system_config_audit_view_reads_durable_log(self, client: TestClient):
         r = client.get("/api/superadmin/system-config", headers=adminauth())
         assert r.status_code == 200
-        logs = r.json()["audit_logs"]
+        raw_logs = r.json()["audit_logs"]
+        logs = raw_logs["items"] if isinstance(raw_logs, dict) else raw_logs
         assert isinstance(logs, list)
         # The durable view is server-authoritative: every entry has an actor
         # and outcome, and none may use the old default persona.

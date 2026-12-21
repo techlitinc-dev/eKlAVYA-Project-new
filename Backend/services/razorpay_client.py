@@ -82,6 +82,25 @@ class RazorpayVerificationError(RazorpayClientError):
     pass
 
 
+_PLACEHOLDER_MARKERS = {
+    "changeme",
+    "placeholder",
+    "your_razorpay_key_id",
+    "your_razorpay_key_secret",
+    "rzp_test_placeholder",
+}
+
+
+def is_placeholder_razorpay_credential(value: Optional[str]) -> bool:
+    """Return True when a Razorpay credential is empty or an example placeholder."""
+    if not value:
+        return True
+    cleaned = value.strip().lower()
+    if not cleaned:
+        return True
+    return cleaned in _PLACEHOLDER_MARKERS or cleaned.startswith("your_")
+
+
 class RazorpayClient:
     """
     Razorpay client wrapper for payment operations.
@@ -157,6 +176,14 @@ class RazorpayClient:
         except Exception as e:
             logger.error(f"Failed to initialize Razorpay client: {e}")
             raise RazorpayConfigurationError(f"Failed to initialize Razorpay client: {e}")
+
+    @property
+    def is_configured(self) -> bool:
+        """Return True when non-placeholder Razorpay credentials are configured."""
+        return (
+            not is_placeholder_razorpay_credential(self.key_id)
+            and not is_placeholder_razorpay_credential(self._key_secret)
+        )
     
     def create_order(
         self,
@@ -234,6 +261,14 @@ class RazorpayClient:
         if notes:
             order_data["notes"] = notes
         
+        if not self.is_configured:
+            msg = (
+                "Razorpay credentials are not configured in this environment. "
+                "Set valid RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to create payment orders."
+            )
+            logger.warning(msg)
+            raise RazorpayConfigurationError(msg)
+
         try:
             # Create order via Razorpay API
             logger.debug(f"Calling Razorpay API to create order with receipt: {receipt}")
@@ -248,6 +283,10 @@ class RazorpayClient:
             
         except BadRequestError as e:
             logger.error(f"Razorpay rejected the order request: {e}")
+            if "authentication" in str(e).lower():
+                raise RazorpayConfigurationError(
+                    "Razorpay rejected the configured API credentials (Authentication failed)."
+                )
             raise RazorpayOrderError(f"Razorpay rejected the order request: {e}")
         except ServerError as e:
             logger.error(f"Razorpay order service unavailable: {e}")

@@ -1347,6 +1347,20 @@ class TestAuthenticationAndAuthorization:
                         json={"title": "Admin drill", "questionIds": [self.PUBLISHED_MCQ]})
         assert r.status_code == 201
 
+    def test_superadmin_can_create_assignment_with_autopicked_questions(self, client: TestClient):
+        r = client.post(
+            "/api/assignment/teacher/create",
+            headers=adminauth(),
+            json={"title": "Biology Auto Drill", "subjectId": "biology", "questionCount": 3},
+        )
+        assert r.status_code == 201, r.text
+        body = r.json()
+        assert len(body["joinCode"]) == 6
+        assert body["questionCount"] >= 1
+        fetched = client.get(f"/api/assignment/student/id/{body['joinCode']}", headers=adminauth())
+        assert fetched.status_code == 200
+        assert fetched.json()["data"]["joinCode"] == body["joinCode"]
+
     # 14. SuperAdmin cross-student access -> allowed
     def test_superadmin_can_access_any_student(self, client: TestClient):
         r = client.get("/api/cpyqb/stats",

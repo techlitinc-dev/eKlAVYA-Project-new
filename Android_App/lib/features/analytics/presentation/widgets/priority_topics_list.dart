@@ -45,10 +45,12 @@ class PriorityTopicsList extends StatelessWidget {
               color: EklavyaColors.warning,
             ),
             const SizedBox(width: EklavyaSpacing.space2),
-            Text(
-              title,
-              style: EklavyaTypography.h2.copyWith(
-                color: EklavyaColors.textPrimary,
+            Expanded(
+              child: Text(
+                title,
+                style: EklavyaTypography.h2.copyWith(
+                  color: EklavyaColors.textPrimary,
+                ),
               ),
             ),
           ],

@@ -17,7 +17,7 @@ import {
   FileText,
   AlertTriangle,
   RotateCcw,
-  Sparkles,
+  Cpu,
   ClipboardList,
   CheckCircle2,
   Clock,
@@ -208,7 +208,7 @@ export const ChildResultsPage: React.FC = () => {
         <div className="py-6 px-4 sm:px-6 lg:px-8 space-y-6">
           {isCached && (
             <div className="max-w-7xl mx-auto p-3 rounded-xl bg-[var(--color-primary-variant)]/10 border border-[var(--color-primary-variant)]/30 text-xs text-[var(--color-primary-variant)] flex items-center gap-2">
-              <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <Cpu className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>Offline Notice: You are viewing a locally cached diagnostic evaluation report.</span>
             </div>
           )}

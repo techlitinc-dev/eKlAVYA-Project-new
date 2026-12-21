@@ -18,10 +18,11 @@ const List<({String path, String label, IconData icon})> kChildTabs = [
 /// Extra destinations under the "More" tab (task.md 18.3).
 const List<({String path, String label, IconData icon})> kChildMoreDestinations = [
   (path: AppRoutes.childRevision, label: 'Revision Hub', icon: Icons.style_rounded),
-  (path: AppRoutes.childAiHub, label: 'AI Hub', icon: Icons.auto_awesome_rounded),
+  (path: AppRoutes.childAiHub, label: 'AI Hub', icon: Icons.psychology_rounded),
   (path: AppRoutes.childTools, label: 'Exam Tools', icon: Icons.insights_rounded),
   (path: AppRoutes.childHomeworkJoin, label: 'Join Homework', icon: Icons.key_rounded),
   (path: AppRoutes.childSchedule, label: 'Study Schedule', icon: Icons.calendar_month_rounded),
+  (path: AppRoutes.childSettings, label: 'Settings', icon: Icons.settings_rounded),
 ];
 
 /// Pure tab-resolution helper (unit-testable): maps a location to the

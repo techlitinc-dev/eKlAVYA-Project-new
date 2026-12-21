@@ -1,4 +1,15 @@
 import 'package:json_annotation/json_annotation.dart';
+export '../../../parent/data/dto/parent_dtos.dart'
+    show
+        AuthResponse,
+        EmailVerificationConfirmRequest,
+        EmailVerificationSendRequest,
+        EmailVerificationSendResponse,
+        PhoneOtpConfirmRequest,
+        PhoneOtpSendRequest,
+        PhoneOtpSendResponse,
+        SimpleRegisterRequest,
+        VerificationResponse;
 
 part 'auth_dtos.g.dart';
 
@@ -318,5 +329,69 @@ class ChildProfileResponse {
       _$ChildProfileResponseFromJson(json);
 
   Map<String, dynamic> toJson() => _$ChildProfileResponseToJson(this);
+}
+
+/// Request DTO for parent password reset code dispatch (POST /api/auth/password/forgot).
+@JsonSerializable()
+class ForgotPasswordRequest {
+  const ForgotPasswordRequest({required this.email});
+
+  final String email;
+
+  factory ForgotPasswordRequest.fromJson(Map<String, dynamic> json) =>
+      _$ForgotPasswordRequestFromJson(json);
+
+  Map<String, dynamic> toJson() => _$ForgotPasswordRequestToJson(this);
+}
+
+/// Response DTO for parent password reset code dispatch.
+@JsonSerializable()
+class ForgotPasswordResponse {
+  const ForgotPasswordResponse({
+    this.message,
+    this.code,
+  });
+
+  final String? message;
+  final String? code;
+
+  factory ForgotPasswordResponse.fromJson(Map<String, dynamic> json) =>
+      _$ForgotPasswordResponseFromJson(json);
+
+  Map<String, dynamic> toJson() => _$ForgotPasswordResponseToJson(this);
+}
+
+/// Request DTO for resetting a parent password (POST /api/auth/password/reset).
+@JsonSerializable()
+class ResetPasswordRequest {
+  const ResetPasswordRequest({
+    required this.email,
+    required this.code,
+    required this.newPassword,
+  });
+
+  final String email;
+  final String code;
+
+  @JsonKey(name: 'new_password')
+  final String newPassword;
+
+  factory ResetPasswordRequest.fromJson(Map<String, dynamic> json) =>
+      _$ResetPasswordRequestFromJson(json);
+
+  Map<String, dynamic> toJson() => _$ResetPasswordRequestToJson(this);
+}
+
+/// Response DTO for completing a password reset.
+@JsonSerializable()
+class ResetPasswordResponse {
+  const ResetPasswordResponse({this.message});
+
+  final String? message;
+
+  factory ResetPasswordResponse.fromJson(Map<String, dynamic> json) =>
+      _$ResetPasswordResponseFromJson(json);
+
+  Map<String, dynamic> toJson() => _$ResetPasswordResponseToJson(this);
 }
 

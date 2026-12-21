@@ -1,12 +1,7 @@
 /// DTOs for the Phase 11 Hermes mentor feature (J3).
-///
-/// Field names mirror the live FastAPI contracts verified in Phase 05:
-/// - `GET /api/hermes/topics`        → [MentorTopicDto] (flat list)
-/// - `GET /api/hermes/progress`      → [MentorProgressDto]
-/// - `POST /api/hermes/chat`         → [MentorChatResponseDto]
-/// - `POST /api/hermes/quiz/attempt` → [MentorQuizResultDto]
-/// - SSE `POST /api/ai-hub/chat/stream` → [DoubtSseChunkDto]
 library;
+
+import '../../../../core/design_system/components/ai_fallback_badge.dart';
 
 int _toInt(dynamic v) {
   if (v is int) return v;
@@ -123,6 +118,10 @@ class MentorChatResponseDto {
     required this.answer,
     required this.language,
     required this.tokensUsed,
+    this.mock = false,
+    this.turnsUsed,
+    this.dailyCap,
+    this.turnsRemaining,
   });
 
   final String messageId;
@@ -130,14 +129,134 @@ class MentorChatResponseDto {
   final String answer;
   final String language;
   final int tokensUsed;
+  final bool mock;
+  final int? turnsUsed;
+  final int? dailyCap;
+  final int? turnsRemaining;
 
-  factory MentorChatResponseDto.fromJson(Map<String, dynamic> json) =>
+  factory MentorChatResponseDto.fromJson(
+    Map<String, dynamic> json, {
+    int? headerTurnsRemaining,
+    int? headerDailyCap,
+  }) =>
       MentorChatResponseDto(
         messageId: json['message_id']?.toString() ?? '',
         sessionId: json['session_id']?.toString() ?? '',
         answer: json['answer']?.toString() ?? '',
         language: json['language']?.toString() ?? 'en',
         tokensUsed: _toInt(json['tokens_used']),
+        mock: isAiFallbackPayload(json),
+        turnsUsed: json['turns_used'] != null ? _toInt(json['turns_used']) : null,
+        dailyCap: json['daily_cap'] != null
+            ? _toInt(json['daily_cap'])
+            : headerDailyCap,
+        turnsRemaining: json['turns_remaining'] != null
+            ? _toInt(json['turns_remaining'])
+            : headerTurnsRemaining,
+      );
+}
+
+/// Persisted session entry from GET `/api/hermes/sessions`.
+class HermesSessionDto {
+  const HermesSessionDto({
+    required this.sessionId,
+    required this.childId,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.messageCount,
+    required this.status,
+    this.title = '',
+    this.language,
+  });
+
+  final String sessionId;
+  final String childId;
+  final String createdAt;
+  final String updatedAt;
+  final int messageCount;
+  final String status;
+  final String title;
+  final String? language;
+
+  factory HermesSessionDto.fromJson(Map<String, dynamic> json) =>
+      HermesSessionDto(
+        sessionId: json['session_id']?.toString() ?? '',
+        childId: json['child_id']?.toString() ?? '',
+        createdAt: json['created_at']?.toString() ?? '',
+        updatedAt: json['updated_at']?.toString() ?? '',
+        messageCount: _toInt(json['message_count']),
+        status: json['status']?.toString() ?? 'active',
+        title: json['title']?.toString() ?? '',
+        language: json['language']?.toString(),
+      );
+}
+
+/// Persisted message item from GET `/api/hermes/sessions/{session_id}/messages`.
+class HermesMessageDto {
+  const HermesMessageDto({
+    required this.messageId,
+    required this.sessionId,
+    required this.role,
+    required this.content,
+    required this.createdAt,
+    this.metadata = const <String, dynamic>{},
+  });
+
+  final String messageId;
+  final String sessionId;
+  final String role;
+  final String content;
+  final String createdAt;
+  final Map<String, dynamic> metadata;
+
+  factory HermesMessageDto.fromJson(Map<String, dynamic> json) =>
+      HermesMessageDto(
+        messageId: json['message_id']?.toString() ?? '',
+        sessionId: json['session_id']?.toString() ?? '',
+        role: json['role']?.toString() ?? 'hermes',
+        content: json['content']?.toString() ?? json['text']?.toString() ?? '',
+        createdAt: json['created_at']?.toString() ?? '',
+        metadata: json['metadata'] is Map
+            ? Map<String, dynamic>.from(json['metadata'] as Map)
+            : (isAiFallbackPayload(json)
+                ? const <String, dynamic>{'mock': true}
+                : const <String, dynamic>{}),
+      );
+}
+
+/// Daily turn-budget and summary DTO from GET `/api/hermes/today`.
+class HermesTodayDto {
+  const HermesTodayDto({
+    this.childId = '',
+    this.chatTurnsToday = 0,
+    this.chatDailyCap = 5,
+    this.plan = 'free',
+    this.summaryAvailable = false,
+    this.summaryText,
+    this.lockedTopics = const <String>[],
+  });
+
+  final String childId;
+  final int chatTurnsToday;
+  final int chatDailyCap;
+  final String plan;
+  final bool summaryAvailable;
+  final String? summaryText;
+  final List<String> lockedTopics;
+
+  factory HermesTodayDto.fromJson(Map<String, dynamic> json) => HermesTodayDto(
+        childId: json['child_id']?.toString() ?? '',
+        chatTurnsToday: _toInt(json['chat_turns_today']),
+        chatDailyCap: json['chat_daily_cap'] != null
+            ? _toInt(json['chat_daily_cap'])
+            : 5,
+        plan: json['plan']?.toString() ?? 'free',
+        summaryAvailable: json['summary_available'] == true,
+        summaryText: json['summary_text']?.toString() ??
+            json['daily_summary']?.toString(),
+        lockedTopics: json['locked_topics'] is List
+            ? (json['locked_topics'] as List).map((e) => e.toString()).toList()
+            : const <String>[],
       );
 }
 
@@ -283,16 +402,19 @@ class DoubtSseChunkDto {
     required this.id,
     required this.stage,
     required this.delta,
+    this.mock = false,
   });
 
   final String id;
   final String stage; // analyzing | reasoning | solution
   final String delta;
+  final bool mock;
 
   factory DoubtSseChunkDto.fromJson(Map<String, dynamic> json) =>
       DoubtSseChunkDto(
         id: json['id']?.toString() ?? '',
         stage: json['stage']?.toString() ?? '',
         delta: json['delta']?.toString() ?? '',
+        mock: isAiFallbackPayload(json),
       );
 }

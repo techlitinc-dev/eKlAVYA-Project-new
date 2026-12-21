@@ -1,6 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/design_system/components/empty_state.dart';
 import '../../../../core/design_system/components/error_state.dart';
@@ -13,11 +15,15 @@ import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/shapes.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
+import '../../../../core/session/session_providers.dart';
 import '../../../../router/routes.dart';
+import '../../../test_engine/data/datasources/cbt_local_store.dart';
+import '../../../test_engine/data/models/cbt_models.dart';
+import '../../../test_engine/presentation/providers/test_engine_providers.dart';
 import '../controllers/test_session_controller.dart';
 import '../providers/diagnostic_test_providers.dart';
 
-/// Test instructions, eligibility verification, and declarations screen (§7.1).
+/// Test instructions, syllabus overview, rules, and resume/restart screen (§7.1).
 class ChildTestInstructionsPage extends ConsumerStatefulWidget {
   const ChildTestInstructionsPage({
     super.key,
@@ -37,16 +43,139 @@ class ChildTestInstructionsPage extends ConsumerStatefulWidget {
 
 class _ChildTestInstructionsPageState
     extends ConsumerState<ChildTestInstructionsPage> {
+  bool _hasEngineSavedSession = false;
+  bool _isLaunching = false;
+  String? _checkedOwnerKey;
+
   @override
   void initState() {
     super.initState();
-    // Ensure session is initialized
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(testSessionControllerProvider(widget.testId).notifier).init(widget.testId);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await ref
+          .read(testSessionControllerProvider(widget.testId).notifier)
+          .init(widget.testId);
+      if (mounted) {
+        await _checkEngineSavedSession();
+      }
     });
   }
 
+  CbtLocalStore? _tryReadCbtStore() {
+    try {
+      return ref.read(cbtLocalStoreProvider);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _resolveStudentId(TestSessionState state) {
+    if (state.studentId.isNotEmpty) return state.studentId;
+    try {
+      final session = ref.read(sessionManagerProvider).currentSession;
+      return session?.childId ?? session?.actorId ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> _checkEngineSavedSession() async {
+    final store = _tryReadCbtStore();
+    if (store == null) return;
+    final state = ref.read(testSessionControllerProvider(widget.testId));
+    final studentId = _resolveStudentId(state);
+    if (studentId.isEmpty) return;
+
+    final hasSaved = await store.hasSavedSession(
+      studentId: studentId,
+      testId: widget.testId,
+    );
+    if (!mounted) return;
+    setState(() {
+      _hasEngineSavedSession = hasSaved;
+      _checkedOwnerKey = '$studentId:${widget.testId}';
+    });
+  }
+
+  Future<void> _launchFreshTest(
+    BuildContext context,
+    TestSessionController controller,
+    TestSessionState state,
+  ) async {
+    if (_isLaunching) return;
+    setState(() => _isLaunching = true);
+    try {
+      await controller.startTest(resume: false);
+      final latestState = ref.read(testSessionControllerProvider(widget.testId));
+      final diagnosticTest = latestState.test ?? state.test;
+
+      final store = _tryReadCbtStore();
+      if (store != null && diagnosticTest != null) {
+        final payload = CbtTestPayload.fromDiagnosticTest(diagnosticTest);
+        await ref
+            .read(cbtSessionControllerProvider.notifier)
+            .start(payload, forceRestart: true);
+      }
+
+      if (!context.mounted) return;
+      await context.push(AppRoutes.childTestRunnerPath(widget.testId));
+      if (mounted) {
+        unawaited(_checkEngineSavedSession());
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLaunching = false);
+      }
+    }
+  }
+
+  Future<void> _handleResumeTest(
+    BuildContext context,
+    TestSessionController controller,
+  ) async {
+    if (_isLaunching) return;
+    setState(() => _isLaunching = true);
+    try {
+      final store = _tryReadCbtStore();
+      if (store != null && _hasEngineSavedSession) {
+        await ref
+            .read(cbtSessionControllerProvider.notifier)
+            .restore(widget.testId);
+      }
+      await controller.startTest(resume: true);
+      if (!context.mounted) return;
+      await context.push(AppRoutes.childTestRunnerPath(widget.testId));
+      if (mounted) {
+        unawaited(_checkEngineSavedSession());
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLaunching = false);
+      }
+    }
+  }
+
+  Future<void> _handleRestartTest(
+    BuildContext context,
+    TestSessionController controller,
+    TestSessionState state,
+  ) async {
+    if (_isLaunching) return;
+    final store = _tryReadCbtStore();
+    final studentId = _resolveStudentId(state);
+    if (store != null && studentId.isNotEmpty) {
+      await store.clear(studentId: studentId, testId: widget.testId);
+    }
+    await controller.discardProgress();
+    if (mounted) {
+      setState(() => _hasEngineSavedSession = false);
+    }
+    if (!context.mounted) return;
+    await _launchFreshTest(context, controller, state);
+  }
+
   void _showStartConfirmation(BuildContext context, TestSessionState state) {
+    final controller =
+        ref.read(testSessionControllerProvider(widget.testId).notifier);
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -59,12 +188,7 @@ class _ChildTestInstructionsPageState
           dismissLabel: 'Cancel',
           onConfirm: () async {
             Navigator.of(dialogCtx).pop();
-            await ref
-                .read(testSessionControllerProvider(widget.testId).notifier)
-                .startTest(resume: false);
-            if (context.mounted) {
-              context.go(AppRoutes.childTestRunnerPath(widget.testId));
-            }
+            await _launchFreshTest(context, controller, state);
           },
           onDismiss: () => Navigator.of(dialogCtx).pop(),
         );
@@ -72,11 +196,49 @@ class _ChildTestInstructionsPageState
     );
   }
 
+  List<String> _extractSyllabusTopics(TestSessionState state) {
+    final test = state.test;
+    if (test == null) return const <String>[];
+
+    final topics = <String>{};
+    for (final q in state.allQuestions) {
+      final topic = q.topic?.trim();
+      if (topic != null && topic.isNotEmpty) {
+        topics.add(topic);
+      }
+    }
+    if (topics.isEmpty) {
+      for (final section in test.sections) {
+        final subject = section.subject.trim();
+        if (subject.isNotEmpty) {
+          topics.add(subject);
+        }
+      }
+    }
+    return topics.toList(growable: false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(testSessionControllerProvider(widget.testId));
     final controller =
         ref.read(testSessionControllerProvider(widget.testId).notifier);
+
+    final effectiveStudentId = _resolveStudentId(state);
+    final ownerKey = '$effectiveStudentId:${widget.testId}';
+    if ((state.status == TestSessionStatus.instructions ||
+            state.status == TestSessionStatus.inProgress) &&
+        effectiveStudentId.isNotEmpty &&
+        _checkedOwnerKey != ownerKey) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(_checkEngineSavedSession());
+        }
+      });
+    }
+
+    final hasSavedSession = state.hasSavedProgress || _hasEngineSavedSession;
+    final syllabusTopics = _extractSyllabusTopics(state);
 
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -93,8 +255,7 @@ class _ChildTestInstructionsPageState
       body: GlassBackground(
         child: SafeArea(
           child: switch (state.status) {
-            TestSessionStatus.initial ||
-            TestSessionStatus.loading =>
+            TestSessionStatus.initial || TestSessionStatus.loading =>
               const Center(
                 child: Padding(
                   padding: EdgeInsets.all(EklavyaSpacing.space6),
@@ -116,10 +277,7 @@ class _ChildTestInstructionsPageState
                   ),
                 ),
               ),
-
-            // Capability gate (§6): TestUnavailableEmptyState
-            TestSessionStatus.unavailableBackendPending =>
-              EmptyState(
+            TestSessionStatus.unavailableBackendPending => EmptyState(
                 icon: Icons.cloud_off_outlined,
                 title: 'Test unavailable — backend change pending',
                 message:
@@ -127,10 +285,7 @@ class _ChildTestInstructionsPageState
                 actionLabel: 'Retry',
                 onAction: () => controller.init(widget.testId),
               ),
-
-            // Already completed (§5.2)
-            TestSessionStatus.ineligibleCompleted =>
-              EmptyState(
+            TestSessionStatus.ineligibleCompleted => EmptyState(
                 icon: Icons.task_alt_outlined,
                 title: 'Already completed',
                 message:
@@ -138,10 +293,7 @@ class _ChildTestInstructionsPageState
                 actionLabel: 'Back to Dashboard',
                 onAction: () => context.go(AppRoutes.childDashboard),
               ),
-
-            // Not yet open (§5.2)
-            TestSessionStatus.ineligibleNotYetAvailable =>
-              EmptyState(
+            TestSessionStatus.ineligibleNotYetAvailable => EmptyState(
                 icon: Icons.lock_clock_outlined,
                 title: 'Not yet available',
                 message: state.opensAt != null
@@ -150,24 +302,20 @@ class _ChildTestInstructionsPageState
                 actionLabel: 'Back to Dashboard',
                 onAction: () => context.go(AppRoutes.childDashboard),
               ),
-
-            // Ineligible / Generic error
-            TestSessionStatus.ineligibleGeneric =>
-              ErrorState(
+            TestSessionStatus.ineligibleGeneric => ErrorState(
                 title: 'Cannot load test',
                 message: state.errorMessage ??
                     'Unable to retrieve test details. Please try again later.',
                 onRetry: () => controller.init(widget.testId),
               ),
-
-            // Active instructions
-            TestSessionStatus.instructions =>
+            TestSessionStatus.instructions ||
+            TestSessionStatus.inProgress =>
               SingleChildScrollView(
                 padding: const EdgeInsets.all(EklavyaSpacing.space4),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Header card
+                    // Test metadata glass card
                     GlassCard(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -176,9 +324,10 @@ class _ChildTestInstructionsPageState
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text(
-                                widget.examType ??
-                                    state.metadata?.examType ??
-                                    'DIAGNOSTIC TEST',
+                                (widget.examType ??
+                                        state.metadata?.examType ??
+                                        'DIAGNOSTIC TEST')
+                                    .replaceAll('_', ' '),
                                 style: EklavyaTypography.caption.copyWith(
                                   color: EklavyaColors.primaryVariant,
                                   fontWeight: FontWeight.bold,
@@ -193,7 +342,8 @@ class _ChildTestInstructionsPageState
                                 decoration: BoxDecoration(
                                   color: EklavyaColors.primary.withAlpha(0x28),
                                   borderRadius: BorderRadius.circular(
-                                      EklavyaShapes.radiusS),
+                                    EklavyaShapes.radiusS,
+                                  ),
                                 ),
                                 child: Text(
                                   'ID: ${widget.testId}',
@@ -211,8 +361,15 @@ class _ChildTestInstructionsPageState
                               color: EklavyaColors.textPrimary,
                             ),
                           ),
+                          const SizedBox(height: EklavyaSpacing.space1),
+                          Text(
+                            'Official timed benchmark to evaluate topic mastery, time-management, and predicted exam percentile.',
+                            style: EklavyaTypography.body.copyWith(
+                              color: EklavyaColors.textSecondary,
+                              fontSize: 13,
+                            ),
+                          ),
                           const SizedBox(height: EklavyaSpacing.space4),
-                          // Key facts row
                           Wrap(
                             spacing: EklavyaSpacing.space4,
                             runSpacing: EklavyaSpacing.space2,
@@ -234,8 +391,7 @@ class _ChildTestInstructionsPageState
                               ),
                               _FactChip(
                                 icon: Icons.grading_outlined,
-                                label:
-                                    'Scheme: ${state.markingSchemeText}',
+                                label: 'Scheme: ${state.markingSchemeText}',
                               ),
                             ],
                           ),
@@ -243,8 +399,8 @@ class _ChildTestInstructionsPageState
                       ),
                     ),
 
-                    // Saved progress banner (if resuming)
-                    if (state.hasSavedProgress) ...[
+                    // Resume / Restart banner when stored in-progress session exists
+                    if (hasSavedSession) ...[
                       const SizedBox(height: EklavyaSpacing.space4),
                       GlassCard(
                         child: Column(
@@ -267,7 +423,7 @@ class _ChildTestInstructionsPageState
                             ),
                             const SizedBox(height: EklavyaSpacing.space2),
                             Text(
-                              'You have locally saved answers on this device. Would you like to resume your previous attempt?',
+                              'You have locally saved answers on this device. Resume where you left off or restart fresh.',
                               style: EklavyaTypography.body.copyWith(
                                 color: EklavyaColors.textSecondary,
                               ),
@@ -277,24 +433,24 @@ class _ChildTestInstructionsPageState
                               children: [
                                 Expanded(
                                   child: GlassButton(
-                                    label: 'Resume Attempt',
-                                    onPressed: () async {
-                                      await controller.startTest(resume: true);
-                                      if (context.mounted) {
-                                        context.go(
-                                            AppRoutes.childTestRunnerPath(
-                                                widget.testId));
-                                      }
-                                    },
+                                    label: 'Resume Test',
+                                    variant: GlassButtonVariant.primary,
+                                    enabled: !_isLaunching,
+                                    onPressed: () =>
+                                        _handleResumeTest(context, controller),
                                   ),
                                 ),
                                 const SizedBox(width: EklavyaSpacing.space3),
                                 Expanded(
                                   child: GlassButton(
-                                    label: 'Discard',
+                                    label: 'Restart',
                                     variant: GlassButtonVariant.secondary,
-                                    onPressed: () =>
-                                        controller.discardProgress(),
+                                    enabled: !_isLaunching,
+                                    onPressed: () => _handleRestartTest(
+                                      context,
+                                      controller,
+                                      state,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -304,9 +460,61 @@ class _ChildTestInstructionsPageState
                       ),
                     ],
 
+                    // Syllabus topics chips
+                    if (syllabusTopics.isNotEmpty) ...[
+                      const SizedBox(height: EklavyaSpacing.space4),
+                      GlassCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Syllabus Topics',
+                              style: EklavyaTypography.h2.copyWith(
+                                color: EklavyaColors.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: EklavyaSpacing.space2),
+                            Wrap(
+                              spacing: EklavyaSpacing.space2,
+                              runSpacing: EklavyaSpacing.space2,
+                              children: syllabusTopics
+                                  .map(
+                                    (topic) => Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: EklavyaSpacing.space3,
+                                        vertical: EklavyaSpacing.space1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: EklavyaColors.primary
+                                            .withAlpha(0x22),
+                                        borderRadius: BorderRadius.circular(
+                                          EklavyaShapes.radiusChip,
+                                        ),
+                                        border: Border.all(
+                                          color: EklavyaColors.primary
+                                              .withAlpha(0x55),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        topic,
+                                        style: EklavyaTypography.caption
+                                            .copyWith(
+                                          color: EklavyaColors.textPrimary,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                  .toList(growable: false),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+
                     const SizedBox(height: EklavyaSpacing.space4),
 
-                    // General Instructions Card
+                    // General Instructions & Rules list (web copy parity)
                     GlassCard(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -325,13 +533,34 @@ class _ChildTestInstructionsPageState
                               color: EklavyaColors.textSecondary,
                             ),
                           ),
+                          const SizedBox(height: EklavyaSpacing.space3),
+                          const _RuleItem(
+                            number: 1,
+                            text:
+                                'Correct answers earn positive marks and incorrect MCQ responses deduct negative marks as shown in the marking scheme.',
+                          ),
+                          const _RuleItem(
+                            number: 2,
+                            text:
+                                'The countdown timer runs continuously and will automatically submit your responses when time reaches 00:00.',
+                          ),
+                          const _RuleItem(
+                            number: 3,
+                            text:
+                                'Use Save & Next, Mark for Review & Next, Clear Response, and the question palette to track progress across all sections.',
+                          ),
+                          const _RuleItem(
+                            number: 4,
+                            text:
+                                'Answers are safely auto-saved locally on this device so brief network drops will not lose your progress.',
+                          ),
                         ],
                       ),
                     ),
 
                     const SizedBox(height: EklavyaSpacing.space4),
 
-                    // Sections Card
+                    // Sections distribution card
                     if (state.test != null &&
                         state.test!.sections.isNotEmpty) ...[
                       GlassCard(
@@ -345,10 +574,11 @@ class _ChildTestInstructionsPageState
                               ),
                             ),
                             const SizedBox(height: EklavyaSpacing.space2),
-                            for (final section in state.test!.sections) ...[
+                            for (final section in state.test!.sections)
                               Padding(
                                 padding: const EdgeInsets.symmetric(
-                                    vertical: EklavyaSpacing.space1),
+                                  vertical: EklavyaSpacing.space1,
+                                ),
                                 child: Row(
                                   mainAxisAlignment:
                                       MainAxisAlignment.spaceBetween,
@@ -364,22 +594,20 @@ class _ChildTestInstructionsPageState
                                     ),
                                     Text(
                                       '${section.questions.length} Qs • ${section.totalMarks} Marks',
-                                      style:
-                                          EklavyaTypography.caption.copyWith(
+                                      style: EklavyaTypography.caption.copyWith(
                                         color: EklavyaColors.primaryVariant,
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
-                            ],
                           ],
                         ),
                       ),
                       const SizedBox(height: EklavyaSpacing.space4),
                     ],
 
-                    // Declarations Checklist (§7.1)
+                    // Candidate Declarations Checklist (§7.1, web parity)
                     GlassCard(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -392,7 +620,7 @@ class _ChildTestInstructionsPageState
                           ),
                           const SizedBox(height: EklavyaSpacing.space1),
                           Text(
-                            'Check all 4 statements before starting the test:',
+                            'Please verify and check all 4 mandatory conditions before commencing your examination:',
                             style: EklavyaTypography.caption.copyWith(
                               color: EklavyaColors.textSecondary,
                             ),
@@ -401,28 +629,28 @@ class _ChildTestInstructionsPageState
                           _DeclarationRow(
                             value: state.declarationNonCheating,
                             label:
-                                'I declare that I will take this test without unauthorized assistance or reference materials.',
-                            onChanged: (v) =>
-                                controller.setDeclarationNonCheating(v ?? false),
+                                '1. Academic Honesty Declaration: I declare that I will take this test independently without unauthorized assistance, notes, or reference materials.',
+                            onChanged: (v) => controller
+                                .setDeclarationNonCheating(v ?? false),
                           ),
                           _DeclarationRow(
                             value: state.declarationDevice,
                             label:
-                                'I confirm that my device has sufficient battery and a stable internet connection.',
+                                '2. Device Readiness: I confirm that my device has sufficient battery life, active display, and a stable internet connection.',
                             onChanged: (v) =>
                                 controller.setDeclarationDevice(v ?? false),
                           ),
                           _DeclarationRow(
                             value: state.declarationTiming,
                             label:
-                                'I understand that the timer will run continuously and answers will be auto-submitted at 00:00.',
+                                '3. Continuous Timer & Auto-Submit: I understand that the examination clock runs continuously and all answered selections will be automatically submitted at 00:00.',
                             onChanged: (v) =>
                                 controller.setDeclarationTiming(v ?? false),
                           ),
                           _DeclarationRow(
                             value: state.declarationGuardian,
                             label:
-                                'I confirm that my parent or guardian has permitted this test attempt.',
+                                '4. Guardian Consent: I confirm that my parent or guardian has scheduled and authorized this diagnostic benchmark attempt.',
                             onChanged: (v) =>
                                 controller.setDeclarationGuardian(v ?? false),
                           ),
@@ -432,11 +660,11 @@ class _ChildTestInstructionsPageState
 
                     const SizedBox(height: EklavyaSpacing.space6),
 
-                    // Start Test Button
+                    // Start Test CTA
                     GlassButton(
-                      label: 'Start Test',
+                      label: _isLaunching ? 'Starting...' : 'Start Test',
                       variant: GlassButtonVariant.primary,
-                      enabled: state.allDeclarationsChecked,
+                      enabled: state.allDeclarationsChecked && !_isLaunching,
                       onPressed: () => _showStartConfirmation(context, state),
                     ),
 
@@ -444,13 +672,12 @@ class _ChildTestInstructionsPageState
                   ],
                 ),
               ),
-
-            // In progress or submitted already
             _ => Center(
                 child: GlassButton(
-                  label: 'Proceed to Test Runner',
-                  onPressed: () => context
-                      .go(AppRoutes.childTestRunnerPath(widget.testId)),
+                  label: 'View Submission Status',
+                  onPressed: () => context.push(
+                    AppRoutes.childSubmissionStatusPath(widget.testId),
+                  ),
                 ),
               ),
           },
@@ -485,6 +712,53 @@ class _FactChip extends StatelessWidget {
   }
 }
 
+class _RuleItem extends StatelessWidget {
+  const _RuleItem({required this.number, required this.text});
+
+  final int number;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: EklavyaSpacing.space2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 20,
+            height: 20,
+            alignment: Alignment.center,
+            margin: const EdgeInsets.only(top: 1),
+            decoration: BoxDecoration(
+              color: EklavyaColors.primary.withAlpha(0x24),
+              borderRadius: BorderRadius.circular(EklavyaShapes.radiusChip),
+            ),
+            child: Text(
+              '$number',
+              style: EklavyaTypography.caption.copyWith(
+                color: EklavyaColors.primaryVariant,
+                fontWeight: FontWeight.w700,
+                fontSize: 11,
+              ),
+            ),
+          ),
+          const SizedBox(width: EklavyaSpacing.space2),
+          Expanded(
+            child: Text(
+              text,
+              style: EklavyaTypography.body.copyWith(
+                color: EklavyaColors.textSecondary,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _DeclarationRow extends StatelessWidget {
   const _DeclarationRow({
     required this.value,
@@ -502,12 +776,16 @@ class _DeclarationRow extends StatelessWidget {
       label: label,
       checked: value,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: EklavyaSpacing.minTouchTarget),
+        constraints: const BoxConstraints(
+          minHeight: EklavyaSpacing.minTouchTarget,
+        ),
         child: InkWell(
           onTap: () => onChanged(!value),
           borderRadius: BorderRadius.circular(EklavyaShapes.radiusS),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: EklavyaSpacing.space1),
+            padding: const EdgeInsets.symmetric(
+              vertical: EklavyaSpacing.space1,
+            ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

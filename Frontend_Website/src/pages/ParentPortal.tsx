@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Users,
-  Sparkles,
+  Cpu,
   Volume2,
   ClipboardCheck,
   Brain,
@@ -682,12 +682,24 @@ export const ParentPortal: React.FC = () => {
     }
   }, [activeTab, activeChildId]);
 
+  const normalizeExamType = (raw?: string | null): 'JEE_MAIN' | 'JEE_ADVANCED' | 'NEET' | 'MHT_CET' => {
+    const val = String(raw || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+    if (val === 'JEE_ADVANCED' || val === 'NEET' || val === 'MHT_CET' || val === 'JEE_MAIN') {
+      return val;
+    }
+    if (val.includes('ADVANCED')) return 'JEE_ADVANCED';
+    if (val.includes('NEET')) return 'NEET';
+    if (val.includes('MHT')) return 'MHT_CET';
+    return 'JEE_MAIN';
+  };
+
   const handleOpenScheduleModal = () => {
+    const normalizedType = normalizeExamType(activeChild?.target_exam);
     setScheduleStudentId(activeChildId);
-    setScheduleExamType(activeChild?.target_exam || 'JEE_MAIN');
+    setScheduleExamType(normalizedType);
     const d = new Date(Date.now() + 35 * 86400000);
     setScheduleExamDate(d.toISOString().split('T')[0]);
-    if ((activeChild?.target_exam || '').toUpperCase().includes('NEET')) {
+    if (normalizedType === 'NEET') {
       setScheduleWeights({ Physics: 25, Chemistry: 25, Biology: 50 });
     } else {
       setScheduleWeights({ Physics: 35, Chemistry: 30, Mathematics: 35 });
@@ -699,8 +711,9 @@ export const ParentPortal: React.FC = () => {
   };
 
   const handleExamTypeSelect = (type: string) => {
-    setScheduleExamType(type);
-    if (type === 'NEET') {
+    const normalizedType = normalizeExamType(type);
+    setScheduleExamType(normalizedType);
+    if (normalizedType === 'NEET') {
       setScheduleWeights({
         Physics: scheduleWeights.Physics || 25,
         Chemistry: scheduleWeights.Chemistry || 25,
@@ -717,12 +730,31 @@ export const ParentPortal: React.FC = () => {
 
   const handleScheduleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!scheduleStudentId) {
+      setScheduleError('Please select a child profile first.');
+      return;
+    }
     if (!isDateValid) {
       setScheduleError(`Exam date must be at least 30 days in the future (minimum: ${minAllowedDate}).`);
       return;
     }
     if (!isWeightsValid) {
       setScheduleError(`Subject weightages must sum to exactly 100%. Current total: ${currentTotalWeight}%.`);
+      return;
+    }
+
+    const normalizedType = normalizeExamType(scheduleExamType);
+    const useBio = normalizedType === 'NEET' || (normalizedType === 'MHT_CET' && scheduleWeights.Biology !== undefined);
+    const canonicalSubjects = useBio
+      ? ['Physics', 'Chemistry', 'Biology']
+      : ['Physics', 'Chemistry', 'Mathematics'];
+    const sanitizedWeights: Record<string, number> = {};
+    for (const subj of canonicalSubjects) {
+      sanitizedWeights[subj] = Math.round(Number(scheduleWeights[subj] ?? 0));
+    }
+    const sanitizedSum = Object.values(sanitizedWeights).reduce((a, b) => a + b, 0);
+    if (sanitizedSum !== 100) {
+      setScheduleError(`Subject weightages for ${normalizedType.replace('_', ' ')} must sum to 100%. Current total: ${sanitizedSum}%.`);
       return;
     }
 
@@ -734,9 +766,9 @@ export const ParentPortal: React.FC = () => {
         {
           method: 'POST',
           body: JSON.stringify({
-            exam_type: scheduleExamType,
+            exam_type: normalizedType,
             exam_date: scheduleExamDate + 'T09:00:00Z',
-            subject_preferences: scheduleWeights,
+            subject_preferences: sanitizedWeights,
           }),
         }
       );
@@ -1571,7 +1603,7 @@ export const ParentPortal: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
             <div>
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-indigo-400" />
+                <Cpu className="w-5 h-5 text-indigo-400" />
                 {FEATURE_NAMES.parentWeeklyReports}
               </h2>
               <p className="text-xs text-slate-400">
@@ -1715,7 +1747,7 @@ export const ParentPortal: React.FC = () => {
           <div className="space-y-4 pt-4 border-t border-slate-800">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-indigo-400" />
+                <Cpu className="w-4 h-4 text-indigo-400" />
                 AI Weekly Insights (Hermes 7-Day Activity)
               </h3>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">

@@ -33,6 +33,29 @@ final class LoggedOut extends SessionEvent {
   String toString() => 'LoggedOut(role: $role)';
 }
 
+/// Emitted when encrypted session storage throws or fails integrity checks.
+final class SessionStorageError extends SessionEvent {
+  const SessionStorageError(
+    super.role, {
+    this.message = 'Secure session storage failure; sessions cleared.',
+  });
+
+  final String message;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      super == other &&
+          other is SessionStorageError &&
+          message == other.message;
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, message);
+
+  @override
+  String toString() => 'SessionStorageError(role: $role, message: $message)';
+}
+
 /// Singleton broadcast event bus for session lifecycle notifications.
 abstract final class SessionEventBus {
   static final StreamController<SessionEvent> _controller =

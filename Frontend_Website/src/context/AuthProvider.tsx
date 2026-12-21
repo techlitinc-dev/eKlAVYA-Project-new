@@ -127,23 +127,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const switchDemoRole = async (role: UserRole): Promise<UserSession> => {
     try {
       // The backend demo-session endpoint prohibits superadmin tokens
-      // (auth-bypass guard) — use the real SuperAdmin login instead.
-      // The development demo credentials below are compiled out of
-      // production bundles (import.meta.env.DEV is statically replaced).
+      // (auth-bypass guard) — SuperAdmin must sign in explicitly on /superadmin/login.
       if (role === 'superadmin') {
-        if (!(import.meta as any).env?.DEV) {
-          throw new Error('Demo SuperAdmin sign-in is disabled in production builds.');
-        }
-        const res = await api.post('/api/superadmin/login', {
-          email: 'admin@eklavya.ai',
-          password: 'SuperAdmin123!',
-        });
-        const active = normalizeSession(
-          { ...res.data, name: res.data.name || 'eKlAVYA SuperAdmin' },
-          selectedExam
-        );
-        loginRole('superadmin', active);
-        return active;
+        throw new Error('SuperAdmin demo sign-in is disabled; use /superadmin/login.');
       }
 
       const res = await api.post('/api/superadmin/demo-session', { role });

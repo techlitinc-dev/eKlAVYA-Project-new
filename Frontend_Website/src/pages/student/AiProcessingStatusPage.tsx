@@ -20,7 +20,7 @@ import {
   ArrowLeft,
   AlertTriangle,
   CheckCircle2,
-  Sparkles,
+  Cpu,
   XCircle,
 } from 'lucide-react';
 import { useAiProcessingController } from '../../hooks/useAiProcessingController';
@@ -107,7 +107,7 @@ export const AiProcessingStatusPage: React.FC = () => {
           <div className="space-y-6">
             <div className="space-y-2">
               <h1 className="text-2xl font-black text-white flex items-center justify-center gap-2">
-                <Sparkles className="w-6 h-6 text-purple-400 animate-pulse" />
+                <Cpu className="w-6 h-6 text-purple-400 animate-pulse" />
                 Analyzing your performance
               </h1>
               <p className="text-xs text-slate-400">

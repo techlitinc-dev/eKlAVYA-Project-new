@@ -14,12 +14,12 @@ enum EklavyaStatus {
   info;
 
   Color get color => switch (this) {
-        EklavyaStatus.scheduled => EklavyaColors.primaryVariant,
+        EklavyaStatus.scheduled => EklavyaColors.primaryStrong,
         EklavyaStatus.inProgress => EklavyaColors.secondary,
         EklavyaStatus.completed => EklavyaColors.success,
         EklavyaStatus.failed => EklavyaColors.error,
         EklavyaStatus.pending => EklavyaColors.warning,
-        EklavyaStatus.info => EklavyaColors.primaryVariant,
+        EklavyaStatus.info => EklavyaColors.primaryStrong,
       };
 
   IconData get icon => switch (this) {
@@ -31,7 +31,6 @@ enum EklavyaStatus {
         EklavyaStatus.info => Icons.info_outline_rounded,
       };
 
-  /// Parses backend string into an [EklavyaStatus], gracefully falling back to info for unknown values.
   static EklavyaStatus fromString(String? value) {
     if (value == null) return EklavyaStatus.info;
     return switch (value.toLowerCase().trim()) {
@@ -45,7 +44,7 @@ enum EklavyaStatus {
   }
 }
 
-/// Category types for status pill styling.
+/// Category types for status pill styling matching web StatusPill.
 enum StatusPillType {
   success(EklavyaStatus.completed),
   warning(EklavyaStatus.pending),
@@ -58,7 +57,6 @@ enum StatusPillType {
 }
 
 /// Compact status pill rendering both an icon and textual label.
-/// Ensures status is never communicated via color alone (text.md §1.3, §4.8).
 class StatusPill extends StatelessWidget {
   const StatusPill({
     super.key,
@@ -75,36 +73,76 @@ class StatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final statusColor = effectiveStatus.color;
-    // 12% alpha: 0.12 * 255 ≈ 31 (0x1F)
-    final bgAlphaColor = statusColor.withAlpha(0x1F);
+    final effective = effectiveStatus;
+    final bool isNeutral = type == StatusPillType.neutral;
+
+    final Color bg;
+    final Color border;
+    final Color textColor;
+    final IconData iconData;
+
+    if (isNeutral) {
+      bg = EklavyaColors.glassSurfaceStrong;
+      border = EklavyaColors.glassBorder;
+      textColor = EklavyaColors.textSecondary;
+      iconData = Icons.label_outline_rounded;
+    } else {
+      switch (effective) {
+        case EklavyaStatus.completed:
+          bg = EklavyaColors.emeraldBg;
+          border = EklavyaColors.success;
+          textColor = EklavyaColors.emeraldText;
+        case EklavyaStatus.pending:
+          bg = EklavyaColors.amberBg;
+          border = EklavyaColors.warning;
+          textColor = EklavyaColors.amberText;
+        case EklavyaStatus.failed:
+          bg = EklavyaColors.roseBg;
+          border = EklavyaColors.error;
+          textColor = EklavyaColors.roseText;
+        case EklavyaStatus.inProgress:
+          bg = EklavyaColors.secondary.withValues(alpha: 0.12);
+          border = EklavyaColors.secondary;
+          textColor = EklavyaColors.secondary;
+        case EklavyaStatus.scheduled:
+        case EklavyaStatus.info:
+          bg = EklavyaColors.primary.withValues(alpha: 0.12);
+          border = EklavyaColors.primaryStrong;
+          textColor = EklavyaColors.primaryStrong;
+      }
+      iconData = effective.icon;
+    }
 
     return Semantics(
       label: 'Status: $label',
       child: Container(
         padding: const EdgeInsets.symmetric(
-          horizontal: EklavyaSpacing.space2,
-          vertical: EklavyaSpacing.space1,
+          horizontal: EklavyaSpacing.s2,
+          vertical: EklavyaSpacing.s1,
         ),
         decoration: BoxDecoration(
-          color: bgAlphaColor,
+          color: bg,
           borderRadius: EklavyaShapes.borderRadiusS,
-          border: Border.all(color: statusColor, width: 1.0),
+          border: Border.all(color: border, width: 1.0),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          children: [
+          children: <Widget>[
             Icon(
-              effectiveStatus.icon,
+              iconData,
               size: 16.0,
-              color: statusColor,
+              color: textColor,
             ),
-            const SizedBox(width: EklavyaSpacing.space1),
-            Text(
-              label,
-              style: EklavyaTypography.caption.copyWith(
-                color: EklavyaColors.textPrimary,
-                fontWeight: FontWeight.w600,
+            const SizedBox(width: EklavyaSpacing.s1),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: EklavyaTypography.caption.copyWith(
+                  color: textColor,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
@@ -113,4 +151,3 @@ class StatusPill extends StatelessWidget {
     );
   }
 }
-

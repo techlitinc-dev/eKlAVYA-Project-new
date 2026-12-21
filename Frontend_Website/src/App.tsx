@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { AuthProvider } from './context/AuthProvider';
 import { AppShell } from './components/AppShell';
 import { LandingPage, AuthAndOnboardingPage } from './pages/LandingAndAuth';
@@ -98,6 +98,26 @@ const AiResultsMonitoring = lazy(() =>
 const SchedulesMonitoring = lazy(() =>
   import('./superadmin/pages/monitoring/SchedulesMonitoring').then((m) => ({ default: m.SchedulesMonitoring }))
 );
+const SuperAdminDesignCheck = lazy(() =>
+  import('./superadmin/pages/SuperAdminDesignCheck').then((m) => ({ default: m.SuperAdminDesignCheck }))
+);
+
+const MonitoringFeedDispatch: React.FC = () => {
+  const { feed } = useParams<{ feed: string }>();
+  switch (feed) {
+    case 'tests':
+      return <TestsMonitoring />;
+    case 'submissions':
+      return <SubmissionsMonitoring />;
+    case 'analytics':
+    case 'ai-results':
+      return <AiResultsMonitoring />;
+    case 'schedules':
+      return <SchedulesMonitoring />;
+    default:
+      return <Navigate to="/superadmin/monitoring/tests" replace />;
+  }
+};
 
 const RouteLoader: React.FC = () => (
   <div className="min-h-[50vh] flex items-center justify-center glass-page-bg" role="status" aria-live="polite">
@@ -338,17 +358,16 @@ export const App: React.FC = () => {
             }
           />
 
-          {/* SuperAdmin Login */}
+          {/* SuperAdmin Login & Temporary Design Binding Check */}
           <Route path="/superadmin/login" element={<SuperAdminLogin />} />
+          <Route path="/superadmin/design-check" element={<SuperAdminDesignCheck />} />
 
           {/* SuperAdmin Governance & Monitoring Routes (Guarded by RequireSuperadmin) */}
           <Route
             path="/superadmin"
             element={
               <RequireSuperadmin>
-                <AppShell>
-                  <SuperadminPanel />
-                </AppShell>
+                <SuperadminPanel />
               </RequireSuperadmin>
             }
           >
@@ -359,11 +378,8 @@ export const App: React.FC = () => {
             <Route path="questions" element={<SuperAdminQuestions />} />
             <Route path="content" element={<SuperAdminContent />} />
             <Route path="assessments" element={<SuperAdminAssessments />} />
+            <Route path="monitoring/:feed" element={<MonitoringFeedDispatch />} />
             <Route path="ai-settings" element={<SuperAdminAiSettings />} />
-            <Route path="monitoring/tests" element={<TestsMonitoring />} />
-            <Route path="monitoring/submissions" element={<SubmissionsMonitoring />} />
-            <Route path="monitoring/ai-results" element={<AiResultsMonitoring />} />
-            <Route path="monitoring/schedules" element={<SchedulesMonitoring />} />
           </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />

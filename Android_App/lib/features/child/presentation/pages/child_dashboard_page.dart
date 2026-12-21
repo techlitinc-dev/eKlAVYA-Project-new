@@ -181,7 +181,7 @@ class ChildDashboardPage extends ConsumerWidget {
                           Row(
                             children: [
                               const Icon(
-                                Icons.auto_awesome_rounded,
+                                Icons.psychology_rounded,
                                 color: EklavyaColors.primaryVariant,
                                 size: 22,
                               ),

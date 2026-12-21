@@ -40,7 +40,11 @@ Example Usage:
 
 import json
 import logging
+import os
+import tempfile
+import threading
 import uuid
+import weakref
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -63,6 +67,11 @@ logger = logging.getLogger(__name__)
 SUBSCRIPTIONS_COLLECTION = "subscriptions"
 SUBSCRIPTION_HISTORY_SUBCOLLECTION = "history"
 PLAN_OVERRIDES_COLLECTION = "plan_overrides"
+
+# Catalog file & hot-reload synchronization
+PLANS_FILE_PATH = Path(__file__).parent.parent / "data" / "subscription_plans.json"
+_CATALOG_LOCK = threading.RLock()
+_LIVE_INSTANCES: "weakref.WeakSet[SubscriptionService]" = weakref.WeakSet()
 
 
 class SubscriptionServiceError(Exception):
@@ -112,6 +121,7 @@ class SubscriptionService:
         # Load subscription plans
         self.plans: Dict[str, SubscriptionPlan] = {}
         self._load_plans()
+        _LIVE_INSTANCES.add(self)
         
         logger.info(f"SubscriptionService initialized with {len(self.plans)} plans")
     
@@ -127,27 +137,28 @@ class SubscriptionService:
             ValueError: If JSON is invalid
         """
         try:
-            # Get path to subscription plans file
-            plans_file = Path(__file__).parent.parent / "data" / "subscription_plans.json"
-            
-            if not plans_file.exists():
-                error_msg = f"Subscription plans file not found: {plans_file}"
-                logger.error(error_msg)
-                raise FileNotFoundError(error_msg)
-            
-            logger.info(f"Loading subscription plans from: {plans_file}")
-            
-            # Read and parse JSON
-            with open(plans_file, 'r', encoding='utf-8') as f:
-                plans_data = json.load(f)
-            
-            # Convert to SubscriptionPlan objects and cache
-            for plan_data in plans_data:
-                plan = SubscriptionPlan(**plan_data)
-                self.plans[plan.plan_id] = plan
-                logger.debug(f"Loaded plan: {plan.plan_id} - {plan.name}")
-            
-            logger.info(f"Successfully loaded {len(self.plans)} subscription plans")
+            with _CATALOG_LOCK:
+                plans_file = PLANS_FILE_PATH
+
+                if not plans_file.exists():
+                    error_msg = f"Subscription plans file not found: {plans_file}"
+                    logger.error(error_msg)
+                    raise FileNotFoundError(error_msg)
+
+                logger.info(f"Loading subscription plans from: {plans_file}")
+
+                with open(plans_file, 'r', encoding='utf-8') as f:
+                    plans_data = json.load(f)
+
+                fresh_plans: Dict[str, SubscriptionPlan] = {}
+                for plan_data in plans_data:
+                    plan = SubscriptionPlan(**plan_data)
+                    fresh_plans[plan.plan_id] = plan
+                    logger.debug(f"Loaded plan: {plan.plan_id} - {plan.name}")
+
+                self.plans = fresh_plans
+
+                logger.info(f"Successfully loaded {len(self.plans)} subscription plans")
             
         except FileNotFoundError:
             raise
@@ -160,6 +171,91 @@ class SubscriptionService:
             logger.error(error_msg)
             logger.exception("Full traceback:")
             raise SubscriptionServiceError(error_msg)
+
+    def reload_plans(self) -> Dict[str, SubscriptionPlan]:
+        """Hot-reload this instance's in-memory plan catalog from disk."""
+        self._load_plans()
+        return self.plans
+
+    @classmethod
+    def reload_catalog(cls) -> Dict[str, SubscriptionPlan]:
+        """Hot-reload all live SubscriptionService instances from subscription_plans.json."""
+        with _CATALOG_LOCK:
+            latest: Dict[str, SubscriptionPlan] = {}
+            instances = list(_LIVE_INSTANCES)
+            for inst in instances:
+                inst._load_plans()
+                latest = inst.plans
+            if not instances:
+                temp = cls()
+                latest = temp.plans
+            return latest
+
+    @classmethod
+    def update_plan_catalog(
+        cls,
+        plan_id: str,
+        *,
+        price: Optional[int] = None,
+        discount_percentage: Optional[int] = None,
+        is_active: Optional[bool] = None,
+        badge: Optional[str] = None,
+        update_badge: bool = False,
+    ) -> SubscriptionPlan:
+        """Atomically update a plan in subscription_plans.json and hot-reload all caches."""
+        with _CATALOG_LOCK:
+            plans_file = PLANS_FILE_PATH
+            with open(plans_file, "r", encoding="utf-8") as f:
+                plans_data: List[Dict[str, Any]] = json.load(f)
+
+            target_idx: Optional[int] = None
+            for idx, entry in enumerate(plans_data):
+                if entry.get("plan_id") == plan_id:
+                    target_idx = idx
+                    break
+            if target_idx is None:
+                raise PlanNotFoundError(f"Plan not found: {plan_id}")
+
+            updated_entry = dict(plans_data[target_idx])
+            if price is not None:
+                updated_entry["price"] = int(price)
+            if discount_percentage is not None:
+                updated_entry["discount_percentage"] = int(discount_percentage)
+            if is_active is not None:
+                updated_entry["is_active"] = bool(is_active)
+            if update_badge:
+                cleaned_badge = badge.strip() if isinstance(badge, str) else None
+                if cleaned_badge:
+                    updated_entry["badge"] = cleaned_badge
+                else:
+                    updated_entry.pop("badge", None)
+
+            # Validate against SubscriptionPlan schema before persisting
+            validated_plan = SubscriptionPlan(**updated_entry)
+            plans_data[target_idx] = updated_entry
+
+            tmp_fd, tmp_name = tempfile.mkstemp(
+                dir=str(plans_file.parent),
+                prefix=".subscription_plans_",
+                suffix=".tmp",
+            )
+            try:
+                with os.fdopen(tmp_fd, "w", encoding="utf-8") as tmp_fp:
+                    json.dump(plans_data, tmp_fp, indent=2, ensure_ascii=True)
+                    tmp_fp.write("\n")
+                    tmp_fp.flush()
+                    os.fsync(tmp_fp.fileno())
+                os.replace(tmp_name, plans_file)
+            except Exception:
+                if os.path.exists(tmp_name):
+                    try:
+                        os.unlink(tmp_name)
+                    except OSError:
+                        pass
+                raise
+
+            cls.reload_catalog()
+            return validated_plan
     
     def _load_plan_overrides(self) -> Dict[str, Dict[str, Any]]:
         """Read SuperAdmin plan overrides from Firestore (fail-open to base catalog)."""
@@ -184,6 +280,8 @@ class SubscriptionService:
             update["discount_percentage"] = int(ov["discount_percentage"])
         if isinstance(ov.get("is_active"), bool):
             update["is_active"] = ov["is_active"]
+        if "badge" in ov:
+            update["badge"] = ov.get("badge")
         return plan.model_copy(update=update) if update else plan
 
     def get_all_plans(self, include_inactive: bool = False) -> List[SubscriptionPlan]:

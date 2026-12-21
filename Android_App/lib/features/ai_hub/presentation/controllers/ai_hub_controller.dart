@@ -20,11 +20,15 @@ String explanationModeValue(ExplanationMode mode) => switch (mode) {
 /// Streaming state machine (FR-J6-3).
 enum SseStreamStatus { idle, analyzing, reasoning, solution, done, error }
 
+const int kMaxSnapImageBytes = 2 * 1024 * 1024;
+
 @immutable
 class AiHubState {
   const AiHubState({
     this.activeTab = 0, // 0 snap & solve | 1 text doubt
     this.selectedImagePath,
+    this.imageSizeBytes,
+    this.cameraPermissionDenied = false,
     this.isExtractingOcr = false,
     this.ocrResult,
     this.ocrError,
@@ -33,12 +37,15 @@ class AiHubState {
     this.mode = ExplanationMode.stepByStep,
     this.streamStatus = SseStreamStatus.idle,
     this.streamBuffer = '',
+    this.streamIsMockFallback = false,
     this.streamError,
     this.textDoubtInput = '',
   });
 
   final int activeTab;
   final String? selectedImagePath;
+  final int? imageSizeBytes;
+  final bool cameraPermissionDenied;
   final bool isExtractingOcr;
   final OcrResultDto? ocrResult;
   final String? ocrError;
@@ -47,6 +54,7 @@ class AiHubState {
   final ExplanationMode mode;
   final SseStreamStatus streamStatus;
   final String streamBuffer;
+  final bool streamIsMockFallback;
   final String? streamError;
   final String textDoubtInput;
 
@@ -64,6 +72,8 @@ class AiHubState {
   AiHubState copyWith({
     int? activeTab,
     String? Function()? selectedImagePath,
+    int? Function()? imageSizeBytes,
+    bool? cameraPermissionDenied,
     bool? isExtractingOcr,
     OcrResultDto? Function()? ocrResult,
     String? Function()? ocrError,
@@ -72,6 +82,7 @@ class AiHubState {
     ExplanationMode? mode,
     SseStreamStatus? streamStatus,
     String? streamBuffer,
+    bool? streamIsMockFallback,
     String? Function()? streamError,
     String? textDoubtInput,
   }) {
@@ -80,6 +91,11 @@ class AiHubState {
       selectedImagePath: selectedImagePath != null
           ? selectedImagePath()
           : this.selectedImagePath,
+      imageSizeBytes: imageSizeBytes != null
+          ? imageSizeBytes()
+          : this.imageSizeBytes,
+      cameraPermissionDenied:
+          cameraPermissionDenied ?? this.cameraPermissionDenied,
       isExtractingOcr: isExtractingOcr ?? this.isExtractingOcr,
       ocrResult: ocrResult != null ? ocrResult() : this.ocrResult,
       ocrError: ocrError != null ? ocrError() : this.ocrError,
@@ -88,6 +104,7 @@ class AiHubState {
       mode: mode ?? this.mode,
       streamStatus: streamStatus ?? this.streamStatus,
       streamBuffer: streamBuffer ?? this.streamBuffer,
+      streamIsMockFallback: streamIsMockFallback ?? this.streamIsMockFallback,
       streamError: streamError != null ? streamError() : this.streamError,
       textDoubtInput: textDoubtInput ?? this.textDoubtInput,
     );
@@ -99,12 +116,16 @@ class AiHubController extends StateNotifier<AiHubState> {
   AiHubController({
     required AiHubRepository repository,
     required ImagePickerGateway imagePicker,
+    AppSettingsLauncher? settingsLauncher,
   })  : _repository = repository,
         _imagePicker = imagePicker,
+        _settingsLauncher =
+            settingsLauncher ?? MethodChannelAppSettingsLauncher(),
         super(const AiHubState());
 
   final AiHubRepository _repository;
   final ImagePickerGateway _imagePicker;
+  final AppSettingsLauncher _settingsLauncher;
   StreamSubscription<SseEvent>? _subscription;
 
   void onTabChanged(int tab) =>
@@ -125,16 +146,62 @@ class AiHubController extends StateNotifier<AiHubState> {
   // ── Snap & Solve (task.md 14.5) ─────────────────────────────────────────
 
   Future<void> pickImage({required bool fromCamera}) async {
-    final file = fromCamera
-        ? await _imagePicker.pickFromCamera()
-        : await _imagePicker.pickFromGallery();
-    if (file == null) return;
+    try {
+      final file = fromCamera
+          ? await _imagePicker.pickFromCamera()
+          : await _imagePicker.pickFromGallery();
+      if (file == null) return;
+
+      int? sizeBytes;
+      final diskFile = File(file.path);
+      if (diskFile.existsSync()) {
+        sizeBytes = diskFile.lengthSync();
+        if (sizeBytes > kMaxSnapImageBytes) {
+          state = state.copyWith(
+            selectedImagePath: () => null,
+            imageSizeBytes: () => null,
+            cameraPermissionDenied: false,
+            ocrResult: () => null,
+            ocrError: () =>
+                'Selected image exceeds the 2 MB JPEG limit. Retake or pick a smaller photo.',
+          );
+          return;
+        }
+      }
+
+      state = state.copyWith(
+        selectedImagePath: () => file.path,
+        imageSizeBytes: () => sizeBytes,
+        cameraPermissionDenied: false,
+        ocrResult: () => null,
+        ocrError: () => null,
+      );
+    } on CameraPermissionDeniedException catch (e) {
+      state = state.copyWith(
+        cameraPermissionDenied: true,
+        ocrError: () => e.message,
+      );
+    } catch (e) {
+      state = state.copyWith(
+        ocrError: () => 'Could not pick image: $e',
+      );
+    }
+  }
+
+  /// Clears selected photo and OCR output for `"Looks wrong? Retake"`.
+  void clearSnapSelection() {
     state = state.copyWith(
-      selectedImagePath: () => file.path,
+      selectedImagePath: () => null,
+      imageSizeBytes: () => null,
+      cameraPermissionDenied: false,
       ocrResult: () => null,
       ocrError: () => null,
+      editableText: '',
     );
   }
+
+  /// Opens OS application settings after camera permission denial.
+  Future<bool> openAppSettings() => _settingsLauncher.openAppSettings();
 
   /// Multipart upload to `/api/ai-hub/vision/ocr`; the extracted text is
   /// placed in the editable field for review before streaming.
@@ -173,6 +240,7 @@ class AiHubController extends StateNotifier<AiHubState> {
     state = state.copyWith(
       streamStatus: SseStreamStatus.analyzing,
       streamBuffer: '',
+      streamIsMockFallback: false,
       streamError: () => null,
     );
 
@@ -193,15 +261,18 @@ class AiHubController extends StateNotifier<AiHubState> {
         state = state.copyWith(
           streamStatus: status,
           streamBuffer: state.streamBuffer + event.delta,
+          streamIsMockFallback: state.streamIsMockFallback || event.mock,
         );
       },
       onError: (Object err) {
+        _subscription = null;
         state = state.copyWith(
           streamStatus: SseStreamStatus.error,
           streamError: () => err.toString(),
         );
       },
       onDone: () {
+        _subscription = null;
         state = state.copyWith(streamStatus: SseStreamStatus.done);
       },
       cancelOnError: true,

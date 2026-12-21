@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bot, Sparkles, TrendingUp, Users, GraduationCap, CheckCircle2 } from 'lucide-react';
+import { Bot, Cpu, TrendingUp, Users, GraduationCap, CheckCircle2 } from 'lucide-react';
 import { Soft3DIcon } from '../Soft3DIcon';
 
 const LearningIllustration: React.FC = () => (
@@ -58,11 +58,9 @@ const LearningIllustration: React.FC = () => (
       <text x="354" y="153" textAnchor="middle" fontFamily="Inter, sans-serif" fontSize="12" fontWeight="700" fill="#6D45C6">F = ma</text>
     </g>
 
-    {/* AI sparkles */}
-    <path d="M210 26 L214 38 L226 42 L214 46 L210 58 L206 46 L194 42 L206 38 Z" fill="url(#authOrchid)" />
+    {/* Ambient soft accents */}
     <circle cx="64" cy="128" r="5" fill="#A78BFA" />
     <circle cx="366" cy="102" r="4" fill="#E879F9" />
-    <path d="M142 48 L144.5 55 L151.5 57.5 L144.5 60 L142 67 L139.5 60 L132.5 57.5 L139.5 55 Z" fill="#A78BFA" />
   </svg>
 );
 
@@ -78,7 +76,7 @@ export const AuthSplitLayout: React.FC<{ children: React.ReactNode }> = ({ child
 
       <div className="relative z-10 space-y-5">
         <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/80 border border-[var(--color-glass-border)] text-xs font-bold text-[var(--color-primary-strong)] shadow-sm">
-          <Sparkles className="w-3.5 h-3.5" /> AI-Powered JEE &amp; NEET Mentorship
+          <Cpu className="w-3.5 h-3.5" /> AI-Powered JEE &amp; NEET Mentorship
         </span>
         <h1 className="text-3xl xl:text-[38px] font-extrabold leading-[1.15] tracking-tight text-[var(--color-text-primary)]">
           Learn Smarter with Your <span className="text-gradient-lavender">Personal AI Mentor</span>

@@ -19,10 +19,11 @@ E = TypeVar("E", bound=Entity)
 
 
 class InMemoryRepository(Repository):
-    """Dict-backed repository. Not production persistence."""
+    """VOLATILE: Process-global dict-backed repository (SA-TEL-04). Not production persistence."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
+        # VOLATILE: cleared on process restart or worker recycle (REPOSITORY_BACKEND=memory only).
         self._store: Dict[str, Dict[str, Entity]] = {}
 
     def put(self, entity: Entity) -> Entity:

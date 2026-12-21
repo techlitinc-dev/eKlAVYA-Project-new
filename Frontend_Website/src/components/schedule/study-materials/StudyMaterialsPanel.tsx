@@ -6,7 +6,7 @@ import {
   GraduationCap,
   PenLine,
   RotateCcw,
-  Sparkles,
+  Cpu,
   CheckCircle2,
   Circle,
   Loader2,
@@ -248,7 +248,7 @@ export const StudyMaterialsPanel: React.FC<StudyMaterialsPanelProps> = ({
       {/* Header: title + progress + resume */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-[var(--color-primary-variant)]" />
+          <Cpu className="w-4 h-4 text-[var(--color-primary-variant)]" />
           <span className="text-xs font-bold text-[var(--color-text-primary)]">
             Recommended Resources
           </span>

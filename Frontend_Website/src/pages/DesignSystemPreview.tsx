@@ -22,7 +22,7 @@ import {
   ConfirmDialog,
   PermissionDeniedState,
 } from '../components/glass';
-import { RefreshCw, Search, Eye, Sparkles } from 'lucide-react';
+import { RefreshCw, Search, Eye, Cpu } from 'lucide-react';
 
 export const DesignSystemPreview: React.FC = () => {
   // Visual state toggles strictly for catalog verification
@@ -102,7 +102,7 @@ export const DesignSystemPreview: React.FC = () => {
       <header className="mb-10 flex flex-col gap-3">
         <div className="flex items-center gap-3">
           <span className="p-2.5 rounded-xl bg-[var(--color-primary)]/24 border border-[var(--color-primary-variant)] text-[var(--color-primary-variant)]">
-            <Sparkles className="w-6 h-6" aria-hidden="true" />
+            <Cpu className="w-6 h-6" aria-hidden="true" />
           </span>
           <div>
             <h1 className="text-3xl font-bold tracking-tight text-[var(--color-text-primary)]">

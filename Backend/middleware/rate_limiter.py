@@ -33,6 +33,9 @@ from google.cloud import firestore
 
 logger = logging.getLogger(__name__)
 
+# Dedicated strict brute-force cap for SuperAdmin login (requests per minute per IP)
+SUPERADMIN_LOGIN_RATE_LIMIT = 10
+
 # Rate limit configurations (requests per minute)
 RATE_LIMITS = {
     # Search endpoints
@@ -54,7 +57,11 @@ RATE_LIMITS = {
     # Schedule endpoints
     "/api/schedule/generate": 5,
     "/api/schedule/progress/update": 100,
-    
+
+    # Auth brute-force protection
+    "/api/superadmin/login": SUPERADMIN_LOGIN_RATE_LIMIT,
+    "/api/v1/superadmin/login": SUPERADMIN_LOGIN_RATE_LIMIT,
+
     # Default for other endpoints
     "default": 60,
 }
@@ -153,9 +160,9 @@ class RateLimiter:
         current_count = len(user_requests)
         
         if current_count >= endpoint_limit:
-            # Calculate retry after
+            # Calculate retry after (at least 1s so Retry-After is always positive)
             oldest_request = user_requests[0]
-            retry_after = int(RATE_LIMIT_WINDOW - (current_time - oldest_request))
+            retry_after = max(1, int(RATE_LIMIT_WINDOW - (current_time - oldest_request)))
             
             info = {
                 "allowed": False,
@@ -191,59 +198,64 @@ class RateLimiter:
         
         return True, info
     
+    def _active_rate_limit_per_minute(self) -> int:
+        from services.system_config_service import get_rate_limit_per_minute
+
+        return get_rate_limit_per_minute(max_age_seconds=1.0)
+
     def _check_global_limit(self, current_time: float) -> Tuple[bool, Dict]:
-        """Check global rate limit across all users."""
+        """Check global rate limit across all users backed by live runtime config."""
         cutoff_time = current_time - RATE_LIMIT_WINDOW
-        
+        active_global_limit = self._active_rate_limit_per_minute()
+
         # Remove old requests
         while self.global_requests and self.global_requests[0] < cutoff_time:
             self.global_requests.popleft()
-        
+
         current_count = len(self.global_requests)
-        
-        if current_count >= GLOBAL_RATE_LIMIT:
+
+        if current_count >= active_global_limit:
             oldest_request = self.global_requests[0]
-            retry_after = int(RATE_LIMIT_WINDOW - (current_time - oldest_request))
-            
+            retry_after = max(1, int(RATE_LIMIT_WINDOW - (current_time - oldest_request)))
+
             info = {
                 "allowed": False,
-                "limit": GLOBAL_RATE_LIMIT,
+                "limit": active_global_limit,
                 "remaining": 0,
                 "reset": int(current_time + retry_after),
                 "retry_after": retry_after,
                 "endpoint": "global",
                 "message": "Global rate limit exceeded. Please try again later.",
             }
-            
-            logger.warning(f"Global rate limit exceeded: {current_count}/{GLOBAL_RATE_LIMIT}")
-            
+
+            logger.warning(f"Global rate limit exceeded: {current_count}/{active_global_limit}")
+
             return False, info
-        
+
         return True, {}
-    
+
     def _get_endpoint_limit(self, endpoint: str) -> int:
-        """Get rate limit for specific endpoint."""
+        """Get rate limit for specific endpoint, bounded by runtime config."""
+        active_limit = self._active_rate_limit_per_minute()
         # Try exact match
-        if endpoint in RATE_LIMITS:
-            return RATE_LIMITS[endpoint]
-        
+        if endpoint in RATE_LIMITS and endpoint != "default":
+            return min(int(RATE_LIMITS[endpoint]), active_limit)
+
         # Try pattern match (for parameterized routes)
         for pattern, limit in RATE_LIMITS.items():
             if "{" in pattern:
-                # Simple pattern matching
                 pattern_parts = pattern.split("/")
                 endpoint_parts = endpoint.split("/")
-                
+
                 if len(pattern_parts) == len(endpoint_parts):
                     match = all(
                         p == e or "{" in p
                         for p, e in zip(pattern_parts, endpoint_parts)
                     )
                     if match:
-                        return limit
-        
-        # Return default
-        return RATE_LIMITS["default"]
+                        return min(int(limit), active_limit)
+
+        return active_limit
     
     def _cleanup_old_requests(self, current_time: float):
         """Clean up old request records from memory."""
@@ -339,8 +351,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     
     async def dispatch(self, request: Request, call_next):
         """Process request with rate limiting."""
-        # Skip rate limiting for health check and docs
-        if request.url.path in ["/health", "/", "/api/docs", "/api/redoc", "/api/openapi.json"]:
+        # Skip rate limiting for health checks, docs, and authenticated superadmin control plane
+        # (SuperAdmin login remains strictly rate-limited against brute-force attacks.)
+        path = request.url.path
+        is_superadmin_login = path in ("/api/superadmin/login", "/api/v1/superadmin/login")
+        if (
+            path in ["/health", "/ready", "/", "/api/docs", "/api/redoc", "/api/openapi.json"]
+            or (
+                not is_superadmin_login
+                and (path == "/api/superadmin" or path.startswith("/api/superadmin/"))
+            )
+        ):
             return await call_next(request)
         
         # Get user ID from request

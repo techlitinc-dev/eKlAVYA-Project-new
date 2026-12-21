@@ -1,10 +1,11 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+
 import '../../../../core/network/sse_client.dart';
 import '../dtos/ai_hub_dtos.dart';
 
-/// Remote data source for the AI Hub (Phase 14 / J6).
+/// Remote data source for the AI Hub (Phase 14 / Phase 09 Task 9.4).
 abstract interface class AiHubRemoteDataSource {
   /// POST `/api/ai-hub/vision/ocr` — multipart image upload (+ optional hint).
   Future<OcrResultDto> extractOcr({
@@ -13,7 +14,13 @@ abstract interface class AiHubRemoteDataSource {
     String language = 'en',
   });
 
-  /// POST `/api/ai-hub/chat/stream` — SSE staged explanation stream.
+  /// POST `/api/ai-hub/chat/stream` — SSE staged doubt-solver stream (`Task 9.4`).
+  Stream<SseEvent> streamDoubtSolver(
+    ChatStreamRequest request, {
+    CancelToken? cancelToken,
+  });
+
+  /// POST `/api/ai-hub/chat/stream` — convenience parameter overload.
   Stream<SseEvent> streamExplanation({
     required String query,
     required String subject,
@@ -52,22 +59,32 @@ class AiHubRemoteDataSourceImpl implements AiHubRemoteDataSource {
   }
 
   @override
+  Stream<SseEvent> streamDoubtSolver(
+    ChatStreamRequest request, {
+    CancelToken? cancelToken,
+  }) {
+    return SseClient(dio: _dio).streamEvents(
+      path: '/api/ai-hub/chat/stream',
+      body: request.toJson(),
+      cancelToken: cancelToken,
+    );
+  }
+
+  @override
   Stream<SseEvent> streamExplanation({
     required String query,
     required String subject,
     String exam = 'jee_main',
     String language = 'en',
     String mode = 'step_by_step',
-  }) {
-    return SseClient(dio: _dio).streamEvents(
-      path: '/api/ai-hub/chat/stream',
-      body: {
-        'query': query,
-        'subject': subject,
-        'exam': exam,
-        'language': language,
-        'mode': mode,
-      },
-    );
-  }
+  }) =>
+      streamDoubtSolver(
+        ChatStreamRequest(
+          query: query,
+          subject: subject,
+          exam: exam,
+          language: language,
+          mode: mode,
+        ),
+      );
 }

@@ -6,12 +6,14 @@ import '../../../../core/design_system/components/error_state.dart';
 import '../../../../core/design_system/components/glass_button.dart';
 import '../../../../core/design_system/components/glass_card.dart';
 import '../../../../core/design_system/components/glass_text_field.dart';
+import '../../../../core/design_system/components/status_pill.dart';
 import '../../../../core/design_system/glass_background.dart';
 import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
 import '../../../../router/routes.dart';
 import '../controllers/child_login_controller.dart';
+import '../widgets/auth_debug_banner.dart';
 
 /// Screen for child/student login per Phase 07 text.md §10.1.
 class ChildLoginPage extends ConsumerStatefulWidget {
@@ -47,6 +49,70 @@ class _ChildLoginPageState extends ConsumerState<ChildLoginPage> {
       }
     });
 
+    if (state.isMaintenanceMode) {
+      return Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: const Text('Student Sign-In'),
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+        ),
+        body: GlassBackground(
+          child: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(EklavyaSpacing.s6),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: GlassCard(
+                    variant: GlassCardVariant.strong,
+                    padding: const EdgeInsets.all(EklavyaSpacing.s6),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const StatusPill(
+                          label: 'Maintenance Mode',
+                          type: StatusPillType.warning,
+                        ),
+                        const SizedBox(height: EklavyaSpacing.s5),
+                        const Icon(
+                          Icons.engineering_rounded,
+                          size: 56,
+                          color: EklavyaColors.warning,
+                        ),
+                        const SizedBox(height: EklavyaSpacing.s4),
+                        const Text(
+                          'Scheduled Maintenance',
+                          style: EklavyaTypography.h2,
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: EklavyaSpacing.s2),
+                        Text(
+                          state.maintenanceMessage ??
+                              'eKlAVYA is temporarily unavailable for scheduled maintenance. Please check back shortly.',
+                          style: EklavyaTypography.bodySmall.copyWith(
+                            color: EklavyaColors.textSecondary,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: EklavyaSpacing.s6),
+                        GlassButton(
+                          text: 'Try Again',
+                          variant: GlassButtonVariant.primary,
+                          fullWidth: true,
+                          onPressed: controller.exitMaintenanceMode,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Student Sign-In'),
@@ -68,6 +134,7 @@ class _ChildLoginPageState extends ConsumerState<ChildLoginPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                const AuthDebugBanner(),
                 // Header badge
                 Center(
                   child: Container(
@@ -191,12 +258,35 @@ class _ChildLoginPageState extends ConsumerState<ChildLoginPage> {
                 ),
                 const SizedBox(height: EklavyaSpacing.space4),
 
-                // Back link to role selection
-                Center(
-                  child: TextButton.icon(
-                    icon: const Icon(Icons.arrow_back_rounded, size: 16),
-                    label: const Text('Back to Role Selection'),
-                    onPressed: () => context.go(AppRoutes.parentWelcome),
+                // Parent-managed hint & role selection navigation (Task 5.5)
+                GlassCard(
+                  padding: const EdgeInsets.all(EklavyaSpacing.space4),
+                  child: Column(
+                    children: [
+                      Text(
+                        'A parent manages this account',
+                        style: EklavyaTypography.bodySmall.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: EklavyaColors.textPrimary,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: EklavyaSpacing.space1),
+                      Text(
+                        'Sharing a device? Sign out in Settings before signing in as another student.',
+                        style: EklavyaTypography.caption.copyWith(
+                          color: EklavyaColors.textSecondary,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: EklavyaSpacing.space2),
+                      TextButton.icon(
+                        key: const Key('child_login_parent_welcome_link'),
+                        icon: const Icon(Icons.arrow_back_rounded, size: 16),
+                        label: const Text('Back to Role Selection'),
+                        onPressed: () => context.go(AppRoutes.parentWelcome),
+                      ),
+                    ],
                   ),
                 ),
               ],

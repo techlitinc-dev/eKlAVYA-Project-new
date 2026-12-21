@@ -33,6 +33,31 @@ abstract interface class AuthRemoteDataSource {
   /// POST /api/auth/logout/child
   Future<LogoutResponse> logoutChild({String? explicitToken});
 
+  /// POST /api/auth/register/simple
+  Future<AuthResponse> registerSimple(SimpleRegisterRequest request);
+
+  /// POST /api/verify/email/send
+  Future<EmailVerificationSendResponse> sendEmailVerification(
+    EmailVerificationSendRequest request,
+  );
+
+  /// POST /api/verify/email/confirm
+  Future<VerificationResponse> confirmEmailVerification(
+    EmailVerificationConfirmRequest request,
+  );
+
+  /// POST /api/verify/phone/send
+  Future<PhoneOtpSendResponse> sendPhoneOtp(PhoneOtpSendRequest request);
+
+  /// POST /api/verify/phone/confirm
+  Future<VerificationResponse> confirmPhoneOtp(PhoneOtpConfirmRequest request);
+
+  /// POST /api/auth/password/forgot
+  Future<ForgotPasswordResponse> forgotPassword(ForgotPasswordRequest request);
+
+  /// POST /api/auth/password/reset
+  Future<ResetPasswordResponse> resetPassword(ResetPasswordRequest request);
+
   /// GET /api/auth/me/child
   Future<ChildProfileResponse> getChildProfile({String? explicitToken});
 }
@@ -59,6 +84,14 @@ class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
   static const String _refreshChildTokenPath = '/api/auth/token/refresh/child';
   static const String _logoutChildPath = '/api/auth/logout/child';
   static const String _meChildPath = '/api/auth/me/child';
+
+  static const String _registerSimplePath = '/api/auth/register/simple';
+  static const String _verifyEmailSendPath = '/api/verify/email/send';
+  static const String _verifyEmailConfirmPath = '/api/verify/email/confirm';
+  static const String _verifyPhoneSendPath = '/api/verify/phone/send';
+  static const String _verifyPhoneConfirmPath = '/api/verify/phone/confirm';
+  static const String _forgotPasswordPath = '/api/auth/password/forgot';
+  static const String _resetPasswordPath = '/api/auth/password/reset';
 
   Options _authOptions(String? explicitToken) {
     if (explicitToken != null && explicitToken.isNotEmpty) {
@@ -148,6 +181,79 @@ class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
       options: _authOptions(explicitToken),
     );
     return LogoutResponse.fromJson(response.data!);
+  }
+
+  @override
+  Future<AuthResponse> registerSimple(SimpleRegisterRequest request) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      _registerSimplePath,
+      data: request.toJson(),
+    );
+    return AuthResponse.fromJson(response.data!);
+  }
+
+  @override
+  Future<EmailVerificationSendResponse> sendEmailVerification(
+    EmailVerificationSendRequest request,
+  ) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      _verifyEmailSendPath,
+      data: request.toJson(),
+    );
+    return EmailVerificationSendResponse.fromJson(response.data!);
+  }
+
+  @override
+  Future<VerificationResponse> confirmEmailVerification(
+    EmailVerificationConfirmRequest request,
+  ) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      _verifyEmailConfirmPath,
+      data: request.toJson(),
+    );
+    return VerificationResponse.fromJson(response.data!);
+  }
+
+  @override
+  Future<PhoneOtpSendResponse> sendPhoneOtp(PhoneOtpSendRequest request) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      _verifyPhoneSendPath,
+      data: request.toJson(),
+    );
+    return PhoneOtpSendResponse.fromJson(response.data!);
+  }
+
+  @override
+  Future<VerificationResponse> confirmPhoneOtp(
+    PhoneOtpConfirmRequest request,
+  ) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      _verifyPhoneConfirmPath,
+      data: request.toJson(),
+    );
+    return VerificationResponse.fromJson(response.data!);
+  }
+
+  @override
+  Future<ForgotPasswordResponse> forgotPassword(
+    ForgotPasswordRequest request,
+  ) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      _forgotPasswordPath,
+      data: request.toJson(),
+    );
+    return ForgotPasswordResponse.fromJson(response.data!);
+  }
+
+  @override
+  Future<ResetPasswordResponse> resetPassword(
+    ResetPasswordRequest request,
+  ) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      _resetPasswordPath,
+      data: request.toJson(),
+    );
+    return ResetPasswordResponse.fromJson(response.data!);
   }
 
   @override

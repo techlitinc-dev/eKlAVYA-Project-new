@@ -16,8 +16,16 @@ Author: Mentor AI Team
 Version: 1.0.0
 """
 
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field, model_validator
+import copy
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from models.question_models import (
+    normalize_cms_subject,
+    sanitize_cms_html,
+    slugify_cms_segment,
+)
 
 
 # ─── 1. Chapter-wise PYQ Bank (CPYQB) & Practice Mode ─────────────────────
@@ -262,6 +270,137 @@ class FlashCardMasteryRequest(BaseModel):
     masteryLevel: str = Field(..., pattern="^(mastered|needs_revision)$")
 
 
+class FlashCardMasteryStats(BaseModel):
+    mastered: int = 0
+    needs_revision: int = 0
+    unseen: int = 0
+    total_tracked: int = 0
+
+
+class FlashCardCreateCMS(BaseModel):
+    """Canonical + legacy-compatible flashcard CMS create model (Phase 06 Task 6.1)."""
+
+    card_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    deck: str = Field(default="curated", min_length=1, max_length=100)
+    subject: str = Field(default="Physics", min_length=1, max_length=64)
+    chapter: str = Field(default="Electrostatics", min_length=1, max_length=160)
+    topic_name: str = Field(default="Concept Review", min_length=1, max_length=160)
+    title: Optional[str] = Field(default=None, max_length=200)
+    front_text: str = Field(..., min_length=1, max_length=4000)
+    back_formula_html: str = Field(..., min_length=1, max_length=20000)
+    key_takeaways: List[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _remap_aliases(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        d = dict(data)
+        if "card_id" not in d and d.get("cardId"):
+            d["card_id"] = d.get("cardId")
+        if ("subject" not in d or not str(d.get("subject") or "").strip()) and d.get("subjectId"):
+            d["subject"] = d.get("subjectId")
+        if "chapter" not in d or not str(d.get("chapter") or "").strip():
+            d["chapter"] = d.get("chapterName") or d.get("chapterId") or "Electrostatics"
+        if "topic_name" not in d and d.get("topicName"):
+            d["topic_name"] = d.get("topicName")
+        if "front_text" not in d and d.get("frontText") is not None:
+            d["front_text"] = d.get("frontText")
+        if "back_formula_html" not in d and d.get("backFormulaHtml") is not None:
+            d["back_formula_html"] = d.get("backFormulaHtml")
+        if "key_takeaways" not in d and d.get("keyTakeaways") is not None:
+            d["key_takeaways"] = d.get("keyTakeaways")
+        return d
+
+    @field_validator("subject")
+    @classmethod
+    def _validate_subject(cls, v: str) -> str:
+        return normalize_cms_subject(v)[0]
+
+    @field_validator("deck", "chapter", "topic_name")
+    @classmethod
+    def _strip_label(cls, v: str) -> str:
+        cleaned = str(v).strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty")
+        return cleaned
+
+    @field_validator("front_text")
+    @classmethod
+    def _sanitize_front(cls, v: str) -> str:
+        cleaned = sanitize_cms_html(str(v))
+        if not cleaned:
+            raise ValueError("front_text cannot be empty")
+        return cleaned
+
+    @field_validator("back_formula_html")
+    @classmethod
+    def _sanitize_back(cls, v: str) -> str:
+        cleaned = sanitize_cms_html(str(v))
+        if not cleaned:
+            raise ValueError("back_formula_html cannot be empty")
+        return cleaned
+
+    @field_validator("key_takeaways")
+    @classmethod
+    def _sanitize_takeaways(cls, v: List[str]) -> List[str]:
+        out: List[str] = []
+        for item in v or []:
+            cleaned = sanitize_cms_html(str(item))
+            if cleaned:
+                out.append(cleaned)
+        return out
+
+
+def flashcard_to_cms_dict(
+    raw: Dict[str, Any],
+    mastery_stats: Optional[Dict[str, int]] = None,
+) -> Dict[str, Any]:
+    """Normalize a stored flashcard into canonical Task 6.1 + legacy RFC keys."""
+    cid = str(raw.get("cardId") or raw.get("card_id") or "")
+    raw_subj = str(raw.get("subject") or raw.get("subjectId") or "Physics")
+    try:
+        subj_label, subj_id = normalize_cms_subject(raw_subj, raw.get("subjectId"))
+    except ValueError:
+        subj_label = raw_subj
+        subj_id = slugify_cms_segment(raw_subj, "physics")
+    ch_name = str(raw.get("chapterName") or raw.get("chapter") or raw.get("chapterId") or "General")
+    ch_id = str(raw.get("chapterId") or slugify_cms_segment(ch_name, "general"))
+    top_name = str(raw.get("topicName") or raw.get("topic_name") or ch_name)
+    front = str(raw.get("frontText") if raw.get("frontText") is not None else (raw.get("front_text") or ""))
+    back = str(raw.get("backFormulaHtml") if raw.get("backFormulaHtml") is not None else (raw.get("back_formula_html") or ""))
+    takeaways = list(raw.get("keyTakeaways") if raw.get("keyTakeaways") is not None else (raw.get("key_takeaways") or []))
+    title = str(raw.get("title") or (front[:80] if front else ch_name))
+    deck = str(raw.get("deck") or ("syllabus" if raw.get("is_seeded") and cid.startswith("rfc_") else "curated"))
+    is_seeded = bool(raw.get("is_seeded", False))
+    created_at = str(raw.get("created_at") or "")
+    created_by = raw.get("created_by")
+
+    return {
+        "card_id": cid,
+        "cardId": cid,
+        "deck": deck,
+        "subject": subj_label,
+        "subjectId": subj_id,
+        "chapter": ch_name,
+        "chapterId": ch_id,
+        "chapterName": ch_name,
+        "topicName": top_name,
+        "title": title,
+        "front_text": front,
+        "frontText": front,
+        "back_formula_html": back,
+        "backFormulaHtml": back,
+        "key_takeaways": takeaways,
+        "keyTakeaways": takeaways,
+        "is_seeded": is_seeded,
+        "created_at": created_at,
+        "created_by": created_by,
+        "mastery_stats": mastery_stats
+        or {"mastered": 0, "needs_revision": 0, "unseen": 0, "total_tracked": 0},
+    }
+
+
 # ─── 4. Smart Notebooks & Error Notebook ─────────────────────────────────
 
 class CreateNotebookRequest(BaseModel):
@@ -342,6 +481,7 @@ class CreateAssignmentRequest(BaseModel):
     title: str = Field(default="Classroom Homework Drill", min_length=1, max_length=150)
     subjectId: str = "physics"
     questionIds: List[str] = Field(default_factory=list)
+    questionCount: int = Field(default=4, ge=1, le=50)
     dueDate: str = ""
     timeLimitMinutes: int = Field(default=45, ge=5, le=240)
 
@@ -356,15 +496,6 @@ class CreateAssignmentRequest(BaseModel):
             if not data.get("dueDate"):
                 from datetime import datetime, timezone, timedelta
                 data["dueDate"] = (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%d")
-            q_ids = data.get("questionIds", [])
-            if not q_ids:
-                sub = str(data.get("subjectId", "physics")).lower()
-                if "chem" in sub:
-                    data["questionIds"] = ["q_jee_2024_ch_01", "q_jee_2023_ch_02", "q_jee_2024_ch_03"]
-                elif "math" in sub:
-                    data["questionIds"] = ["q_jee_2024_ma_01", "q_jee_2023_ma_02", "q_jee_2024_ma_03"]
-                else:
-                    data["questionIds"] = ["q_jee_2024_ph_01", "q_jee_2024_ph_02", "q_jee_2023_ph_03", "q_jee_2024_ph_04"]
         return data
 
 
@@ -590,3 +721,247 @@ class RankPredictResponse(BaseModel):
             data["airRange"] = rg
             data["predictedRankRange"] = rg
         return data
+
+
+# ─── 9. SuperAdmin College Cutoff Matrix Models (Phase 06 Task 6.2) ──────
+
+ALLOWED_COLLEGE_TYPES = ("IIT", "NIT", "IIIT", "AIIMS", "GFTI")
+ALLOWED_CUTOFF_CATEGORIES: Dict[str, str] = {
+    "open": "OPEN",
+    "general": "OPEN",
+    "gen": "OPEN",
+    "obc": "OBC",
+    "obc-ncl": "OBC",
+    "obc_ncl": "OBC",
+    "sc": "SC",
+    "st": "ST",
+    "ews": "EWS",
+    "pwd": "PwD",
+}
+_STORAGE_CATEGORY_MAP: Dict[str, str] = {
+    "OPEN": "General",
+    "OBC": "OBC-NCL",
+    "SC": "SC",
+    "ST": "ST",
+    "EWS": "EWS",
+    "PwD": "PwD",
+}
+ALLOWED_CUTOFF_QUOTAS = ("AI", "HS")
+MIN_CUTOFF_RANK = 1
+MAX_CUTOFF_RANK = 500_000
+MIN_CUTOFF_YEAR = 2015
+
+
+def max_cutoff_year() -> int:
+    return datetime.now(timezone.utc).year + 1
+
+
+def infer_college_type(col: Dict[str, Any]) -> str:
+    explicit = str(col.get("type") or "").strip().upper()
+    if explicit in ALLOWED_COLLEGE_TYPES:
+        return explicit
+    cid = str(col.get("id") or "").lower()
+    name = str(col.get("name") or "").lower()
+    if cid.startswith("iit_") or "indian institute of technology" in name:
+        return "IIT"
+    if cid.startswith("nit_") or "national institute of technology" in name:
+        return "NIT"
+    if cid.startswith("iiit_") or "information technology" in name:
+        return "IIIT"
+    if cid.startswith("aiims_") or "all india institute of medical sciences" in name:
+        return "AIIMS"
+    return "GFTI"
+
+
+def normalize_cutoff_category(raw: Any) -> str:
+    key = str(raw or "").strip().lower()
+    if key not in ALLOWED_CUTOFF_CATEGORIES:
+        raise ValueError(
+            f"Unsupported category '{raw}'. Allowed: {sorted(set(ALLOWED_CUTOFF_CATEGORIES.values()))}"
+        )
+    return ALLOWED_CUTOFF_CATEGORIES[key]
+
+
+def _validate_rank_int(val: Any) -> int:
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(f"closing_rank must be an integer, got {val!r}")
+    if val < MIN_CUTOFF_RANK or val > MAX_CUTOFF_RANK:
+        raise ValueError(
+            f"closing_rank must be between {MIN_CUTOFF_RANK} and {MAX_CUTOFF_RANK}, got {val}"
+        )
+    return val
+
+
+def _validate_cutoff_year(raw: Any) -> int:
+    if isinstance(raw, bool):
+        raise ValueError("year must be an integer")
+    try:
+        yr = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"year must be an integer, got {raw!r}") from exc
+    upper = max_cutoff_year()
+    if yr < MIN_CUTOFF_YEAR or yr > upper:
+        raise ValueError(f"year must be between {MIN_CUTOFF_YEAR} and {upper}, got {yr}")
+    return yr
+
+
+class CollegeCutoffUpsertRequest(BaseModel):
+    """Validates both single-cell Task 6.2 upserts and legacy branch dict updates."""
+
+    # Task 6.2 single-cell payload
+    branch: Optional[str] = None
+    category: Optional[str] = None
+    quota: str = "AI"
+    closing_rank: Optional[int] = None
+    year: Any = 2025
+
+    # Legacy bulk-row payload
+    branchCode: Optional[str] = None
+    cutoffs: Optional[Dict[str, int]] = None
+    seats: Optional[int] = Field(default=None, ge=1, le=5000)
+
+    @field_validator("quota")
+    @classmethod
+    def _validate_quota(cls, v: str) -> str:
+        norm = str(v or "").strip().upper()
+        if norm not in ALLOWED_CUTOFF_QUOTAS:
+            raise ValueError(f"Unsupported quota '{v}'. Allowed: {ALLOWED_CUTOFF_QUOTAS}")
+        return norm
+
+    @field_validator("year")
+    @classmethod
+    def _validate_year_field(cls, v: Any) -> int:
+        return _validate_cutoff_year(v)
+
+    @model_validator(mode="after")
+    def _validate_payload_shape(self) -> "CollegeCutoffUpsertRequest":
+        eff_branch = (self.branch if self.branch is not None else self.branchCode) or ""
+        if not str(eff_branch).strip():
+            raise ValueError("Provide 'branch' or 'branchCode'")
+
+        if self.cutoffs is not None:
+            cleaned_cutoffs: Dict[str, int] = {}
+            for raw_cat, raw_rank in self.cutoffs.items():
+                norm_cat = normalize_cutoff_category(raw_cat)
+                rank_val = _validate_rank_int(raw_rank)
+                cleaned_cutoffs[norm_cat] = rank_val
+            if not cleaned_cutoffs:
+                raise ValueError("cutoffs cannot be empty")
+            self.cutoffs = cleaned_cutoffs
+            self.branchCode = str(eff_branch).strip()
+            return self
+
+        if self.category is None or self.closing_rank is None:
+            raise ValueError(
+                "Provide {branch, category, closing_rank, year} or {branchCode, year, cutoffs}"
+            )
+        self.branch = str(eff_branch).strip()
+        self.category = normalize_cutoff_category(self.category)
+        self.closing_rank = _validate_rank_int(self.closing_rank)
+        return self
+
+
+def college_to_cms_dict(col: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize a pyq_and_colleges.json college record into Task 6.2 + legacy API shape."""
+    col_id = str(col.get("id") or col.get("college_id") or "")
+    col_type = infer_college_type(col)
+    location = str(
+        col.get("location")
+        or ", ".join(p for p in (col.get("city"), col.get("state")) if p)
+        or ""
+    )
+
+    branches_out: List[Dict[str, Any]] = []
+    years_seen: List[int] = []
+    cutoff_rows: List[Dict[str, Any]] = []
+
+    for br in col.get("branches", []):
+        br_copy = copy.deepcopy(br)
+        bcode = str(br_copy.get("branchCode") or br_copy.get("branch") or "")
+        bname = str(br_copy.get("branchName") or bcode)
+        br_copy.setdefault("branch", bcode)
+
+        # Collect years & build normalized rows from both `quota_cutoffs` and `cutoffs`
+        seen_row_keys = set()
+        for qrow in (br_copy.get("quota_cutoffs") or {}).values():
+            try:
+                yr = int(qrow["year"])
+                cat = normalize_cutoff_category(qrow["category"])
+                quota = str(qrow.get("quota") or "AI").upper()
+                rank = int(qrow["closing_rank"])
+            except Exception:
+                continue
+            years_seen.append(yr)
+            r_key = (bcode, cat, quota, yr)
+            seen_row_keys.add(r_key)
+            cutoff_rows.append(
+                {
+                    "branch": bcode,
+                    "branchCode": bcode,
+                    "branchName": bname,
+                    "category": cat,
+                    "quota": quota,
+                    "closing_rank": rank,
+                    "year": yr,
+                }
+            )
+
+        for yr_str, cat_map in (br_copy.get("cutoffs") or {}).items():
+            if not str(yr_str).isdigit() or not isinstance(cat_map, dict):
+                continue
+            yr = int(yr_str)
+            years_seen.append(yr)
+            for raw_cat, raw_rank in cat_map.items():
+                if not isinstance(raw_rank, int):
+                    continue
+                try:
+                    cat = normalize_cutoff_category(raw_cat)
+                except ValueError:
+                    cat = str(raw_cat)
+                r_key = (bcode, cat, "AI", yr)
+                if r_key in seen_row_keys:
+                    continue
+                seen_row_keys.add(r_key)
+                cutoff_rows.append(
+                    {
+                        "branch": bcode,
+                        "branchCode": bcode,
+                        "branchName": bname,
+                        "category": cat,
+                        "quota": "AI",
+                        "closing_rank": raw_rank,
+                        "year": yr,
+                    }
+                )
+
+        for mrec in br_copy.get("mhtCetCutoffs") or []:
+            if isinstance(mrec, dict) and str(mrec.get("year") or "").isdigit():
+                years_seen.append(int(mrec["year"]))
+
+        branches_out.append(br_copy)
+
+    year_min = min(years_seen) if years_seen else None
+    year_max = max(years_seen) if years_seen else None
+    year_range = (
+        str(year_min)
+        if (year_min is not None and year_min == year_max)
+        else (f"{year_min}-{year_max}" if year_min is not None else None)
+    )
+
+    return {
+        "id": col_id,
+        "college_id": col_id,
+        "name": str(col.get("name") or col_id),
+        "type": col_type,
+        "exam": str(col.get("exam") or ""),
+        "location": location,
+        "city": col.get("city"),
+        "state": col.get("state"),
+        "nirfRank": col.get("nirfRank"),
+        "branch_count": len(branches_out),
+        "year_min": year_min,
+        "year_max": year_max,
+        "year_range": year_range,
+        "branches": branches_out,
+        "cutoff_matrix": cutoff_rows,
+    }

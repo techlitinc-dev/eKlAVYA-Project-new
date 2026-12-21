@@ -344,16 +344,17 @@ void main() {
     });
   });
 
-  group('ParentForgotPasswordPage Tests (Gap #3 Backend Unavailable)', () {
-    testWidgets('shows honest unavailable notice and 0 network requests', (tester) async {
+  group('ParentForgotPasswordPage Tests', () {
+    testWidgets('renders 2-step reset request form cleanly with 0 requests on mount', (tester) async {
       await tester.binding.setSurfaceSize(const Size(1080, 1920));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       await tester.pumpWidget(createTestWidget(const ParentForgotPasswordPage()));
 
       expect(find.text('Reset Password'), findsOneWidget);
-      expect(find.text('Password Reset Not Available'), findsOneWidget);
-      expect(find.text('Feature Unavailable'), findsOneWidget);
+      expect(find.text('Forgot Your Password?'), findsOneWidget);
+      expect(find.text('Email Address'), findsOneWidget);
+      expect(find.text('Send Reset Code'), findsOneWidget);
       expect(find.text('Back to Login'), findsOneWidget);
     });
   });
@@ -419,7 +420,9 @@ void main() {
       ];
 
       await tester.pumpWidget(createTestWidget(const GoalsPage(childId: 'child_123')));
-      await tester.pumpAndSettle();
+      // Controlled frame pumping: GoalsPage renders GlassProgress with a repeating sheen animation.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
 
       expect(find.text('Target Score'), findsOneWidget);
       expect(find.text('Active'), findsOneWidget);
@@ -500,7 +503,7 @@ void main() {
       expect(find.text('Push Notifications'), findsOneWidget);
       expect(find.text('Weekly Progress Report'), findsOneWidget);
       expect(find.text('Switch to Child Mode'), findsOneWidget);
-      expect(find.text('Log Out'), findsOneWidget);
+      expect(find.text('Sign Out'), findsOneWidget);
     });
   });
 }

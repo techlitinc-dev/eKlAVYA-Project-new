@@ -171,6 +171,84 @@ void main() {
       final e503 = ApiErrorMapper.fromResponse(statusCode: 503, data: {});
       expect(e503.code, equals('PROVIDER_UNAVAILABLE'));
     });
+
+    group('HTTP 429 Retry-After parsing', () {
+      test('parses integer delta-seconds from DioException header', () {
+        final dioException = DioException(
+          requestOptions: RequestOptions(path: '/api/ai/doubt'),
+          type: DioExceptionType.badResponse,
+          response: Response(
+            requestOptions: RequestOptions(path: '/api/ai/doubt'),
+            statusCode: 429,
+            headers: Headers.fromMap({
+              'retry-after': ['45'],
+              'x-request-id': ['req_rl_42'],
+            }),
+            data: {
+              'error': {
+                'code': 'RATE_LIMITED',
+                'message': 'Too many requests',
+              }
+            },
+          ),
+        );
+
+        final error = ApiErrorMapper.fromDioException(dioException);
+
+        expect(error.type, equals(ApiErrorType.rateLimit));
+        expect(error.code, equals('RATE_LIMITED'));
+        expect(error.retryAfterSeconds, equals(45));
+        expect(error.retryAfter, equals(const Duration(seconds: 45)));
+        expect(error.requestId, equals('req_rl_42'));
+      });
+
+      test('parses IMF-fixdate, RFC 850, and asctime HTTP-date headers', () {
+        final fixedNow = DateTime.utc(2026, 10, 21, 7, 27, 0);
+
+        // IMF-fixdate (+60s)
+        final imfError = ApiErrorMapper.fromResponse(
+          statusCode: 429,
+          data: const {},
+          headerRetryAfter: 'Wed, 21 Oct 2026 07:28:00 GMT',
+          now: fixedNow,
+        );
+        expect(imfError.retryAfterSeconds, equals(60));
+        expect(imfError.retryAfter, equals(const Duration(seconds: 60)));
+
+        // Past HTTP-date clamps to 0 seconds
+        final pastError = ApiErrorMapper.fromResponse(
+          statusCode: 429,
+          data: const {},
+          headerRetryAfter: 'Wed, 21 Oct 2026 07:25:00 GMT',
+          now: fixedNow,
+        );
+        expect(pastError.retryAfterSeconds, equals(0));
+        expect(pastError.retryAfter, equals(Duration.zero));
+
+        // RFC 850 & asctime parsing
+        expect(
+          ApiErrorMapper.parseRetryAfterSeconds(
+            'Thursday, 21-Oct-26 07:28:30 GMT',
+            now: fixedNow,
+          ),
+          equals(90),
+        );
+        expect(
+          ApiErrorMapper.parseRetryAfterSeconds(
+            'Wed Oct 21 07:29:00 2026',
+            now: fixedNow,
+          ),
+          equals(120),
+        );
+      });
+
+      test('ignores negative, blank, or malformed Retry-After values', () {
+        expect(ApiErrorMapper.parseRetryAfterSeconds(null), isNull);
+        expect(ApiErrorMapper.parseRetryAfterSeconds('   '), isNull);
+        expect(ApiErrorMapper.parseRetryAfterSeconds('-5'), isNull);
+        expect(ApiErrorMapper.parseRetryAfterSeconds('not-a-date'), isNull);
+      });
+    });
   });
 }
 

@@ -38,15 +38,13 @@ ChildLoginRequest _$ChildLoginRequestFromJson(Map<String, dynamic> json) =>
       password: json['password'] as String,
     );
 
-Map<String, dynamic> _$ChildLoginRequestToJson(ChildLoginRequest instance) {
-  final val = <String, dynamic>{
-    'password': instance.password,
-  };
-  if (instance.username != null) val['username'] = instance.username;
-  if (instance.email != null) val['email'] = instance.email;
-  if (instance.name != null) val['name'] = instance.name;
-  return val;
-}
+Map<String, dynamic> _$ChildLoginRequestToJson(ChildLoginRequest instance) =>
+    <String, dynamic>{
+      'username': instance.username,
+      'email': instance.email,
+      'name': instance.name,
+      'password': instance.password,
+    };
 
 TokenRefreshRequest _$TokenRefreshRequestFromJson(Map<String, dynamic> json) =>
     TokenRefreshRequest(refreshToken: json['refresh_token'] as String);
@@ -172,3 +170,46 @@ Map<String, dynamic> _$ChildProfileResponseToJson(
   'is_active': instance.isActive,
   'is_student': instance.isStudent,
 };
+
+ForgotPasswordRequest _$ForgotPasswordRequestFromJson(
+  Map<String, dynamic> json,
+) => ForgotPasswordRequest(email: json['email'] as String);
+
+Map<String, dynamic> _$ForgotPasswordRequestToJson(
+  ForgotPasswordRequest instance,
+) => <String, dynamic>{'email': instance.email};
+
+ForgotPasswordResponse _$ForgotPasswordResponseFromJson(
+  Map<String, dynamic> json,
+) => ForgotPasswordResponse(
+  message: json['message'] as String?,
+  code: json['code'] as String?,
+);
+
+Map<String, dynamic> _$ForgotPasswordResponseToJson(
+  ForgotPasswordResponse instance,
+) => <String, dynamic>{'message': instance.message, 'code': instance.code};
+
+ResetPasswordRequest _$ResetPasswordRequestFromJson(
+  Map<String, dynamic> json,
+) => ResetPasswordRequest(
+  email: json['email'] as String,
+  code: json['code'] as String,
+  newPassword: json['new_password'] as String,
+);
+
+Map<String, dynamic> _$ResetPasswordRequestToJson(
+  ResetPasswordRequest instance,
+) => <String, dynamic>{
+  'email': instance.email,
+  'code': instance.code,
+  'new_password': instance.newPassword,
+};
+
+ResetPasswordResponse _$ResetPasswordResponseFromJson(
+  Map<String, dynamic> json,
+) => ResetPasswordResponse(message: json['message'] as String?);
+
+Map<String, dynamic> _$ResetPasswordResponseToJson(
+  ResetPasswordResponse instance,
+) => <String, dynamic>{'message': instance.message};

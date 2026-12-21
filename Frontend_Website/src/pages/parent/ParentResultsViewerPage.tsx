@@ -16,7 +16,7 @@ import {
   FileText,
   AlertTriangle,
   RotateCcw,
-  Sparkles,
+  Cpu,
   ClipboardList,
   User,
   Users,
@@ -248,7 +248,7 @@ export const ParentResultsViewerPage: React.FC = () => {
         <div className="py-6 px-4 sm:px-6 lg:px-8 space-y-6" data-testid="parent-detail-container">
           <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-2xl bg-sky-500/10 border border-sky-500/20">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-sky-400" />
+              <Cpu className="w-5 h-5 text-sky-400" />
               <span className="text-xs text-sky-200">
                 Ready to take action on these diagnostic insights?
               </span>

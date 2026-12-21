@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../network/api_client.dart';
 import 'secure_session_storage.dart';
 import 'session.dart';
 import 'session_events.dart';
@@ -29,14 +30,18 @@ final sessionStorageProvider = Provider<SecureSessionStorage>((ref) {
 /// Singleton provider for the session manager.
 final sessionManagerProvider = Provider<SessionManager>((ref) {
   final storage = ref.watch(sessionStorageProvider);
-  return SessionManagerImpl(storage);
+  final refreshDio = ref.watch(refreshDioProvider);
+  return SessionManagerImpl(storage, refreshDio: refreshDio);
 });
 
-/// Stream provider for the currently active session.
-final activeSessionStreamProvider = StreamProvider<Session?>((ref) {
+/// Stream provider emitting active session updates on login, role switch, refresh, or logout.
+final sessionChangesProvider = StreamProvider<Session?>((ref) {
   final manager = ref.watch(sessionManagerProvider);
   return manager.activeSession;
 });
+
+/// Backward-compatible alias for [sessionChangesProvider].
+final activeSessionStreamProvider = sessionChangesProvider;
 
 /// Stream provider for broadcast session lifecycle events.
 final sessionEventStreamProvider = StreamProvider<SessionEvent>((ref) {

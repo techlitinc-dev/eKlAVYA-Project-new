@@ -1,33 +1,43 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/design_system/components/glass_card.dart';
+import '../../../../core/design_system/components/latex_renderer.dart';
 import '../../../../core/design_system/tokens/colors.dart';
+import '../../../../core/design_system/tokens/shapes.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
 import '../../data/dto/analytics_dtos.dart';
 
-/// Card rendering AI qualitative insights (§6.2.4).
-/// If [insights] is null, renders [SizedBox.shrink] per text.md §1.5 and §6.2.4.
+/// Card rendering AI qualitative insights with [LatexRenderer] formula support
+/// and weak-topic chips (§6.2.4 / Task 7.3).
+/// If [insights] is null and [weakTopicChips] is empty, renders [SizedBox.shrink].
 class AiInsightsCard extends StatelessWidget {
   const AiInsightsCard({
     super.key,
     required this.insights,
+    this.weakTopicChips = const <String>[],
   });
 
   final AnalyticsInsights? insights;
+  final List<String> weakTopicChips;
 
   @override
   Widget build(BuildContext context) {
-    if (insights == null) return const SizedBox.shrink();
+    if (insights == null && weakTopicChips.isEmpty) {
+      return const SizedBox.shrink();
+    }
 
-    final data = insights!;
-    final hasContent = data.overallAssessment.isNotEmpty ||
-        data.studyStrategy.isNotEmpty ||
-        data.strengths.isNotEmpty ||
-        data.weaknesses.isNotEmpty ||
-        data.learningPatterns.isNotEmpty;
+    final data = insights;
+    final hasInsightContent = data != null &&
+        (data.overallAssessment.isNotEmpty ||
+            data.studyStrategy.isNotEmpty ||
+            data.strengths.isNotEmpty ||
+            data.weaknesses.isNotEmpty ||
+            data.learningPatterns.isNotEmpty);
 
-    if (!hasContent) return const SizedBox.shrink();
+    if (!hasInsightContent && weakTopicChips.isEmpty) {
+      return const SizedBox.shrink();
+    }
 
     return GlassCard(
       child: Column(
@@ -36,23 +46,66 @@ class AiInsightsCard extends StatelessWidget {
           Row(
             children: [
               const Icon(
-                Icons.auto_awesome_rounded,
+                Icons.psychology_rounded,
                 size: 20,
                 color: EklavyaColors.primaryVariant,
               ),
               const SizedBox(width: EklavyaSpacing.space2),
-              Text(
-                'AI Insights & Study Strategy',
-                style: EklavyaTypography.h2.copyWith(
-                  color: EklavyaColors.textPrimary,
+              Expanded(
+                child: Text(
+                  'AI Insights & Study Strategy',
+                  style: EklavyaTypography.h2.copyWith(
+                    color: EklavyaColors.textPrimary,
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: EklavyaSpacing.space4),
 
-          // Overall Assessment
-          if (data.overallAssessment.isNotEmpty) ...[
+          if (weakTopicChips.isNotEmpty) ...[
+            Text(
+              'Weak Topics Focus',
+              style: EklavyaTypography.caption.copyWith(
+                color: EklavyaColors.warning,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: EklavyaSpacing.space2),
+            Wrap(
+              spacing: EklavyaSpacing.space2,
+              runSpacing: EklavyaSpacing.space2,
+              children: weakTopicChips
+                  .map(
+                    (topic) => Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: EklavyaSpacing.space3,
+                        vertical: EklavyaSpacing.space1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: EklavyaColors.amberBg,
+                        borderRadius: BorderRadius.circular(
+                          EklavyaShapes.radiusChip,
+                        ),
+                        border: Border.all(
+                          color: EklavyaColors.warning.withAlpha(0x66),
+                        ),
+                      ),
+                      child: Text(
+                        topic,
+                        style: EklavyaTypography.caption.copyWith(
+                          color: EklavyaColors.amberText,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(growable: false),
+            ),
+            const SizedBox(height: EklavyaSpacing.space4),
+          ],
+
+          if (data != null && data.overallAssessment.isNotEmpty) ...[
             Text(
               'Overall Assessment',
               style: EklavyaTypography.caption.copyWith(
@@ -61,8 +114,8 @@ class AiInsightsCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: EklavyaSpacing.space1),
-            Text(
-              data.overallAssessment,
+            LatexRenderer(
+              content: data.overallAssessment,
               style: EklavyaTypography.body.copyWith(
                 color: EklavyaColors.textPrimary,
               ),
@@ -70,8 +123,7 @@ class AiInsightsCard extends StatelessWidget {
             const SizedBox(height: EklavyaSpacing.space4),
           ],
 
-          // Study Strategy
-          if (data.studyStrategy.isNotEmpty) ...[
+          if (data != null && data.studyStrategy.isNotEmpty) ...[
             Text(
               'Recommended Study Strategy',
               style: EklavyaTypography.caption.copyWith(
@@ -87,8 +139,8 @@ class AiInsightsCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: EklavyaColors.glassBorder),
               ),
-              child: Text(
-                data.studyStrategy,
+              child: LatexRenderer(
+                content: data.studyStrategy,
                 style: EklavyaTypography.body.copyWith(
                   color: EklavyaColors.textPrimary,
                 ),
@@ -97,8 +149,7 @@ class AiInsightsCard extends StatelessWidget {
             const SizedBox(height: EklavyaSpacing.space4),
           ],
 
-          // Strengths
-          if (data.strengths.isNotEmpty) ...[
+          if (data != null && data.strengths.isNotEmpty) ...[
             Text(
               'Demonstrated Strengths',
               style: EklavyaTypography.caption.copyWith(
@@ -115,8 +166,7 @@ class AiInsightsCard extends StatelessWidget {
             const SizedBox(height: EklavyaSpacing.space4),
           ],
 
-          // Weaknesses
-          if (data.weaknesses.isNotEmpty) ...[
+          if (data != null && data.weaknesses.isNotEmpty) ...[
             Text(
               'Priority Growth Areas',
               style: EklavyaTypography.caption.copyWith(
@@ -133,8 +183,7 @@ class AiInsightsCard extends StatelessWidget {
             const SizedBox(height: EklavyaSpacing.space4),
           ],
 
-          // Learning Patterns
-          if (data.learningPatterns.isNotEmpty) ...[
+          if (data != null && data.learningPatterns.isNotEmpty) ...[
             Text(
               'Learning Patterns & Observations',
               style: EklavyaTypography.caption.copyWith(
@@ -159,8 +208,8 @@ class AiInsightsCard extends StatelessWidget {
                     ),
                     const SizedBox(width: EklavyaSpacing.space2),
                     Expanded(
-                      child: Text(
-                        pattern,
+                      child: LatexRenderer(
+                        content: pattern,
                         style: EklavyaTypography.body.copyWith(
                           color: EklavyaColors.textPrimary,
                         ),
@@ -199,8 +248,8 @@ class AiInsightsCard extends StatelessWidget {
           ),
           const SizedBox(width: EklavyaSpacing.space2),
           Expanded(
-            child: Text(
-              text,
+            child: LatexRenderer(
+              content: text,
               style: EklavyaTypography.body.copyWith(
                 color: EklavyaColors.textPrimary,
               ),

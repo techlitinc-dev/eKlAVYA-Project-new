@@ -1,16 +1,21 @@
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
-import 'package:go_router/go_router.dart';
 import '../../../../core/design_system/components/error_state.dart';
 import '../../../../core/design_system/components/glass_button.dart';
 import '../../../../core/design_system/components/glass_card.dart';
 import '../../../../core/design_system/components/glass_text_field.dart';
 import '../../../../core/design_system/glass_background.dart';
-import '../../../../core/design_system/tokens/design_tokens.dart';
+import '../../../../core/design_system/tokens/colors.dart';
+import '../../../../core/design_system/tokens/shapes.dart';
+import '../../../../core/design_system/tokens/spacing.dart';
+import '../../../../core/design_system/tokens/typography.dart';
+import '../../../../core/network/api_error.dart';
 import '../../../../core/network/api_result.dart';
 import '../../../../router/routes.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../auth/presentation/widgets/auth_debug_banner.dart';
 import '../../data/dto/parent_dtos.dart';
 import '../providers/parent_providers.dart';
 
@@ -19,7 +24,7 @@ class ParentRegisterState {
   const ParentRegisterState({
     this.name = '',
     this.email = '',
-    this.phone = '+919876543210',
+    this.phone = '',
     this.password = '',
     this.repeatPassword = '',
     this.nameError,
@@ -52,7 +57,7 @@ class ParentRegisterState {
   final String? passwordError;
   final String? repeatPasswordError;
 
-  // Add Child option fields
+  // Optional immediate child setup fields
   final bool includeChild;
   final String childName;
   final int childGrade;
@@ -72,17 +77,17 @@ class ParentRegisterState {
       phoneError == null &&
       passwordError == null &&
       repeatPasswordError == null &&
-      name.isNotEmpty &&
-      email.isNotEmpty &&
-      phone.isNotEmpty &&
+      name.trim().isNotEmpty &&
+      email.trim().isNotEmpty &&
+      phone.trim().isNotEmpty &&
       password.isNotEmpty &&
       repeatPassword.isNotEmpty &&
       (!includeChild ||
           (childNameError == null &&
               childUsernameError == null &&
               childPasswordError == null &&
-              childName.isNotEmpty &&
-              childUsername.isNotEmpty &&
+              childName.trim().isNotEmpty &&
+              childUsername.trim().isNotEmpty &&
               childPassword.isNotEmpty));
 
   ParentRegisterState copyWith({
@@ -118,26 +123,30 @@ class ParentRegisterState {
       emailError: emailError != null ? emailError() : this.emailError,
       phoneError: phoneError != null ? phoneError() : this.phoneError,
       passwordError: passwordError != null ? passwordError() : this.passwordError,
-      repeatPasswordError:
-          repeatPasswordError != null ? repeatPasswordError() : this.repeatPasswordError,
+      repeatPasswordError: repeatPasswordError != null
+          ? repeatPasswordError()
+          : this.repeatPasswordError,
       includeChild: includeChild ?? this.includeChild,
       childName: childName ?? this.childName,
       childGrade: childGrade ?? this.childGrade,
       childExam: childExam ?? this.childExam,
       childUsername: childUsername ?? this.childUsername,
       childPassword: childPassword ?? this.childPassword,
-      childNameError: childNameError != null ? childNameError() : this.childNameError,
-      childUsernameError:
-          childUsernameError != null ? childUsernameError() : this.childUsernameError,
-      childPasswordError:
-          childPasswordError != null ? childPasswordError() : this.childPasswordError,
+      childNameError:
+          childNameError != null ? childNameError() : this.childNameError,
+      childUsernameError: childUsernameError != null
+          ? childUsernameError()
+          : this.childUsernameError,
+      childPasswordError: childPasswordError != null
+          ? childPasswordError()
+          : this.childPasswordError,
       isSubmitting: isSubmitting ?? this.isSubmitting,
       errorMessage: errorMessage != null ? errorMessage() : this.errorMessage,
     );
   }
 }
 
-/// Controller for parent registration flow.
+/// Controller for parent registration flow with web-parity validation & 422 mapping.
 class ParentRegisterController extends StateNotifier<ParentRegisterState> {
   ParentRegisterController(this._repository) : super(const ParentRegisterState());
 
@@ -145,32 +154,57 @@ class ParentRegisterController extends StateNotifier<ParentRegisterState> {
 
   static final RegExp _emailRegExp =
       RegExp(r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$');
-  static final RegExp _phoneRegExp = RegExp(r'^\+91[6-9]\d{9}$');
+  static final RegExp _phoneRegExp = RegExp(r'^(\+91)?[6-9]\d{9}$');
   static final RegExp _letterRegExp = RegExp(r'[A-Za-z]');
   static final RegExp _digitRegExp = RegExp(r'\d');
 
+  /// Normalizes a valid Indian 10-digit mobile number to `+91XXXXXXXXXX`.
+  static String normalizeIndianMobile(String raw) {
+    final trimmed = raw.trim().replaceAll(RegExp(r'[\s-]'), '');
+    if (RegExp(r'^[6-9]\d{9}$').hasMatch(trimmed)) {
+      return '+91$trimmed';
+    }
+    return trimmed;
+  }
+
   void onNameChanged(String value) {
     String? error;
-    if (value.trim().length < 2 || value.trim().length > 100) {
+    final trimmed = value.trim();
+    if (trimmed.length < 2 || trimmed.length > 100) {
       error = 'Full name must be between 2 and 100 characters.';
     }
-    state = state.copyWith(name: value, nameError: () => error, errorMessage: () => null);
+    state = state.copyWith(
+      name: value,
+      nameError: () => error,
+      errorMessage: () => null,
+    );
   }
 
   void onEmailChanged(String value) {
+    final trimmed = value.trim();
     String? error;
-    if (!_emailRegExp.hasMatch(value.trim())) {
+    if (!_emailRegExp.hasMatch(trimmed)) {
       error = 'Please enter a valid email address.';
     }
-    state = state.copyWith(email: value.trim(), emailError: () => error, errorMessage: () => null);
+    state = state.copyWith(
+      email: trimmed,
+      emailError: () => error,
+      errorMessage: () => null,
+    );
   }
 
   void onPhoneChanged(String value) {
+    final normalized = value.trim().replaceAll(RegExp(r'[\s-]'), '');
     String? error;
-    if (!_phoneRegExp.hasMatch(value.trim())) {
-      error = 'Please enter a valid Indian mobile number (+91 followed by 10 digits starting 6-9).';
+    if (!_phoneRegExp.hasMatch(normalized)) {
+      error =
+          'Enter a valid 10-digit Indian mobile number (starts with 6, 7, 8 or 9).';
     }
-    state = state.copyWith(phone: value.trim(), phoneError: () => error, errorMessage: () => null);
+    state = state.copyWith(
+      phone: normalized,
+      phoneError: () => error,
+      errorMessage: () => null,
+    );
   }
 
   void onPasswordChanged(String value) {
@@ -209,7 +243,8 @@ class ParentRegisterController extends StateNotifier<ParentRegisterState> {
 
   void onChildNameChanged(String value) {
     String? error;
-    if (state.includeChild && (value.trim().length < 2 || value.trim().length > 100)) {
+    if (state.includeChild &&
+        (value.trim().length < 2 || value.trim().length > 100)) {
       error = "Child's full name must be between 2 and 100 characters.";
     }
     state = state.copyWith(childName: value, childNameError: () => error);
@@ -225,10 +260,14 @@ class ParentRegisterController extends StateNotifier<ParentRegisterState> {
 
   void onChildUsernameChanged(String value) {
     String? error;
-    if (state.includeChild && (value.trim().length < 3 || value.trim().length > 30)) {
+    if (state.includeChild &&
+        (value.trim().length < 3 || value.trim().length > 30)) {
       error = 'Username must be between 3 and 30 characters.';
     }
-    state = state.copyWith(childUsername: value.trim(), childUsernameError: () => error);
+    state = state.copyWith(
+      childUsername: value.trim(),
+      childUsernameError: () => error,
+    );
   }
 
   void onChildPasswordChanged(String value) {
@@ -236,11 +275,13 @@ class ParentRegisterController extends StateNotifier<ParentRegisterState> {
     if (state.includeChild && value.length < 8) {
       error = 'Child password must be at least 8 characters.';
     }
-    state = state.copyWith(childPassword: value, childPasswordError: () => error);
+    state = state.copyWith(
+      childPassword: value,
+      childPasswordError: () => error,
+    );
   }
 
   Future<bool> submit() async {
-    // Validate all fields
     onNameChanged(state.name);
     onEmailChanged(state.email);
     onPhoneChanged(state.phone);
@@ -259,10 +300,10 @@ class ParentRegisterController extends StateNotifier<ParentRegisterState> {
 
     final req = SimpleRegisterRequest(
       name: state.name.trim(),
-      emailAddress: state.email.trim(),
+      emailAddress: state.email.trim().toLowerCase(),
       password: state.password,
       repeatPassword: state.repeatPassword,
-      mobileNumber: state.phone.trim(),
+      mobileNumber: normalizeIndianMobile(state.phone),
     );
 
     final result = await _repository.registerSimple(req);
@@ -271,9 +312,19 @@ class ParentRegisterController extends StateNotifier<ParentRegisterState> {
       state = state.copyWith(isSubmitting: false);
       return true;
     } else if (result is ApiFailure<AuthResponse>) {
+      final apiError = result.error;
+      final fields = _extractServerFieldErrors(apiError);
       state = state.copyWith(
         isSubmitting: false,
-        errorMessage: () => result.error.message,
+        nameError: fields['name'] != null ? () => fields['name'] : null,
+        emailError: fields['email'] != null ? () => fields['email'] : null,
+        phoneError: fields['phone'] != null ? () => fields['phone'] : null,
+        passwordError:
+            fields['password'] != null ? () => fields['password'] : null,
+        repeatPasswordError: fields['repeat_password'] != null
+            ? () => fields['repeat_password']
+            : null,
+        errorMessage: () => apiError.message,
       );
       return false;
     }
@@ -281,52 +332,109 @@ class ParentRegisterController extends StateNotifier<ParentRegisterState> {
     state = state.copyWith(isSubmitting: false);
     return false;
   }
+
+  static Map<String, String> _extractServerFieldErrors(ApiError error) {
+    final mapped = <String, String>{};
+    final details = error.details;
+    if (details is List) {
+      for (final item in details) {
+        if (item is Map) {
+          final loc = item['loc'];
+          final msg = item['msg']?.toString();
+          if (loc is List && loc.isNotEmpty && msg != null && msg.isNotEmpty) {
+            final key = _canonicalFieldKey(loc.last.toString());
+            if (key != null) {
+              mapped[key] = msg;
+            }
+          }
+        }
+      }
+    } else if (details is Map) {
+      for (final entry in details.entries) {
+        final key = _canonicalFieldKey(entry.key.toString());
+        final val = entry.value?.toString();
+        if (key != null && val != null && val.isNotEmpty) {
+          mapped[key] = val;
+        }
+      }
+    }
+
+    // Surface uniqueness conflicts under email if no explicit field error exists.
+    if (!mapped.containsKey('email') &&
+        (error.httpStatus == 409 ||
+            error.message.toLowerCase().contains('already exists'))) {
+      mapped['email'] = error.message;
+    }
+
+    return mapped;
+  }
+
+  static String? _canonicalFieldKey(String rawKey) {
+    return switch (rawKey.trim().toLowerCase()) {
+      'name' || 'full_name' => 'name',
+      'email' || 'email_address' => 'email',
+      'phone' || 'mobile' || 'mobile_number' => 'phone',
+      'password' => 'password',
+      'repeat_password' || 'confirm_password' => 'repeat_password',
+      _ => null,
+    };
+  }
 }
 
-final parentRegisterControllerProvider =
-    StateNotifierProvider.autoDispose<ParentRegisterController, ParentRegisterState>((ref) {
+final parentRegisterControllerProvider = StateNotifierProvider.autoDispose<
+    ParentRegisterController, ParentRegisterState>((ref) {
   final repo = ref.watch(parentRepositoryProvider);
   return ParentRegisterController(repo);
 });
 
-/// Parent Registration Page specified in Phase 05 text.md §7.2.
-class ParentRegisterPage extends ConsumerWidget {
+/// Parent Registration Page matching web `LandingAndAuth` validation & step flow.
+class ParentRegisterPage extends ConsumerStatefulWidget {
   const ParentRegisterPage({super.key});
 
-  /// Registration does not issue a session — authenticate with the same
-  /// credentials and land in the Phase 09 onboarding wizard (preferences →
-  /// child profile → exam selection). Falls back to email verification when
-  /// the auto-login cannot establish a session.
+  @override
+  ConsumerState<ParentRegisterPage> createState() => _ParentRegisterPageState();
+}
+
+class _ParentRegisterPageState extends ConsumerState<ParentRegisterPage> {
+  bool _obscurePassword = true;
+  bool _obscureConfirmPassword = true;
+
   Future<void> _finishRegistration(
-    BuildContext context,
-    WidgetRef ref,
     ParentRegisterState state,
     ParentRegisterController controller,
   ) async {
     final success = await controller.submit();
-    if (!success || !context.mounted) return;
+    if (!success || !mounted) return;
 
-    final loginResult = await ref
-        .read(sessionRepositoryProvider)
-        .loginWithEmail(state.email, state.password);
-    if (!context.mounted) return;
-
-    if (loginResult is ApiSuccess) {
-      context.go(AppRoutes.onboardingPreferences);
-    } else {
-      context.go(
-        '${AppRoutes.parentVerifyEmail}?email=${Uri.encodeComponent(state.email)}',
-      );
+    // Best-effort silent login so verification send routes carry a Bearer token.
+    try {
+      await ref
+          .read(sessionRepositoryProvider)
+          .loginWithEmail(state.email, state.password);
+    } catch (_) {
+      // Proceed to verification step cleanly; user can confirm/login afterwards.
     }
+    if (!mounted) return;
+
+    final phone = ParentRegisterController.normalizeIndianMobile(state.phone);
+    context.go(
+      Uri(
+        path: AppRoutes.parentVerifyEmail,
+        queryParameters: {
+          'email': state.email,
+          if (phone.isNotEmpty) 'phone': phone,
+        },
+      ).toString(),
+    );
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final state = ref.watch(parentRegisterControllerProvider);
     final controller = ref.read(parentRegisterControllerProvider.notifier);
-    final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Parent Registration'),
         backgroundColor: Colors.transparent,
@@ -337,43 +445,47 @@ class ParentRegisterPage extends ConsumerWidget {
           child: Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(
-                horizontal: DesignTokens.spacing24,
-                vertical: DesignTokens.spacing16,
+                horizontal: EklavyaSpacing.s6,
+                vertical: EklavyaSpacing.s4,
               ),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 480),
-                child: GlassCard(
-                  padding: const EdgeInsets.all(DesignTokens.spacing24),
-                  child: Column(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const AuthDebugBanner(),
+                    GlassCard(
+                      variant: GlassCardVariant.strong,
+                      padding: const EdgeInsets.all(EklavyaSpacing.s6),
+                      child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
+                      const Text(
                         'Create Parent Account',
-                        style: textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: DesignTokens.textPrimaryDark,
-                        ),
+                        style: EklavyaTypography.h2,
                       ),
-                      const SizedBox(height: DesignTokens.spacing4),
+                      const SizedBox(height: EklavyaSpacing.s1),
                       Text(
                         'Track and guide your child’s JEE/NEET journey.',
-                        style: textTheme.bodySmall?.copyWith(
-                          color: DesignTokens.textSecondaryDark,
+                        style: EklavyaTypography.bodySmall.copyWith(
+                          color: EklavyaColors.textSecondary,
                         ),
                       ),
-                      const SizedBox(height: DesignTokens.spacing24),
+                      const SizedBox(height: EklavyaSpacing.s6),
 
-                      // Error Banner if present
                       if (state.errorMessage != null) ...[
                         ErrorState(
                           title: 'Registration Failed',
                           message: state.errorMessage!,
+                          onRetry: state.isSubmitting
+                              ? null
+                              : () => _finishRegistration(state, controller),
                         ),
-                        const SizedBox(height: DesignTokens.spacing16),
+                        const SizedBox(height: EklavyaSpacing.s4),
                       ],
 
-                      // Full Name
                       GlassTextField(
                         label: 'Full Name',
                         hint: 'e.g. Rajesh Sharma',
@@ -382,9 +494,8 @@ class ParentRegisterPage extends ConsumerWidget {
                         onChanged: controller.onNameChanged,
                         textInputAction: TextInputAction.next,
                       ),
-                      const SizedBox(height: DesignTokens.spacing16),
+                      const SizedBox(height: EklavyaSpacing.s4),
 
-                      // Email Address
                       GlassTextField(
                         label: 'Email Address',
                         hint: 'e.g. rajesh@example.com',
@@ -394,53 +505,75 @@ class ParentRegisterPage extends ConsumerWidget {
                         onChanged: controller.onEmailChanged,
                         textInputAction: TextInputAction.next,
                       ),
-                      const SizedBox(height: DesignTokens.spacing16),
+                      const SizedBox(height: EklavyaSpacing.s4),
 
-                      // Mobile Number (+91)
                       GlassTextField(
                         label: 'Mobile Number (+91)',
-                        hint: '+919876543210',
+                        hint: '10-digit mobile (e.g. 9876543210)',
                         prefixIcon: Icons.phone_outlined,
                         keyboardType: TextInputType.phone,
                         errorText: state.phoneError,
                         onChanged: controller.onPhoneChanged,
                         textInputAction: TextInputAction.next,
                       ),
-                      const SizedBox(height: DesignTokens.spacing16),
+                      const SizedBox(height: EklavyaSpacing.s4),
 
-                      // Password
                       GlassTextField(
                         label: 'Password',
                         hint: 'At least 8 characters (letters & numbers)',
                         prefixIcon: Icons.lock_outline_rounded,
-                        obscureText: true,
+                        obscureText: _obscurePassword,
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            _obscurePassword
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            size: 20,
+                            color: EklavyaColors.textSecondary,
+                          ),
+                          onPressed: () => setState(
+                            () => _obscurePassword = !_obscurePassword,
+                          ),
+                        ),
                         errorText: state.passwordError,
                         onChanged: controller.onPasswordChanged,
                         textInputAction: TextInputAction.next,
                       ),
-                      const SizedBox(height: DesignTokens.spacing16),
+                      const SizedBox(height: EklavyaSpacing.s4),
 
-                      // Repeat Password
                       GlassTextField(
                         label: 'Confirm Password',
                         hint: 'Re-enter your password',
                         prefixIcon: Icons.lock_reset_rounded,
-                        obscureText: true,
+                        obscureText: _obscureConfirmPassword,
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            _obscureConfirmPassword
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            size: 20,
+                            color: EklavyaColors.textSecondary,
+                          ),
+                          onPressed: () => setState(
+                            () => _obscureConfirmPassword =
+                                !_obscureConfirmPassword,
+                          ),
+                        ),
                         errorText: state.repeatPasswordError,
                         onChanged: controller.onRepeatPasswordChanged,
                         textInputAction: TextInputAction.done,
-                        onSubmitted: (_) => _finishRegistration(context, ref, state, controller),
+                        onSubmitted: (_) =>
+                            _finishRegistration(state, controller),
                       ),
-                      const SizedBox(height: DesignTokens.spacing20),
+                      const SizedBox(height: EklavyaSpacing.s5),
 
-                      // Add Child Option Card
                       Container(
-                        padding: const EdgeInsets.all(DesignTokens.spacing16),
+                        padding: const EdgeInsets.all(EklavyaSpacing.s4),
                         decoration: BoxDecoration(
-                          color: DesignTokens.primaryTeal.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(DesignTokens.radius16),
+                          color: EklavyaColors.primary.withValues(alpha: 0.08),
+                          borderRadius: EklavyaShapes.borderRadiusM,
                           border: Border.all(
-                            color: DesignTokens.primaryTeal.withValues(alpha: 0.3),
+                            color: EklavyaColors.glassBorder,
                           ),
                         ),
                         child: Column(
@@ -449,39 +582,43 @@ class ParentRegisterPage extends ConsumerWidget {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Row(
-                                  children: [
-                                    const Icon(
-                                      Icons.person_add_alt_1_rounded,
-                                      color: DesignTokens.electricCyan,
-                                      size: 20,
-                                    ),
-                                    const SizedBox(width: DesignTokens.spacing8),
-                                    Text(
-                                      'Add Child Profile',
-                                      style: textTheme.titleSmall?.copyWith(
-                                        fontWeight: FontWeight.bold,
-                                        color: DesignTokens.textPrimaryDark,
+                                Expanded(
+                                  child: Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.person_add_alt_1_rounded,
+                                        color: EklavyaColors.primaryStrong,
+                                        size: 20,
                                       ),
-                                    ),
-                                  ],
+                                      const SizedBox(width: EklavyaSpacing.s2),
+                                      Flexible(
+                                        child: Text(
+                                          'Add Child Profile',
+                                          style: EklavyaTypography.bodySmall
+                                              .copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                                 Switch.adaptive(
                                   value: state.includeChild,
                                   onChanged: controller.toggleIncludeChild,
-                                  activeThumbColor: DesignTokens.electricCyan,
+                                  activeThumbColor: EklavyaColors.primaryMid,
                                 ),
                               ],
                             ),
                             if (state.includeChild) ...[
-                              const SizedBox(height: DesignTokens.spacing12),
+                              const SizedBox(height: EklavyaSpacing.s3),
                               Text(
                                 'Provide your child’s academic details to link their profile immediately.',
-                                style: textTheme.bodySmall?.copyWith(
-                                  color: DesignTokens.textSecondaryDark,
+                                style: EklavyaTypography.caption.copyWith(
+                                  color: EklavyaColors.textSecondary,
                                 ),
                               ),
-                              const SizedBox(height: DesignTokens.spacing12),
+                              const SizedBox(height: EklavyaSpacing.s3),
                               GlassTextField(
                                 label: "Child's Full Name",
                                 hint: 'e.g. Aarav Sharma',
@@ -490,7 +627,7 @@ class ParentRegisterPage extends ConsumerWidget {
                                 onChanged: controller.onChildNameChanged,
                                 textInputAction: TextInputAction.next,
                               ),
-                              const SizedBox(height: DesignTokens.spacing12),
+                              const SizedBox(height: EklavyaSpacing.s3),
                               GlassTextField(
                                 label: 'Student Username',
                                 hint: 'e.g. aarav_jee',
@@ -499,7 +636,7 @@ class ParentRegisterPage extends ConsumerWidget {
                                 onChanged: controller.onChildUsernameChanged,
                                 textInputAction: TextInputAction.next,
                               ),
-                              const SizedBox(height: DesignTokens.spacing12),
+                              const SizedBox(height: EklavyaSpacing.s3),
                               GlassTextField(
                                 label: 'Student Password',
                                 hint: 'Min. 8 characters',
@@ -513,9 +650,8 @@ class ParentRegisterPage extends ConsumerWidget {
                           ],
                         ),
                       ),
-                      const SizedBox(height: DesignTokens.spacing24),
+                      const SizedBox(height: EklavyaSpacing.s6),
 
-                      // Submit Button
                       GlassButton(
                         text: state.includeChild
                             ? 'Create Account & Link Child'
@@ -525,18 +661,18 @@ class ParentRegisterPage extends ConsumerWidget {
                         isLoading: state.isSubmitting,
                         onPressed: state.isSubmitting
                             ? null
-                            : () => _finishRegistration(context, ref, state, controller),
+                            : () => _finishRegistration(state, controller),
                       ),
-                      const SizedBox(height: DesignTokens.spacing16),
+                      const SizedBox(height: EklavyaSpacing.s4),
 
-                      // Login Link
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text(
                             'Already have an account? ',
-                            style: textTheme.bodySmall?.copyWith(
-                              color: DesignTokens.textSecondaryDark,
+                            style: EklavyaTypography.bodySmall.copyWith(
+                              color: EklavyaColors.textSecondary,
                             ),
                           ),
                           TextButton(
@@ -547,6 +683,8 @@ class ParentRegisterPage extends ConsumerWidget {
                       ),
                     ],
                   ),
+                ),
+                  ],
                 ),
               ),
             ),

@@ -276,6 +276,61 @@ class MicroTopicService:
             return name
         return None
 
+    def force_unlock_wall(
+        self, child_id: str, micro_topic_id: Optional[str] = None
+    ) -> List[str]:
+        """SuperAdmin override: unlock all locked Concept Walls (or a specific topic)."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        states_ref = self.db.collection(STATES_COLLECTION).document(child_id).collection("topics")
+        cleared_ids: List[str] = []
+        if micro_topic_id:
+            topic_ref = states_ref.document(micro_topic_id)
+            snap = topic_ref.get()
+            if snap.exists and (snap.to_dict() or {}).get("wall_locked"):
+                topic_ref.update(
+                    {"wall_locked": False, "consecutive_failures": 0, "updated_at": now_iso}
+                )
+                cleared_ids.append(micro_topic_id)
+            return cleared_ids
+
+        for doc in list(states_ref.where("wall_locked", "==", True).stream()):
+            states_ref.document(doc.id).update(
+                {"wall_locked": False, "consecutive_failures": 0, "updated_at": now_iso}
+            )
+            cleared_ids.append(doc.id)
+        return cleared_ids
+
+    def force_lock_wall(
+        self, child_id: str, micro_topic_id: Optional[str] = None
+    ) -> str:
+        """SuperAdmin override: lock a student's Concept Wall on the specified or first in-scope topic."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        target_id = micro_topic_id
+        if not target_id:
+            in_scope = self.get_in_scope_topics(child_id)
+            if in_scope:
+                target_id = str(in_scope[0]["micro_topic_id"])
+            else:
+                seeded = list(self.db.collection(TOPICS_COLLECTION).limit(1).stream())
+                if seeded:
+                    target_id = str((seeded[0].to_dict() or {}).get("micro_topic_id") or seeded[0].id)
+        if not target_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No syllabus micro-topics available to lock for student",
+            )
+        self.db.collection(STATES_COLLECTION).document(child_id).collection("topics").document(target_id).set(
+            {
+                "state": "LEARNING",
+                "consecutive_passes": 0,
+                "consecutive_failures": FAILS_FOR_WALL,
+                "wall_locked": True,
+                "updated_at": now_iso,
+            },
+            merge=True,
+        )
+        return target_id
+
     # ── Quiz attempts & transitions ──────────────────────────────────
 
     def record_quiz_attempt(
@@ -314,6 +369,14 @@ class MicroTopicService:
                 detail=f"Micro-topic not found: {micro_topic_id}",
             )
 
+        from services.system_config_service import (
+            get_concept_wall_max_locked,
+            get_mastery_threshold_pct,
+        )
+
+        threshold = get_mastery_threshold_pct()
+        max_locked = get_concept_wall_max_locked()
+
         current = self.get_student_state(child_id, micro_topic_id)
         new_state, passes, fails, wall, events = compute_transition(
             current_state=current.get("state", "UNTOUCHED"),
@@ -321,8 +384,22 @@ class MicroTopicService:
             consecutive_failures=current.get("consecutive_failures", 0),
             wall_locked=current.get("wall_locked", False),
             score_pct=score_pct,
+            mastery_threshold=threshold,
             revision_mode=revision_mode,
         )
+        if wall and not current.get("wall_locked", False):
+            currently_locked = len(
+                list(
+                    self.db.collection(STATES_COLLECTION)
+                    .document(child_id)
+                    .collection("topics")
+                    .where("wall_locked", "==", True)
+                    .stream()
+                )
+            )
+            if max_locked == 0 or currently_locked >= max_locked:
+                wall = False
+                events = [e for e in events if e != "concept_wall_locked"]
 
         now = datetime.now(timezone.utc)
         state_ref = (
@@ -339,7 +416,7 @@ class MicroTopicService:
             "updated_at": now.isoformat(),
         }, merge=True)
 
-        passed = score_pct >= MASTERY_THRESHOLD
+        passed = score_pct >= threshold
         self.db.collection(ATTEMPTS_COLLECTION).add({
             "child_id": child_id,
             "micro_topic_id": micro_topic_id,

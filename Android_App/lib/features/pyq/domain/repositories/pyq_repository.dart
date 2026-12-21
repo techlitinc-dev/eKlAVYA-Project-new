@@ -25,3 +25,27 @@ abstract interface class PyqRepository {
     String? personalNote,
   });
 }
+
+/// Extended Phase 10 PYQ & NCERT repository contract (`Task 10.2–10.5`).
+abstract interface class PyqBankRepository implements PyqRepository {
+  Future<ApiResult<PyqFilterMetadataDto>> getFilterMetadata({
+    String? examId,
+    String? subjectId,
+  });
+  Future<ApiResult<PyqStatsDto>> getStats();
+  Future<ApiResult<String>> reportQuestion({
+    required String questionId,
+    required String reason,
+    String? note,
+  });
+  Future<ApiResult<NcertModuleListDto>> getNcertModules(String subjectId);
+  Future<ApiResult<SimilarQuestionsResultDto>>
+      generateSimilarQuestionsWithStatement({
+    required String questionId,
+    required String questionText,
+    required String subject,
+    required String chapter,
+    required String difficulty,
+    int count = 3,
+  });
+}

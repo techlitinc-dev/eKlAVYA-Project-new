@@ -308,5 +308,90 @@ void main() {
       expect(fakeRepo.triggerCallCount, 0); // No network calls made
       expect(fakeRepo.getReportCallCount, 0);
     });
+
+    test('uses exponential backoff (2s -> 4s -> 8s -> 16s -> 30s cap) and progresses steps', () async {
+      fakeRepo.triggerResponse = const ApiSuccess(
+        AnalyticsResponse(
+          analyticsId: 'analytics_test_101',
+          status: 'pending',
+        ),
+      );
+      for (var i = 0; i < 5; i++) {
+        fakeRepo.reportQueue.add(
+          const ApiFailure(
+            ApiError(
+              code: 'NOT_FOUND',
+              message: 'Pending',
+              httpStatus: 404,
+              type: ApiErrorType.notFound,
+            ),
+          ),
+        );
+      }
+      fakeRepo.reportQueue.add(const ApiSuccess(sampleReport));
+
+      final recordedDelays = <int>[];
+      final recordedSteps = <AiProcessingStep>[];
+
+      controller = AiProcessingController(
+        childRepository: fakeRepo,
+        localDataSource: fakeLocal,
+        delayFn: (d) async => recordedDelays.add(d.inSeconds),
+      );
+      controller.addListener((s) => recordedSteps.add(s.step));
+
+      await controller.startProcessing(testId: 'test_101', studentId: 'child_101');
+
+      expect(recordedDelays, <int>[2, 4, 8, 16, 30, 30]);
+      expect(recordedSteps, contains(AiProcessingStep.scoring));
+      expect(recordedSteps, contains(AiProcessingStep.topicAnalysis));
+      expect(recordedSteps, contains(AiProcessingStep.strategyGeneration));
+      expect(controller.state.status, AiProcessingStatus.completed);
+    });
+
+    test('5-minute overall timeout sets isTimedOut with simulated clock', () async {
+      fakeRepo.triggerResponse = const ApiSuccess(
+        AnalyticsResponse(
+          analyticsId: 'analytics_test_101',
+          status: 'pending',
+        ),
+      );
+      var clockNow = DateTime.utc(2026, 12, 18, 10, 0, 0);
+      controller = AiProcessingController(
+        childRepository: fakeRepo,
+        localDataSource: fakeLocal,
+        overallTimeout: const Duration(minutes: 5),
+        clock: () => clockNow,
+        delayFn: (d) async {
+          clockNow = clockNow.add(d);
+        },
+      );
+
+      await controller.startProcessing(testId: 'test_101', studentId: 'child_101');
+
+      expect(controller.state.status, AiProcessingStatus.failedRetryable);
+      expect(controller.state.isTimedOut, isTrue);
+    });
+
+    test('dispose cancels active timer without throwing', () async {
+      fakeRepo.triggerResponse = const ApiSuccess(
+        AnalyticsResponse(
+          analyticsId: 'analytics_test_101',
+          status: 'pending',
+        ),
+      );
+      controller = AiProcessingController(
+        childRepository: fakeRepo,
+        localDataSource: fakeLocal,
+      );
+
+      // Kick off real-timer polling then dispose immediately.
+      // ignore: unawaited_futures
+      controller.startProcessing(testId: 'test_101', studentId: 'child_101');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      controller.dispose();
+
+      expect(controller.mounted, isFalse);
+    });
   });
 }

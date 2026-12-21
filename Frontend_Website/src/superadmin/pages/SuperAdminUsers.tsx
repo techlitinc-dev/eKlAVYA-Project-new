@@ -1,685 +1,887 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Users,
   Award,
-  Lock,
-  Unlock,
-  ShieldAlert,
   Flame,
+  Lock,
   MessageSquare,
-  KeyRound,
   RefreshCw,
   Search,
-  CheckCircle2,
-  X,
+  ShieldCheck,
+  SlidersHorizontal,
+  Unlock,
+  Users,
 } from 'lucide-react';
-import { getUsers, executeUserAction, toPanelError } from '../api';
+import { executeUserAction, getUsers, toPanelError } from '../api';
+import {
+  formatAbsoluteIso,
+  formatApiErrorBanner,
+  formatRelativeTime,
+  generateIdempotencyKey,
+} from '../format';
 import { logLocalAudit } from '../localAudit';
-import type { UsersResponse, ParentRow, StudentRow } from '../types';
+import type {
+  PanelError,
+  ParentRow,
+  StudentRow,
+  UnifiedUserItem,
+  UserActionRequest,
+  UserActionResponse,
+  UsersQueryParams,
+  UsersResponse,
+} from '../types';
 import { DataTable, type Column } from '../../components/glass/DataTable';
 import { FilterBar, type FilterGroup } from '../../components/glass/FilterBar';
+import { GlassBottomSheet } from '../../components/glass/GlassBottomSheet';
+import { GlassCard } from '../../components/glass/GlassCard';
+import { GlassDialog } from '../../components/glass/GlassDialog';
 import { StatusPill } from '../../components/glass/StatusPill';
-import { ConfirmDialog } from '../../components/glass/ConfirmDialog';
 import { SkeletonLoader } from '../../components/glass/SkeletonLoader';
 import { ErrorState } from '../../components/glass/ErrorState';
 
-export const SuperAdminUsers: React.FC = () => {
-  const [data, setData] = useState<UsersResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [statusBanner, setStatusBanner] = useState<{ message: string; isError?: boolean } | null>(null);
+export type UsersFetcher = (params?: UsersQueryParams) => Promise<UsersResponse>;
+export type UserActionExecutor = (
+  req: UserActionRequest,
+  options?: { idempotencyKey?: string }
+) => Promise<UserActionResponse>;
 
-  // Filters
-  const [roleFilter, setRoleFilter] = useState<'all' | 'parents' | 'students'>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+export interface UserActionAttemptResult {
+  ok: boolean;
+  idempotencyKey: string;
+  response?: UserActionResponse;
+  error?: PanelError;
+  errorBanner?: string;
+}
 
-  // Selected Row for Drawer
-  const [selectedParent, setSelectedParent] = useState<ParentRow | null>(null);
-  const [selectedStudent, setSelectedStudent] = useState<StudentRow | null>(null);
+export function computePaginationOffset(page: number, limit: number): number {
+  const safePage = Math.max(1, Math.floor(page || 1));
+  const safeLimit = Math.max(1, Math.floor(limit || 20));
+  return (safePage - 1) * safeLimit;
+}
 
-  // Action Dialog State
-  const [dialogState, setDialogState] = useState<{
-    isOpen: boolean;
-    action: string;
-    targetId: string;
-    targetName: string;
-    description: string;
-    confirmTextRequired?: string;
-    isDestructive?: boolean;
-    customValue?: any;
-  }>({
-    isOpen: false,
-    action: '',
-    targetId: '',
-    targetName: '',
-    description: '',
-  });
+export function computeTotalPages(total: number, limit: number): number {
+  const safeLimit = Math.max(1, Math.floor(limit || 20));
+  return Math.max(1, Math.ceil(Math.max(0, total) / safeLimit));
+}
 
-  // Award XP custom input
-  const [awardXpAmount, setAwardXpAmount] = useState<number>(100);
+export function isWallAction(action: string): boolean {
+  return action === 'unlock_concept_wall' || action === 'trigger_concept_wall';
+}
+
+/**
+ * Executes a governance action with a freshly generated Idempotency-Key
+ * per invocation (including retries).
+ */
+export async function submitUserGovernanceAction(
+  req: UserActionRequest,
+  deps: {
+    executor: UserActionExecutor;
+    keyFactory?: () => string;
+  }
+): Promise<UserActionAttemptResult> {
+  const keyFactory = deps.keyFactory ?? generateIdempotencyKey;
+  const idempotencyKey = keyFactory();
+  try {
+    const response = await deps.executor(req, { idempotencyKey });
+    return { ok: true, idempotencyKey, response };
+  } catch (err: unknown) {
+    const panelErr = toPanelError(err);
+    return {
+      ok: false,
+      idempotencyKey,
+      error: panelErr,
+      errorBanner: formatApiErrorBanner(panelErr),
+    };
+  }
+}
+
+export function normalizeUsersToRows(data: UsersResponse): UnifiedUserItem[] {
+  if (Array.isArray(data.items) && data.items.length > 0) {
+    return data.items;
+  }
+  const parents: UnifiedUserItem[] = (data.parents || []).map((p) => ({
+    user_id: p.parent_id,
+    role: 'parent',
+    name: p.name,
+    email: p.email,
+    plan: p.subscription_status === 'active' ? 'premium' : 'free',
+    subscription_status: p.subscription_status,
+    created_at: p.created_at,
+  }));
+  const students: UnifiedUserItem[] = (data.students || []).map((s) => ({
+    user_id: s.child_id,
+    role: 'student',
+    name: s.name,
+    username: s.username,
+    plan: 'free',
+    subscription_status: 'free',
+  }));
+  return [...parents, ...students];
+}
+
+export interface PendingDialogState {
+  isOpen: boolean;
+  action:
+    | 'grant_premium'
+    | 'revoke_premium'
+    | 'unlock_concept_wall'
+    | 'trigger_concept_wall'
+    | 'award_xp'
+    | 'reset_chat_cap'
+    | '';
+  targetId: string;
+  targetRole: 'parent' | 'student';
+  targetName: string;
+  title: string;
+  description: string;
+  isDestructive: boolean;
+}
+
+const EMPTY_DIALOG: PendingDialogState = {
+  isOpen: false,
+  action: '',
+  targetId: '',
+  targetRole: 'parent',
+  targetName: '',
+  title: '',
+  description: '',
+  isDestructive: false,
+};
+
+export interface SuperAdminUsersProps {
+  initialData?: UsersResponse | null;
+  initialError?: PanelError | null;
+  initialLoading?: boolean;
+  usersFetcher?: UsersFetcher;
+  actionExecutor?: UserActionExecutor;
+  idempotencyKeyFactory?: () => string;
+}
+
+export const SuperAdminUsers: React.FC<SuperAdminUsersProps> = ({
+  initialData = null,
+  initialError = null,
+  initialLoading,
+  usersFetcher = getUsers,
+  actionExecutor = executeUserAction,
+  idempotencyKeyFactory = generateIdempotencyKey,
+}) => {
+  const [data, setData] = useState<UsersResponse | null>(initialData);
+  const [loading, setLoading] = useState<boolean>(
+    initialLoading ?? (!initialData && !initialError)
+  );
+  const [error, setError] = useState<PanelError | null>(initialError);
+
+  // Server query filters & pagination state
+  const [searchInput, setSearchInput] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'all' | 'parent' | 'student'>('all');
+  const [planFilter, setPlanFilter] = useState<'all' | 'free' | 'premium'>('all');
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
+
+  // Bottom sheet & confirmation dialog state
+  const [selectedUser, setSelectedUser] = useState<UnifiedUserItem | null>(null);
+  const [dialogState, setDialogState] = useState<PendingDialogState>(EMPTY_DIALOG);
+  const [wallReason, setWallReason] = useState('');
+  const [wallTopicId, setWallTopicId] = useState('');
+  const [awardXpAmount, setAwardXpAmount] = useState('100');
+  const [actionBusy, setActionBusy] = useState(false);
+
+  // Toast & retryable error state
+  const [toast, setToast] = useState<{
+    message: string;
+    detail?: string;
+    idempotencyKey?: string;
+  } | null>(null);
+  const [actionFailure, setActionFailure] = useState<{
+    banner: string;
+    lastRequest: UserActionRequest;
+  } | null>(null);
+
+  const offset = computePaginationOffset(page, limit);
 
   const fetchUsers = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await getUsers();
+      const res = await usersFetcher({
+        q: appliedSearch.trim() || undefined,
+        role: roleFilter,
+        plan: planFilter,
+        limit,
+        offset,
+      });
       setData(res);
     } catch (err: unknown) {
-      const panelErr = toPanelError(err);
-      setError(panelErr.detail || panelErr.message);
+      setError(toPanelError(err));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [usersFetcher, appliedSearch, roleFilter, planFilter, limit, offset]);
 
   useEffect(() => {
-    fetchUsers();
-  }, [fetchUsers]);
-
-  const handleActionConfirm = async () => {
-    const { action, targetId, customValue } = dialogState;
-    setDialogState((prev) => ({ ...prev, isOpen: false }));
-
-    try {
-      const res = await executeUserAction({
-        action,
-        target_id: targetId,
-        value: customValue,
-      });
-
-      setStatusBanner({ message: res.message });
-      logLocalAudit(action, targetId, res.message);
-      await fetchUsers();
-    } catch (err: unknown) {
-      const panelErr = toPanelError(err);
-      const detail = panelErr.detail || panelErr.message;
-      setStatusBanner({ message: `Action failed: ${detail}`, isError: true });
-      logLocalAudit(action, targetId, `FAILED: ${detail}`);
+    if (initialData || initialError) {
+      return;
     }
+    void fetchUsers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appliedSearch, roleFilter, planFilter, limit, offset, usersFetcher]);
+
+  const rows = useMemo(() => (data ? normalizeUsersToRows(data) : []), [data]);
+  const totalRows = data?.total ?? rows.length;
+
+  const parentMetaMap = useMemo(() => {
+    const map = new Map<string, ParentRow>();
+    for (const p of data?.parents || []) map.set(p.parent_id, p);
+    return map;
+  }, [data]);
+
+  const studentMetaMap = useMemo(() => {
+    const map = new Map<string, StudentRow>();
+    for (const s of data?.students || []) map.set(s.child_id, s);
+    return map;
+  }, [data]);
+
+  const openActionDialog = (
+    user: UnifiedUserItem,
+    action: PendingDialogState['action']
+  ) => {
+    const labelMap: Record<Exclude<PendingDialogState['action'], ''>, { title: string; desc: string; destructive: boolean }> = {
+      grant_premium: {
+        title: `Grant Premium — ${user.name}`,
+        desc: `Activate Premium access for ${user.name} (${user.user_id}).`,
+        destructive: false,
+      },
+      revoke_premium: {
+        title: `Revoke Premium — ${user.name}`,
+        desc: `Downgrade ${user.name} (${user.user_id}) back to Free plan immediately.`,
+        destructive: true,
+      },
+      unlock_concept_wall: {
+        title: `Unlock Concept Wall — ${user.name}`,
+        desc: `Clear active Concept Wall locks and failure counters for ${user.name}.`,
+        destructive: false,
+      },
+      trigger_concept_wall: {
+        title: `Trigger Concept Wall — ${user.name}`,
+        desc: `Enforce a remedial Concept Wall lock on ${user.name}. Provide an audit reason below.`,
+        destructive: true,
+      },
+      award_xp: {
+        title: `Award XP — ${user.name}`,
+        desc: `Credit bonus XP points to ${user.name} (${user.user_id}).`,
+        destructive: false,
+      },
+      reset_chat_cap: {
+        title: `Reset Daily Chat Cap — ${user.name}`,
+        desc: `Reset Hermes AI daily turn usage counter for ${user.name}.`,
+        destructive: false,
+      },
+    };
+    if (!action) return;
+    const meta = labelMap[action];
+    setWallReason('');
+    setWallTopicId('');
+    setActionFailure(null);
+    setDialogState({
+      isOpen: true,
+      action,
+      targetId: user.user_id,
+      targetRole: user.role,
+      targetName: user.name,
+      title: meta.title,
+      description: meta.desc,
+      isDestructive: meta.destructive,
+    });
   };
 
-  // FilterBar setup
+  const executeAttempt = async (req: UserActionRequest) => {
+    setActionBusy(true);
+    setActionFailure(null);
+    setToast(null);
+
+    const outcome = await submitUserGovernanceAction(req, {
+      executor: actionExecutor,
+      keyFactory: idempotencyKeyFactory,
+    });
+
+    setActionBusy(false);
+
+    if (outcome.ok && outcome.response) {
+      setDialogState(EMPTY_DIALOG);
+      setToast({
+        message: outcome.response.message || `${req.action} completed`,
+        idempotencyKey: outcome.idempotencyKey,
+      });
+      logLocalAudit(req.action, req.target_id, outcome.response.message);
+      await fetchUsers();
+      return;
+    }
+
+    const banner = outcome.errorBanner || 'Action failed.';
+    setActionFailure({ banner, lastRequest: req });
+    logLocalAudit(req.action, req.target_id, `FAILED: ${banner}`);
+  };
+
+  const handleConfirmDialog = async () => {
+    if (!dialogState.action) return;
+    if (dialogState.action === 'trigger_concept_wall' && !wallReason.trim()) {
+      setActionFailure({
+        banner: '[VALIDATION_ERROR] A reason is required when triggering a Concept Wall lock.',
+        lastRequest: {
+          action: dialogState.action,
+          target_id: dialogState.targetId,
+          target_role: dialogState.targetRole,
+        },
+      });
+      return;
+    }
+
+    const parsedXp = Number.parseInt(awardXpAmount, 10);
+    const req: UserActionRequest = {
+      action: dialogState.action,
+      target_id: dialogState.targetId,
+      target_role: dialogState.targetRole,
+      reason: wallReason.trim() || undefined,
+      topic_id: wallTopicId.trim() || undefined,
+      amount:
+        dialogState.action === 'award_xp' && Number.isFinite(parsedXp) && parsedXp > 0
+          ? parsedXp
+          : undefined,
+      value:
+        dialogState.action === 'award_xp' && Number.isFinite(parsedXp) && parsedXp > 0
+          ? parsedXp
+          : undefined,
+    };
+    await executeAttempt(req);
+  };
+
   const filterGroups: FilterGroup[] = useMemo(
     () => [
       {
         id: 'role',
-        label: 'Role Segment',
+        label: 'Role',
         options: [
-          { label: 'All Users', value: 'all' },
-          { label: 'Parents', value: 'parents' },
-          { label: 'Students', value: 'students' },
+          { label: 'All Roles', value: 'all' },
+          { label: 'Parents', value: 'parent' },
+          { label: 'Students', value: 'student' },
         ],
         selectedValue: roleFilter,
       },
+      {
+        id: 'plan',
+        label: 'Plan Tier',
+        options: [
+          { label: 'All Plans', value: 'all' },
+          { label: 'Free', value: 'free' },
+          { label: 'Premium', value: 'premium' },
+        ],
+        selectedValue: planFilter,
+      },
     ],
-    [roleFilter]
+    [roleFilter, planFilter]
   );
 
-  const handleFilterChange = (id: string, val: string) => {
-    if (id === 'role') setRoleFilter(val as any);
-  };
-
-  const handleFilterReset = () => {
-    setRoleFilter('all');
-    setSearchQuery('');
-  };
-
-  // Filtered lists
-  const filteredParents = useMemo(() => {
-    if (!data?.parents) return [];
-    if (roleFilter === 'students') return [];
-    const q = searchQuery.toLowerCase().trim();
-    if (!q) return data.parents;
-    return data.parents.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.email.toLowerCase().includes(q) ||
-        p.parent_id.toLowerCase().includes(q)
-    );
-  }, [data, roleFilter, searchQuery]);
-
-  const filteredStudents = useMemo(() => {
-    if (!data?.students) return [];
-    if (roleFilter === 'parents') return [];
-    const q = searchQuery.toLowerCase().trim();
-    if (!q) return data.students;
-    return data.students.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.username.toLowerCase().includes(q) ||
-        s.child_id.toLowerCase().includes(q)
-    );
-  }, [data, roleFilter, searchQuery]);
-
-  // Parent Columns
-  const parentColumns: Column<ParentRow>[] = [
+  const columns: Column<UnifiedUserItem>[] = [
     {
       key: 'name',
-      header: 'Parent Name',
-      sortable: true,
-      render: (p) => (
-        <button
-          type="button"
-          onClick={() => setSelectedParent(p)}
-          className="text-left font-bold text-white hover:text-sky-400 cursor-pointer"
-        >
-          {p.name}
-          <span className="block text-[11px] text-slate-500 font-mono font-normal">
-            {p.parent_id}
+      header: 'Account',
+      render: (u) => (
+        <div>
+          <span className="font-bold text-[var(--color-text-primary)]">{u.name}</span>
+          <span className="block text-[11px] font-mono text-[var(--color-text-secondary)]">
+            {u.email || (u.username ? `@${u.username}` : '')} · {u.user_id}
           </span>
-        </button>
+        </div>
       ),
     },
-    { key: 'email', header: 'Email', sortable: true },
-    { key: 'phone', header: 'Phone', sortable: true },
     {
-      key: 'plan_name',
-      header: 'Subscription Plan',
-      sortable: true,
-      render: (p) => (
+      key: 'role',
+      header: 'Role',
+      render: (u) => (
         <StatusPill
-          status={p.subscription_status === 'active' ? 'COMPLETED' : 'INFO'}
-          label={p.plan_name || 'Free Plan'}
+          status={u.role === 'parent' ? 'INFO' : 'SCHEDULED'}
+          label={u.role.toUpperCase()}
         />
       ),
     },
     {
-      key: 'subscription_status',
-      header: 'Status',
-      sortable: true,
-      render: (p) => (
-        <span
-          className={`text-xs font-semibold uppercase ${
-            p.subscription_status === 'active' ? 'text-emerald-400' : 'text-slate-400'
-          }`}
-        >
-          {p.subscription_status}
-        </span>
+      key: 'plan',
+      header: 'Plan',
+      render: (u) => (
+        <StatusPill
+          status={u.plan === 'premium' || u.subscription_status === 'active' ? 'COMPLETED' : 'PENDING'}
+          label={`${String(u.plan || 'free').toUpperCase()} (${u.subscription_status || 'free'})`}
+        />
       ),
+    },
+    {
+      key: 'telemetry',
+      header: 'Telemetry',
+      render: (u) => {
+        if (u.role === 'student') {
+          const st = studentMetaMap.get(u.user_id);
+          return (
+            <div className="text-xs text-[var(--color-text-secondary)]">
+              <span className="font-bold text-[var(--color-text-primary)]">
+                {st ? `${st.xp} XP · ${st.streak_days}d streak` : 'Student Profile'}
+              </span>
+              {st && st.locked_topics?.length > 0 && (
+                <span className="block text-[11px] text-amber-700 font-semibold">
+                  {`${st.locked_topics.length} concept wall lock(s)`}
+                </span>
+              )}
+            </div>
+          );
+        }
+        const pr = parentMetaMap.get(u.user_id);
+        return (
+          <span className="text-xs text-[var(--color-text-secondary)]">
+            {u.children?.length
+              ? `${u.children.length} linked student(s)`
+              : pr?.language
+              ? `Lang: ${pr.language}`
+              : 'Parent account'}
+          </span>
+        );
+      },
     },
     {
       key: 'created_at',
       header: 'Joined',
-      sortable: true,
-      render: (p) => (
-        <span className="text-xs text-slate-400 font-mono">
-          {new Date(p.created_at).toLocaleDateString()}
-        </span>
-      ),
+      render: (u) =>
+        u.created_at ? (
+          <span
+            className="text-xs font-mono text-[var(--color-text-secondary)] whitespace-nowrap"
+            title={formatAbsoluteIso(u.created_at)}
+          >
+            {formatRelativeTime(u.created_at)}
+          </span>
+        ) : (
+          <span className="text-xs text-[var(--color-text-secondary)]">—</span>
+        ),
     },
     {
       key: 'actions',
-      header: 'Actions',
-      render: (p) => (
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            title="Grant Premium Yearly"
-            onClick={() =>
-              setDialogState({
-                isOpen: true,
-                action: 'grant_premium',
-                targetId: p.parent_id,
-                targetName: p.name,
-                description: `Upgrade ${p.name} (${p.parent_id}) to Premium Yearly with 365 days access.`,
-                isDestructive: false,
-              })
-            }
-            className="px-2 py-1 text-xs font-bold rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 cursor-pointer"
-          >
-            Grant
-          </button>
-          <button
-            type="button"
-            title="Revoke Premium (Downgrade to Free)"
-            onClick={() =>
-              setDialogState({
-                isOpen: true,
-                action: 'revoke_premium',
-                targetId: p.parent_id,
-                targetName: p.name,
-                description: `Downgrade ${p.name} to the Free Plan. Type the parent ID to confirm.`,
-                confirmTextRequired: p.parent_id,
-                isDestructive: true,
-              })
-            }
-            className="px-2 py-1 text-xs font-bold rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 cursor-pointer"
-          >
-            Revoke
-          </button>
-        </div>
-      ),
-    },
-  ];
-
-  // Student Columns
-  const studentColumns: Column<StudentRow>[] = [
-    {
-      key: 'name',
-      header: 'Student Name',
-      sortable: true,
-      render: (s) => (
+      header: 'Governance',
+      render: (u) => (
         <button
           type="button"
-          onClick={() => setSelectedStudent(s)}
-          className="text-left font-bold text-white hover:text-sky-400 cursor-pointer"
+          onClick={() => {
+            setSelectedUser(u);
+            setActionFailure(null);
+          }}
+          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#8B5CF6]/35 bg-[#8B5CF6]/10 hover:bg-[#8B5CF6]/18 text-[#5B21B6] text-xs font-bold cursor-pointer"
         >
-          {s.name}
-          <span className="block text-[11px] text-slate-500 font-mono font-normal">
-            @{s.username} • {s.child_id}
-          </span>
+          <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Actions</span>
         </button>
       ),
     },
-    {
-      key: 'grade',
-      header: 'Grade & Scope',
-      render: (s) => (
-        <span className="text-xs text-slate-300">
-          Grade {s.grade} • {(s.exam_scope || []).join(', ')}
-        </span>
-      ),
-    },
-    {
-      key: 'completion_pct',
-      header: 'Progress',
-      sortable: true,
-      render: (s) => (
-        <div className="w-24">
-          <div className="flex justify-between text-[11px] text-slate-400 mb-1">
-            <span>{s.completion_pct}%</span>
-          </div>
-          <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-sky-400"
-              style={{ width: `${Math.min(s.completion_pct, 100)}%` }}
-            />
-          </div>
-        </div>
-      ),
-    },
-    {
-      key: 'counts',
-      header: 'Micro-Topics',
-      render: (s) => (
-        <div className="flex items-center gap-1 text-[10px] font-mono">
-          <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400" title="Untouched">
-            {s.counts?.UNTOUCHED ?? 0}
-          </span>
-          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300" title="Learning">
-            {s.counts?.LEARNING ?? 0}
-          </span>
-          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300" title="Mastered">
-            {s.counts?.MASTERED ?? 0}
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: 'xp',
-      header: 'XP / Streak',
-      sortable: true,
-      render: (s) => (
-        <div className="text-xs">
-          <span className="font-bold text-amber-300">{s.xp} XP</span>
-          <span className="block text-[11px] text-slate-500">{s.streak_days}d streak • {s.badges?.length ?? 0} badges</span>
-        </div>
-      ),
-    },
-    {
-      key: 'actions',
-      header: 'Actions',
-      render: (s) => {
-        const hasLocked = (s.locked_topics?.length ?? 0) > 0;
-        return (
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {hasLocked ? (
-              <button
-                type="button"
-                title="Unlock Concept Wall"
-                onClick={() =>
-                  setDialogState({
-                    isOpen: true,
-                    action: 'unlock_concept_wall',
-                    targetId: s.child_id,
-                    targetName: s.name,
-                    description: `Clear all Concept Wall locks and reset failure counters for ${s.name}.`,
-                    isDestructive: false,
-                  })
-                }
-                className="px-2 py-1 text-xs font-bold rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 cursor-pointer"
-              >
-                Unlock Wall
-              </button>
-            ) : (
-              <button
-                type="button"
-                title="Trigger Concept Wall Lock"
-                onClick={() =>
-                  setDialogState({
-                    isOpen: true,
-                    action: 'trigger_concept_wall',
-                    targetId: s.child_id,
-                    targetName: s.name,
-                    description: `Trigger an emergency Concept Wall lock on ${s.name}. Type child ID to confirm.`,
-                    confirmTextRequired: s.child_id,
-                    isDestructive: true,
-                  })
-                }
-                className="px-2 py-1 text-xs font-bold rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 cursor-pointer"
-              >
-                Trigger Wall
-              </button>
-            )}
-
-            <button
-              type="button"
-              title="Award XP Points"
-              onClick={() => {
-                const pts = prompt('Enter XP amount to award:', '100');
-                if (pts && !isNaN(Number(pts)) && Number(pts) > 0) {
-                  setDialogState({
-                    isOpen: true,
-                    action: 'award_xp',
-                    targetId: s.child_id,
-                    targetName: s.name,
-                    description: `Award +${Number(pts)} XP points to ${s.name} (${s.child_id}).`,
-                    customValue: Number(pts),
-                    isDestructive: false,
-                  });
-                }
-              }}
-              className="px-2 py-1 text-xs font-bold rounded-lg bg-violet-500/10 hover:bg-violet-500/20 text-violet-400 border border-violet-500/30 cursor-pointer"
-            >
-              +XP
-            </button>
-
-            <button
-              type="button"
-              title="Reset Daily Chat Cap"
-              onClick={() =>
-                setDialogState({
-                  isOpen: true,
-                  action: 'reset_chat_cap',
-                  targetId: s.child_id,
-                  targetName: s.name,
-                  description: `Reset daily Hermes AI chat turns to 0 for ${s.name}.`,
-                  isDestructive: false,
-                })
-              }
-              className="px-2 py-1 text-xs font-bold rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/30 cursor-pointer"
-            >
-              Reset Cap
-            </button>
-
-            {/* Always disabled child credentials reset with mandatory Gap #2 tooltip */}
-            <button
-              type="button"
-              disabled
-              title="Credential reset is not available yet."
-              className="px-2 py-1 text-xs font-bold rounded-lg bg-slate-800/40 text-slate-600 border border-slate-700/30 cursor-not-allowed opacity-50"
-            >
-              Reset Credentials
-            </button>
-          </div>
-        );
-      },
-    },
   ];
 
-  if (loading) {
+  if (loading && !data) {
     return (
-      <div className="space-y-6">
-        <SkeletonLoader height={80} className="w-full rounded-2xl" />
-        <SkeletonLoader height={240} className="w-full rounded-2xl" />
+      <div className="space-y-4" data-testid="users-skeletons">
+        <SkeletonLoader height={64} className="w-full rounded-2xl" />
+        <SkeletonLoader height={320} className="w-full rounded-2xl" />
       </div>
     );
   }
 
-  if (error || !data) {
+  if (error && !data) {
     return (
-      <ErrorState
-        title="Failed to Load Users"
-        message={error || 'An unexpected error occurred while fetching platform users directory.'}
-        onRetry={fetchUsers}
-        retryLabel="Retry Users Directory"
-      />
+      <GlassCard className="p-6 soft-3d-card">
+        <ErrorState
+          title={
+            error.status
+              ? `Users Directory Unavailable (HTTP ${error.status})`
+              : 'Failed to Load Users'
+          }
+          message={formatApiErrorBanner(error)}
+          onRetry={fetchUsers}
+          retryLabel="Retry Users Directory"
+        />
+      </GlassCard>
     );
   }
 
+  const selectedStudentMeta =
+    selectedUser?.role === 'student' ? studentMetaMap.get(selectedUser.user_id) : undefined;
+  const selectedParentMeta =
+    selectedUser?.role === 'parent' ? parentMetaMap.get(selectedUser.user_id) : undefined;
+
   return (
-    <div className="space-y-6">
-      {statusBanner && (
-        <div
-          role="status"
-          className={`p-4 rounded-xl border text-xs flex items-center justify-between ${
-            statusBanner.isError
-              ? 'border-rose-500/40 bg-rose-950/20 text-rose-300'
-              : 'border-emerald-500/40 bg-emerald-950/20 text-emerald-300'
-          }`}
-        >
-          <span>{statusBanner.message}</span>
+    <div className="space-y-6" data-testid="superadmin-users">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-extrabold text-[var(--color-text-primary)] flex items-center gap-2">
+            <Users className="w-5 h-5 text-[#7C3AED]" aria-hidden="true" />
+            <span>User Governance Directory</span>
+          </h2>
+          <p className="text-xs text-[var(--color-text-secondary)] mt-0.5">
+            {`Server-paginated directory · ${data?.total_parents ?? 0} parents · ${data?.total_students ?? 0} students · total matched: ${totalRows}`}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <label className="text-xs font-semibold text-[var(--color-text-secondary)] flex items-center gap-1.5">
+            <span>Page size:</span>
+            <select
+              aria-label="Users per page"
+              value={limit}
+              onChange={(e) => {
+                setLimit(Number(e.target.value));
+                setPage(1);
+              }}
+              className="min-h-[40px] px-2.5 py-1 rounded-xl border border-[var(--color-glass-border)] bg-white/80 text-xs font-bold text-[var(--color-text-primary)]"
+            >
+              <option value={10}>10</option>
+              <option value={20}>20</option>
+              <option value={50}>50</option>
+            </select>
+          </label>
           <button
             type="button"
-            onClick={() => setStatusBanner(null)}
-            className="p-1 text-slate-400 hover:text-white cursor-pointer"
+            onClick={fetchUsers}
+            disabled={loading}
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--color-glass-border)] bg-white/80 hover:bg-white text-xs font-bold text-[var(--color-text-primary)] cursor-pointer disabled:opacity-50"
           >
-            <X className="w-4 h-4" />
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
+      </div>
+
+      {/* StatusPill Success Toast */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="p-3.5 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
+            <StatusPill status="COMPLETED" label="Action Applied" />
+            <span className="text-xs font-semibold text-emerald-950">{toast.message}</span>
+            {toast.idempotencyKey && (
+              <span className="text-[10px] font-mono text-emerald-800">
+                Key: {toast.idempotencyKey}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
+            className="text-xs font-bold text-emerald-800 cursor-pointer"
+          >
+            ✕
           </button>
         </div>
       )}
 
-      {/* Filter and Search Bar */}
-      <div className="p-4 rounded-2xl border border-slate-800 bg-slate-900/60 backdrop-blur-md flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="flex items-center gap-3 w-full sm:w-auto">
-          <FilterBar
-            filters={filterGroups}
-            onFilterChange={handleFilterChange}
-            onReset={handleFilterReset}
-          />
-        </div>
-
-        <div className="relative w-full sm:w-64">
-          <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-            <Search className="w-3.5 h-3.5" />
-          </div>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search name, email, id..."
-            className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-700 bg-slate-950/80 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
-          />
-        </div>
-      </div>
-
-      {/* Parents Section */}
-      {(roleFilter === 'all' || roleFilter === 'parents') && (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between px-1">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Users className="w-4 h-4 text-sky-400" />
-              Parents Directory ({filteredParents.length})
-            </h3>
-          </div>
-          <DataTable
-            columns={parentColumns}
-            rows={filteredParents}
-            caption="Parents Directory"
-          />
-        </div>
-      )}
-
-      {/* Students Section */}
-      {(roleFilter === 'all' || roleFilter === 'students') && (
-        <div className="space-y-3 pt-4">
-          <div className="flex items-center justify-between px-1">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Award className="w-4 h-4 text-amber-400" />
-              Students Directory ({filteredStudents.length})
-            </h3>
-          </div>
-          <DataTable
-            columns={studentColumns}
-            rows={filteredStudents}
-            caption="Students Directory"
-          />
-        </div>
-      )}
-
-      {/* Detail Drawer (Parent) */}
-      {selectedParent && (
+      {/* Action Failure Alert with Retry */}
+      {actionFailure && !dialogState.isOpen && (
         <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-[var(--color-scrim)] backdrop-blur-sm flex justify-end"
+          role="alert"
+          className="p-3.5 rounded-2xl border border-rose-500/35 bg-rose-500/10 text-rose-900 text-xs flex flex-wrap items-center justify-between gap-3"
         >
-          <div className="w-full max-w-md bg-slate-900 border-l border-slate-800 p-6 h-full overflow-y-auto space-y-6">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-              <div>
-                <h3 className="text-lg font-bold text-white">{selectedParent.name}</h3>
-                <p className="text-xs text-slate-400 font-mono">{selectedParent.parent_id}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedParent(null)}
-                className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-4 text-xs">
-              <div>
-                <label className="text-slate-500 font-semibold uppercase">Email</label>
-                <p className="text-slate-200 mt-0.5">{selectedParent.email}</p>
-              </div>
-              <div>
-                <label className="text-slate-500 font-semibold uppercase">Phone</label>
-                <p className="text-slate-200 mt-0.5">{selectedParent.phone}</p>
-              </div>
-              <div>
-                <label className="text-slate-500 font-semibold uppercase">Language</label>
-                <p className="text-slate-200 mt-0.5">{selectedParent.language}</p>
-              </div>
-              <div>
-                <label className="text-slate-500 font-semibold uppercase">Subscription Plan</label>
-                <p className="text-slate-200 mt-0.5">{selectedParent.plan_name} ({selectedParent.plan_id})</p>
-              </div>
-              <div>
-                <label className="text-slate-500 font-semibold uppercase">Status</label>
-                <p className="text-slate-200 mt-0.5 uppercase font-bold text-emerald-400">{selectedParent.subscription_status}</p>
-              </div>
-              <div>
-                <label className="text-slate-500 font-semibold uppercase">Account Created</label>
-                <p className="text-slate-200 mt-0.5 font-mono">{selectedParent.created_at}</p>
-              </div>
-            </div>
+          <span className="font-semibold">{actionFailure.banner}</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void executeAttempt(actionFailure.lastRequest)}
+              className="px-3 py-1.5 rounded-lg border border-rose-500/40 bg-white/80 font-bold text-rose-800 cursor-pointer"
+            >
+              Retry with New Key
+            </button>
+            <button
+              type="button"
+              onClick={() => setActionFailure(null)}
+              className="font-bold text-rose-800 cursor-pointer"
+            >
+              ✕
+            </button>
           </div>
         </div>
       )}
 
-      {/* Detail Drawer (Student) */}
-      {selectedStudent && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-[var(--color-scrim)] backdrop-blur-sm flex justify-end"
+      {/* Search + FilterBar + Plan/Role Chips */}
+      <GlassCard className="p-4 soft-3d-card space-y-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setPage(1);
+            setAppliedSearch(searchInput);
+          }}
+          className="flex flex-wrap items-center gap-2"
         >
-          <div className="w-full max-w-md bg-slate-900 border-l border-slate-800 p-6 h-full overflow-y-auto space-y-6">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-              <div>
-                <h3 className="text-lg font-bold text-white">{selectedStudent.name}</h3>
-                <p className="text-xs text-slate-400 font-mono">@{selectedStudent.username} • {selectedStudent.child_id}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedStudent(null)}
-                className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-4 text-xs">
-              <div>
-                <label className="text-slate-500 font-semibold uppercase">Grade &amp; Age</label>
-                <p className="text-slate-200 mt-0.5">Grade {selectedStudent.grade} • Age {selectedStudent.age}</p>
-              </div>
-              <div>
-                <label className="text-slate-500 font-semibold uppercase">Parent ID</label>
-                <p className="text-slate-200 mt-0.5 font-mono">{selectedStudent.parent_id}</p>
-              </div>
-              <div>
-                <label className="text-slate-500 font-semibold uppercase">Exam Scope</label>
-                <p className="text-slate-200 mt-0.5 font-bold text-sky-400">{(selectedStudent.exam_scope || []).join(', ')}</p>
-              </div>
-              <div>
-                <label className="text-slate-500 font-semibold uppercase">Completion Rate</label>
-                <p className="text-slate-200 mt-0.5">{selectedStudent.completion_pct}%</p>
-              </div>
-              <div>
-                <label className="text-slate-500 font-semibold uppercase">Gamification Metrics</label>
-                <p className="text-slate-200 mt-0.5 font-bold text-amber-300">
-                  {selectedStudent.xp} XP • {selectedStudent.streak_days} Days Streak • {selectedStudent.weekly_league_points} League Pts
-                </p>
-              </div>
-              <div>
-                <label className="text-slate-500 font-semibold uppercase">Locked Concept Wall Topics</label>
-                <div className="mt-1 space-y-1">
-                  {(!selectedStudent.locked_topics || selectedStudent.locked_topics.length === 0) ? (
-                    <span className="text-slate-400 italic">None locked</span>
-                  ) : (
-                    selectedStudent.locked_topics.map((t) => (
-                      <span key={t} className="inline-block mr-1 mb-1 px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-mono text-[11px]">
-                        {t}
-                      </span>
-                    ))
-                  )}
-                </div>
-              </div>
-              <div>
-                <label className="text-slate-500 font-semibold uppercase">Earned Badges</label>
-                <div className="mt-1 flex flex-wrap gap-1">
-                  {(!selectedStudent.badges || selectedStudent.badges.length === 0) ? (
-                    <span className="text-slate-400 italic">No badges earned</span>
-                  ) : (
-                    selectedStudent.badges.map((b) => (
-                      <span key={b} className="px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-300 text-[11px] font-medium">
-                        {b}
-                      </span>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              {/* Disabled Credential Reset in Drawer */}
-              <div className="pt-4 border-t border-slate-800">
-                <button
-                  type="button"
-                  disabled
-                  title="Credential reset is not available yet."
-                  className="w-full py-2 px-3 rounded-xl bg-slate-800/40 text-slate-500 border border-slate-700/40 text-xs font-semibold cursor-not-allowed opacity-50"
-                >
-                  Reset Child Credentials (Not Available Yet)
-                </button>
-              </div>
-            </div>
+          <div className="relative flex-1 min-w-[220px]">
+            <Search
+              className="w-4 h-4 text-[var(--color-text-secondary)] absolute left-3 top-1/2 -translate-y-1/2"
+              aria-hidden="true"
+            />
+            <input
+              id="users-search"
+              type="search"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search name, email, or username…"
+              aria-label="Search users"
+              className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-xl border border-[var(--color-glass-border)] bg-white/80 text-sm text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-[#8B5CF6]"
+            />
           </div>
-        </div>
-      )}
+          <button
+            type="submit"
+            className="btn-glow min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer"
+          >
+            Search
+          </button>
+        </form>
 
-      {/* Confirm Action Dialog */}
-      <ConfirmDialog
-        isOpen={dialogState.isOpen}
-        title={`Confirm Admin Action: ${dialogState.action.toUpperCase()}`}
-        description={dialogState.description}
-        confirmTextRequired={dialogState.confirmTextRequired}
-        isDestructive={dialogState.isDestructive}
-        confirmLabel="Confirm Action"
-        onConfirm={handleActionConfirm}
-        onCancel={() => setDialogState((prev) => ({ ...prev, isOpen: false }))}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-[var(--color-text-secondary)] mr-1">
+            Plan chips:
+          </span>
+          {(['all', 'free', 'premium'] as const).map((tier) => (
+            <button
+              key={tier}
+              type="button"
+              aria-pressed={planFilter === tier}
+              onClick={() => {
+                setPlanFilter(tier);
+                setPage(1);
+              }}
+              className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-bold capitalize border transition-colors cursor-pointer ${
+                planFilter === tier
+                  ? 'bg-[#8B5CF6] text-white border-[#7C3AED]'
+                  : 'bg-white/70 text-[var(--color-text-secondary)] border-[var(--color-glass-border)] hover:text-[var(--color-text-primary)]'
+              }`}
+            >
+              {tier === 'all' ? 'All Plans' : tier}
+            </button>
+          ))}
+        </div>
+
+        <FilterBar
+          filters={filterGroups}
+          onFilterChange={(filterId, value) => {
+            setPage(1);
+            if (filterId === 'role') setRoleFilter(value as 'all' | 'parent' | 'student');
+            if (filterId === 'plan') setPlanFilter(value as 'all' | 'free' | 'premium');
+          }}
+          onReset={() => {
+            setSearchInput('');
+            setAppliedSearch('');
+            setRoleFilter('all');
+            setPlanFilter('all');
+            setPage(1);
+          }}
+        />
+      </GlassCard>
+
+      {/* Server-Paginated DataTable */}
+      <DataTable
+        caption="Platform Parents and Students Directory"
+        columns={columns}
+        rows={rows}
+        loading={loading}
+        page={page}
+        pageSize={limit}
+        totalRows={totalRows}
+        onPageChange={(nextPage) => setPage(nextPage)}
+        emptyTitle="No matching accounts"
+        emptyMessage="Try clearing your search query or adjusting the role/plan filters."
       />
+
+      {/* Row Actions GlassBottomSheet */}
+      <GlassBottomSheet
+        isOpen={Boolean(selectedUser)}
+        onClose={() => setSelectedUser(null)}
+        title={selectedUser ? `Governance Actions — ${selectedUser.name}` : 'Governance Actions'}
+      >
+        {selectedUser && (
+          <div className="space-y-5 text-sm">
+            <div className="p-4 rounded-2xl border border-[var(--color-glass-border)] bg-white/70 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-[var(--color-text-primary)]">
+                  {selectedUser.name}
+                </span>
+                <StatusPill
+                  status={selectedUser.role === 'parent' ? 'INFO' : 'SCHEDULED'}
+                  label={selectedUser.role.toUpperCase()}
+                />
+              </div>
+              <p className="text-xs font-mono text-[var(--color-text-secondary)]">
+                ID: {selectedUser.user_id}
+                {selectedUser.email ? ` · ${selectedUser.email}` : ''}
+                {selectedUser.username ? ` · @${selectedUser.username}` : ''}
+              </p>
+              {selectedStudentMeta && (
+                <p className="text-xs text-[var(--color-text-secondary)]">
+                  Grade {selectedStudentMeta.grade} · {selectedStudentMeta.xp} XP ·{' '}
+                  {selectedStudentMeta.streak_days}d streak ·{' '}
+                  {selectedStudentMeta.completion_pct}% completion
+                </p>
+              )}
+              {selectedParentMeta && (
+                <p className="text-xs text-[var(--color-text-secondary)]">
+                  Plan: {selectedParentMeta.plan_name} ({selectedParentMeta.subscription_status})
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => openActionDialog(selectedUser, 'grant_premium')}
+                className="min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/18 text-emerald-900 text-xs font-bold cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                <span>Grant Premium</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openActionDialog(selectedUser, 'revoke_premium')}
+                className="min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/18 text-rose-900 text-xs font-bold cursor-pointer"
+              >
+                <Lock className="w-4 h-4" aria-hidden="true" />
+                <span>Revoke Premium</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openActionDialog(selectedUser, 'unlock_concept_wall')}
+                className="min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-sky-500/35 bg-sky-500/10 hover:bg-sky-500/18 text-sky-900 text-xs font-bold cursor-pointer"
+              >
+                <Unlock className="w-4 h-4" aria-hidden="true" />
+                <span>Unlock Concept Wall</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openActionDialog(selectedUser, 'trigger_concept_wall')}
+                className="min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/18 text-amber-900 text-xs font-bold cursor-pointer"
+              >
+                <Flame className="w-4 h-4" aria-hidden="true" />
+                <span>Trigger Concept Wall</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openActionDialog(selectedUser, 'award_xp')}
+                className="min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[#8B5CF6]/35 bg-[#8B5CF6]/10 hover:bg-[#8B5CF6]/18 text-[#5B21B6] text-xs font-bold cursor-pointer"
+              >
+                <Award className="w-4 h-4" aria-hidden="true" />
+                <span>Award XP</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openActionDialog(selectedUser, 'reset_chat_cap')}
+                className="min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[var(--color-glass-border)] bg-white/80 hover:bg-white text-[var(--color-text-primary)] text-xs font-bold cursor-pointer"
+              >
+                <MessageSquare className="w-4 h-4" aria-hidden="true" />
+                <span>Reset Chat Cap</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </GlassBottomSheet>
+
+      {/* Action Confirmation GlassDialog */}
+      <GlassDialog
+        isOpen={dialogState.isOpen}
+        title={dialogState.title}
+        description={dialogState.description}
+        confirmLabel="Confirm Action"
+        cancelLabel="Cancel"
+        isDestructive={dialogState.isDestructive}
+        isLoading={actionBusy}
+        onCancel={() => {
+          setDialogState(EMPTY_DIALOG);
+          setActionFailure(null);
+        }}
+        onConfirm={() => void handleConfirmDialog()}
+      >
+        <div className="space-y-3">
+          {dialogState.action === 'award_xp' && (
+            <div>
+              <label
+                htmlFor="award-xp-input"
+                className="block text-xs font-bold text-[var(--color-text-primary)] mb-1"
+              >
+                XP Amount (1–10,000)
+              </label>
+              <input
+                id="award-xp-input"
+                type="number"
+                min={1}
+                max={10000}
+                value={awardXpAmount}
+                onChange={(e) => setAwardXpAmount(e.target.value)}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[var(--color-glass-border)] bg-white/85 text-sm text-[var(--color-text-primary)]"
+              />
+            </div>
+          )}
+
+          {isWallAction(dialogState.action) && (
+            <>
+              <div>
+                <label
+                  htmlFor="wall-reason-input"
+                  className="block text-xs font-bold text-[var(--color-text-primary)] mb-1"
+                >
+                  {dialogState.action === 'trigger_concept_wall'
+                    ? 'Audit Reason (Required)'
+                    : 'Audit Reason (Optional)'}
+                </label>
+                <input
+                  id="wall-reason-input"
+                  type="text"
+                  value={wallReason}
+                  onChange={(e) => setWallReason(e.target.value)}
+                  placeholder="e.g. Repeated conceptual mistakes in Electrostatics"
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[var(--color-glass-border)] bg-white/85 text-sm text-[var(--color-text-primary)]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="wall-topic-input"
+                  className="block text-xs font-bold text-[var(--color-text-primary)] mb-1"
+                >
+                  Micro-Topic ID (Optional)
+                </label>
+                <input
+                  id="wall-topic-input"
+                  type="text"
+                  value={wallTopicId}
+                  onChange={(e) => setWallTopicId(e.target.value)}
+                  placeholder="e.g. phys_electrostatics_01"
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[var(--color-glass-border)] bg-white/85 text-sm text-[var(--color-text-primary)] font-mono"
+                />
+              </div>
+            </>
+          )}
+
+          {actionFailure && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-900 text-xs flex flex-wrap items-center justify-between gap-2"
+            >
+              <span>{actionFailure.banner}</span>
+              <button
+                type="button"
+                onClick={() => void executeAttempt(actionFailure.lastRequest)}
+                className="px-2.5 py-1 rounded-lg border border-rose-500/40 bg-white font-bold text-rose-800 cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+        </div>
+      </GlassDialog>
     </div>
   );
 };

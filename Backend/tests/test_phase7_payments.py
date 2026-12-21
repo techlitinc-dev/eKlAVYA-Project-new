@@ -281,3 +281,34 @@ class TestWebhookAndReconciliation:
         # Second call is idempotent (same subscription_id).
         again = client.post("/api/payment/reconcile/order_p7_1", headers=pauth(pid))
         assert again.json()["subscription_id"] == done.json()["subscription_id"]
+
+    def test_placeholder_payment_keys_return_503(self, client: TestClient):
+        import sys
+        pr = sys.modules["routers.payment_router"]
+        from services.payment_service import PaymentService
+        from services.razorpay_client import RazorpayClient
+
+        pid, cid = "parent_p7_placeholder", "child_p7_placeholder"
+        _setup_family(cid, pid)
+        svc = PaymentService(
+            razorpay_client=RazorpayClient(
+                key_id="your_razorpay_key_id",
+                key_secret="your_razorpay_key_secret",
+            )
+        )
+        prev_override = client.app.dependency_overrides.get(pr.get_payment_service)
+        client.app.dependency_overrides[pr.get_payment_service] = lambda: svc
+        try:
+            r = client.post(
+                "/api/payment/create-order",
+                headers=pauth(pid),
+                json={"parent_id": pid, "plan_id": "premium_monthly"},
+            )
+            assert r.status_code == 503, r.text
+            cfg = client.get("/api/payment/checkout-config")
+            assert cfg.status_code == 200 and isinstance(cfg.json().get("checkout_enabled"), bool)
+        finally:
+            if prev_override is not None:
+                client.app.dependency_overrides[pr.get_payment_service] = prev_override
+            else:
+                client.app.dependency_overrides.pop(pr.get_payment_service, None)

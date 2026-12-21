@@ -12,6 +12,7 @@ class AppConfig {
     required this.baseUrl,
     required this.isRelease,
     this.razorpayKeyId = '',
+    this.showDevBanner = false,
   });
 
   final String baseUrl;
@@ -20,6 +21,9 @@ class AppConfig {
   /// PUBLIC Razorpay key ID (never a secret). Validated in release mode so a
   /// release build can never silently run with a demo/mismatched key (GAP-039).
   final String razorpayKeyId;
+
+  /// Debug-only QA banner visibility controlled by `--dart-define=SHOW_DEV_BANNER=true`.
+  final bool showDevBanner;
 
   /// Factory that validates and returns the environment-configured [AppConfig].
   ///
@@ -30,11 +34,15 @@ class AppConfig {
     String? rawBaseUrl,
     String? rawRazorpayKeyId,
     bool? isReleaseOverride,
+    bool? showDevBannerOverride,
   }) {
     final bool release = isReleaseOverride ?? kReleaseMode;
     final String envUrl = (rawBaseUrl ?? const String.fromEnvironment('EKLAVYA_BASE_URL')).trim();
     final String rzpKey =
         (rawRazorpayKeyId ?? const String.fromEnvironment('RAZORPAY_KEY_ID')).trim();
+    final bool devBanner = !release &&
+        (showDevBannerOverride ??
+            const bool.fromEnvironment('SHOW_DEV_BANNER', defaultValue: false));
 
     if (release) {
       if (envUrl.isEmpty) {
@@ -77,7 +85,12 @@ class AppConfig {
 
     // Debug / Profile mode fallback
     if (envUrl.isNotEmpty) {
-      return AppConfig(baseUrl: envUrl, isRelease: false, razorpayKeyId: rzpKey);
+      return AppConfig(
+        baseUrl: envUrl,
+        isRelease: false,
+        razorpayKeyId: rzpKey,
+        showDevBanner: devBanner,
+      );
     }
 
     // Platform-appropriate local defaults for emulator/simulator development
@@ -86,6 +99,7 @@ class AppConfig {
         baseUrl: 'http://10.0.2.2:8000',
         isRelease: false,
         razorpayKeyId: rzpKey,
+        showDevBanner: devBanner,
       );
     }
 
@@ -93,6 +107,7 @@ class AppConfig {
       baseUrl: 'http://localhost:8000',
       isRelease: false,
       razorpayKeyId: rzpKey,
+      showDevBanner: devBanner,
     );
   }
 
@@ -103,13 +118,16 @@ class AppConfig {
           runtimeType == other.runtimeType &&
           baseUrl == other.baseUrl &&
           isRelease == other.isRelease &&
-          razorpayKeyId == other.razorpayKeyId;
+          razorpayKeyId == other.razorpayKeyId &&
+          showDevBanner == other.showDevBanner;
 
   @override
-  int get hashCode => Object.hash(baseUrl, isRelease, razorpayKeyId);
+  int get hashCode =>
+      Object.hash(baseUrl, isRelease, razorpayKeyId, showDevBanner);
 
   @override
-  String toString() => 'AppConfig(baseUrl: $baseUrl, isRelease: $isRelease)';
+  String toString() =>
+      'AppConfig(baseUrl: $baseUrl, isRelease: $isRelease, showDevBanner: $showDevBanner)';
 }
 
 /// Riverpod provider for application configuration.

@@ -22,6 +22,24 @@ class TopicAnalysisTable extends StatefulWidget {
 
 class _TopicAnalysisTableState extends State<TopicAnalysisTable> {
   final Set<int> _expandedIndices = {};
+  bool _showAll = false;
+
+  static int _priorityRank(String p) => switch (p.toUpperCase().trim()) {
+        'HIGH' => 3,
+        'MEDIUM' => 2,
+        'LOW' => 1,
+        _ => 0,
+      };
+
+  List<TopicAnalysis> _sortedWorstFirst() {
+    final sorted = List<TopicAnalysis>.from(widget.topics);
+    sorted.sort((a, b) {
+      final byAcc = a.accuracy.compareTo(b.accuracy);
+      if (byAcc != 0) return byAcc;
+      return _priorityRank(b.priority).compareTo(_priorityRank(a.priority));
+    });
+    return sorted;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -40,6 +58,10 @@ class _TopicAnalysisTableState extends State<TopicAnalysisTable> {
       );
     }
 
+    final sorted = _sortedWorstFirst();
+    final visible =
+        (_showAll || sorted.length <= 8) ? sorted : sorted.take(8).toList();
+
     return GlassCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -52,23 +74,49 @@ class _TopicAnalysisTableState extends State<TopicAnalysisTable> {
                 color: EklavyaColors.primaryVariant,
               ),
               const SizedBox(width: EklavyaSpacing.space2),
+              Expanded(
+                child: Text(
+                  'Topic Analysis',
+                  style: EklavyaTypography.h2.copyWith(
+                    color: EklavyaColors.textPrimary,
+                  ),
+                ),
+              ),
               Text(
-                'Topic Analysis',
-                style: EklavyaTypography.h2.copyWith(
-                  color: EklavyaColors.textPrimary,
+                'Worst first',
+                style: EklavyaTypography.caption.copyWith(
+                  color: EklavyaColors.textSecondary,
+                  fontSize: 11,
                 ),
               ),
             ],
           ),
           const SizedBox(height: EklavyaSpacing.space3),
 
-          for (var i = 0; i < widget.topics.length; i++) ...[
-            _buildTopicRow(widget.topics[i], i),
-            if (i < widget.topics.length - 1)
+          for (var i = 0; i < visible.length; i++) ...[
+            _buildTopicRow(visible[i], i),
+            if (i < visible.length - 1)
               const Divider(
                 color: EklavyaColors.glassBorder,
                 height: 1,
               ),
+          ],
+
+          if (sorted.length > 8) ...[
+            const SizedBox(height: EklavyaSpacing.space2),
+            Center(
+              child: TextButton(
+                key: const Key('topic_table_toggle_all'),
+                onPressed: () => setState(() => _showAll = !_showAll),
+                child: Text(
+                  _showAll ? 'Show top 8' : 'Show all (${sorted.length})',
+                  style: EklavyaTypography.caption.copyWith(
+                    color: EklavyaColors.primaryVariant,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
           ],
         ],
       ),
@@ -113,7 +161,10 @@ class _TopicAnalysisTableState extends State<TopicAnalysisTable> {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Row(
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text(
                             topic.subject,
@@ -121,11 +172,16 @@ class _TopicAnalysisTableState extends State<TopicAnalysisTable> {
                               color: EklavyaColors.textSecondary,
                             ),
                           ),
+                          Text(
+                            '${topic.correct}/${topic.totalQuestions} Qs',
+                            style: EklavyaTypography.caption.copyWith(
+                              color: EklavyaColors.textSecondary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                           if (topic.performanceLevel != null &&
-                              topic.performanceLevel!.isNotEmpty) ...[
-                            const SizedBox(width: 6),
+                              topic.performanceLevel!.isNotEmpty)
                             _buildPerformanceLevelChip(topic.performanceLevel!),
-                          ],
                         ],
                       ),
                     ],

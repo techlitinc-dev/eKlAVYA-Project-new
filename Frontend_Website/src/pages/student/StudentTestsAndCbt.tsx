@@ -8,7 +8,7 @@ import {
   BarChart3,
   KeyRound,
   Award,
-  Sparkles,
+  Cpu,
   Flag,
   Lock,
   Calendar,
@@ -1515,7 +1515,7 @@ export const StudentTestsAndCbt: React.FC = () => {
                 Configure Target Exam, Subjects & Difficulty Mix
               </h2>
             </div>
-            <Sparkles className="w-6 h-6 text-indigo-400" />
+            <Cpu className="w-6 h-6 text-indigo-400" />
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

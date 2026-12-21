@@ -10,7 +10,7 @@ import {
   Minus,
   CheckCircle2,
   Clock,
-  Sparkles,
+  Cpu,
   Info,
 } from 'lucide-react';
 
@@ -311,7 +311,7 @@ export const TopicAnalysisTable: React.FC<TopicAnalysisTableProps> = ({
                       <div className="flex flex-col gap-2 p-3 rounded-lg bg-[var(--color-glass-surface)] border border-[var(--color-glass-border)]">
                         {topicItem.recommendation && (
                           <div className="flex items-start gap-2">
-                            <Sparkles className="h-4 w-4 text-[var(--color-primary-variant)] shrink-0 mt-0.5" aria-hidden="true" />
+                            <Cpu className="h-4 w-4 text-[var(--color-primary-variant)] shrink-0 mt-0.5" aria-hidden="true" />
                             <div>
                               <span className="font-semibold text-[var(--color-primary-variant)] block mb-0.5">
                                 Recommendation:

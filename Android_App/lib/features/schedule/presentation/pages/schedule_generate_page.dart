@@ -14,10 +14,13 @@ import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
 import '../../../../router/routes.dart';
 import '../controllers/schedule_generate_controller.dart';
+import '../providers/schedule_providers.dart';
+import '../widgets/parent_child_switcher.dart';
 
 /// Screen for parent to generate a personalized study plan from real assessment data
-/// (Phase 11 text.md §5.1).
-class ScheduleGeneratePage extends ConsumerWidget {
+/// with multi-child selection, step-labeled polling, and honest 503 AI fallback
+/// (Task 8.4 / GAP-038).
+class ScheduleGeneratePage extends ConsumerStatefulWidget {
   const ScheduleGeneratePage({
     super.key,
     required this.childId,
@@ -28,17 +31,53 @@ class ScheduleGeneratePage extends ConsumerWidget {
   final String? initialAnalyticsId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(scheduleGenerateControllerProvider(childId));
-    final controller = ref.read(scheduleGenerateControllerProvider(childId).notifier);
+  ConsumerState<ScheduleGeneratePage> createState() =>
+      _ScheduleGeneratePageState();
+}
+
+class _ScheduleGeneratePageState extends ConsumerState<ScheduleGeneratePage> {
+  late String _selectedChildId;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedChildId = widget.childId;
+  }
+
+  @override
+  void didUpdateWidget(covariant ScheduleGeneratePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.childId != widget.childId && widget.childId.isNotEmpty) {
+      _selectedChildId = widget.childId;
+    }
+  }
+
+  String _childDisplayName(List<Map<String, dynamic>> children, String childId) {
+    for (final c in children) {
+      final id = (c['child_id'] ?? c['student_id'] ?? '').toString();
+      if (id == childId) {
+        final name = c['name']?.toString().trim();
+        if (name != null && name.isNotEmpty) return name;
+      }
+    }
+    return childId;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(scheduleGenerateControllerProvider(_selectedChildId));
+    final controller =
+        ref.read(scheduleGenerateControllerProvider(_selectedChildId).notifier);
+    final children = ref.watch(parentLinkedChildrenProvider).asData?.value ??
+        const <Map<String, dynamic>>[];
 
     // Auto-navigate to viewer on successful generation
     ref.listen<ScheduleGenerateState>(
-      scheduleGenerateControllerProvider(childId),
+      scheduleGenerateControllerProvider(_selectedChildId),
       (previous, next) {
         if (next.generatedSchedule != null && previous?.generatedSchedule == null) {
           try {
-            context.pushReplacement(AppRoutes.parentSchedulePath(childId));
+            context.pushReplacement(AppRoutes.parentSchedulePath(_selectedChildId));
           } catch (_) {
             // No GoRouter in context (e.g. standalone test harness)
           }
@@ -56,7 +95,7 @@ class ScheduleGeneratePage extends ConsumerWidget {
         child: SafeArea(
           child: Stack(
             children: [
-              _buildContent(context, state, controller),
+              _buildContent(context, state, controller, children),
               if (state.showExistingScheduleDialog)
                 _buildExistingScheduleDialog(context, state, controller),
             ],
@@ -70,6 +109,7 @@ class ScheduleGeneratePage extends ConsumerWidget {
     BuildContext context,
     ScheduleGenerateState state,
     ScheduleGenerateController controller,
+    List<Map<String, dynamic>> children,
   ) {
     if (state.isLoadingPrefetch) {
       return Center(
@@ -92,38 +132,46 @@ class ScheduleGeneratePage extends ConsumerWidget {
       );
     }
 
-    if (state.isBackendUnavailable) {
+    if (state.isBackendUnavailable || state.isAiUnavailable) {
+      final isAi = state.isAiUnavailable;
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(EklavyaSpacing.space4),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const StatusPill(
-                status: EklavyaStatus.failed,
-                label: 'BACKEND UNAVAILABLE',
-              ),
-              const SizedBox(height: EklavyaSpacing.space3),
-              const Text(
-                'Schedule unavailable — backend change pending',
-                style: EklavyaTypography.h2,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: EklavyaSpacing.space2),
-              Text(
-                state.generationError ??
-                    'The study schedule could not be created because required collections are not yet available on the backend.',
-                style: EklavyaTypography.body.copyWith(
-                  color: EklavyaColors.textSecondary,
+          child: GlassCard(
+            key: const Key('schedule_ai_unavailable_card'),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                StatusPill(
+                  status: EklavyaStatus.failed,
+                  label: isAi ? 'AI PLANNER UNAVAILABLE' : 'BACKEND UNAVAILABLE',
                 ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: EklavyaSpacing.space4),
-              GlassButton(
-                label: 'Retry',
-                onPressed: () => controller.submitForm(bypassExistingCheck: true),
-              ),
-            ],
+                const SizedBox(height: EklavyaSpacing.space3),
+                Text(
+                  isAi
+                      ? 'AI planner unavailable, try later'
+                      : 'Schedule unavailable — backend change pending',
+                  style: EklavyaTypography.h2,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: EklavyaSpacing.space2),
+                Text(
+                  isAi
+                      ? 'The AI planner is temporarily unavailable (503). Please try again later; no schedule was created.'
+                      : (state.generationError ??
+                          'The study schedule could not be created because required collections are not yet available on the backend.'),
+                  style: EklavyaTypography.body.copyWith(
+                    color: EklavyaColors.textSecondary,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: EklavyaSpacing.space4),
+                GlassButton(
+                  label: 'Retry',
+                  onPressed: () => controller.submitForm(bypassExistingCheck: true),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -134,6 +182,7 @@ class ScheduleGeneratePage extends ConsumerWidget {
         child: Padding(
           padding: const EdgeInsets.all(EklavyaSpacing.space6),
           child: GlassCard(
+            key: const Key('schedule_generating_card'),
             child: Semantics(
               liveRegion: true,
               label: "Building your child's study plan — this can take up to a minute",
@@ -147,6 +196,37 @@ class ScheduleGeneratePage extends ConsumerWidget {
                     style: EklavyaTypography.h2,
                     textAlign: TextAlign.center,
                   ),
+                  const SizedBox(height: EklavyaSpacing.space3),
+                  for (final step in ScheduleGenerationStep.values) ...[
+                    Row(
+                      children: [
+                        Icon(
+                          step.index < state.generationStep.index
+                              ? Icons.check_circle_rounded
+                              : (step == state.generationStep
+                                  ? Icons.sync_rounded
+                                  : Icons.radio_button_unchecked),
+                          size: 18,
+                          color: step.index <= state.generationStep.index
+                              ? EklavyaColors.primaryStrong
+                              : EklavyaColors.textDisabled,
+                        ),
+                        const SizedBox(width: EklavyaSpacing.space2),
+                        Text(
+                          step.label,
+                          style: EklavyaTypography.body.copyWith(
+                            fontWeight: step == state.generationStep
+                                ? FontWeight.bold
+                                : FontWeight.normal,
+                            color: step.index <= state.generationStep.index
+                                ? EklavyaColors.textPrimary
+                                : EklavyaColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: EklavyaSpacing.space1),
+                  ],
                   const SizedBox(height: EklavyaSpacing.space2),
                   Text(
                     'This can take up to a minute as our AI calculates optimal topic pacing and priority milestones.',
@@ -163,9 +243,42 @@ class ScheduleGeneratePage extends ConsumerWidget {
       );
     }
 
+    final displayName = _childDisplayName(children, _selectedChildId);
+
     return ListView(
       padding: const EdgeInsets.all(EklavyaSpacing.space4),
       children: [
+        ParentChildSwitcher(
+          selectedChildId: _selectedChildId,
+          onSelectChild: (nextId) => setState(() => _selectedChildId = nextId),
+        ),
+        GlassCard(
+          key: const Key('schedule_generate_child_card'),
+          child: Row(
+            children: [
+              const Icon(Icons.school_outlined, color: EklavyaColors.primaryStrong),
+              const SizedBox(width: EklavyaSpacing.space2),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Generating Schedule For',
+                      style: EklavyaTypography.caption.copyWith(
+                        color: EklavyaColors.textSecondary,
+                      ),
+                    ),
+                    Text(
+                      displayName,
+                      style: EklavyaTypography.h2.copyWith(fontSize: 16),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: EklavyaSpacing.space3),
         const Text(
           'Personalized Study Plan',
           style: EklavyaTypography.h1,
@@ -202,7 +315,8 @@ class ScheduleGeneratePage extends ConsumerWidget {
 
         // 4. Generate Button
         GlassButton(
-          label: 'Generate Study Plan',
+          key: const Key('generate_ai_schedule_cta'),
+          label: 'Generate AI Schedule',
           onPressed: controller.submitForm,
         ),
         const SizedBox(height: EklavyaSpacing.space6),
@@ -487,7 +601,7 @@ class ScheduleGeneratePage extends ConsumerWidget {
                     label: 'View Existing',
                     onPressed: () {
                       controller.dismissExistingDialog();
-                      context.push(AppRoutes.parentSchedulePath(childId));
+                      context.push(AppRoutes.parentSchedulePath(_selectedChildId));
                     },
                   ),
                 ),

@@ -31,7 +31,16 @@ from models.payment_models import (
     TransactionStatus,
     SubscriptionStatusResponse
 )
-from services.payment_service import PaymentService, PaymentServiceError, PaymentVerificationError
+from services.payment_service import (
+    PaymentGatewayUnavailableError,
+    PaymentService,
+    PaymentServiceError,
+    PaymentVerificationError,
+)
+from services.razorpay_client import (
+    RazorpayConfigurationError,
+    is_placeholder_razorpay_credential,
+)
 from services.subscription_service import (
     SubscriptionNotFoundError,
     SubscriptionService,
@@ -62,7 +71,14 @@ def get_payment_service() -> PaymentService:
     """
     global _payment_service
     if _payment_service is None:
-        _payment_service = PaymentService()
+        try:
+            _payment_service = PaymentService()
+        except RazorpayConfigurationError as e:
+            logger.warning(f"PaymentService unavailable due to Razorpay configuration: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Online payment checkout is not configured in this environment.",
+            )
     return _payment_service
 
 
@@ -188,6 +204,24 @@ async def get_subscription_plans(
         )
 
 
+@router.get(
+    "/checkout-config",
+    status_code=status.HTTP_200_OK,
+    summary="Check whether online Razorpay checkout is configured",
+)
+async def get_checkout_config() -> dict:
+    """Expose non-secret checkout availability so UI can avoid calling /create-order when unconfigured."""
+    import os
+
+    key_id = os.getenv("RAZORPAY_KEY_ID") or ""
+    key_secret = os.getenv("RAZORPAY_KEY_SECRET") or ""
+    enabled = (
+        not is_placeholder_razorpay_credential(key_id)
+        and not is_placeholder_razorpay_credential(key_secret)
+    )
+    return {"checkout_enabled": enabled}
+
+
 @router.post(
     "/create-order",
     response_model=OrderResponse,
@@ -302,6 +336,16 @@ async def create_payment_order(
             detail=str(e)
         )
     
+    except PaymentGatewayUnavailableError as e:
+        logger.warning(f"Payment gateway unavailable/unconfigured creating order: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Online payment checkout is not configured in this environment. "
+                "Please set valid RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET credentials."
+            ),
+        )
+
     except PaymentServiceError as e:
         # Handle payment service errors
         logger.error(f"Payment service error: {e}")
@@ -854,7 +898,10 @@ async def razorpay_webhook(request: Request) -> dict:
             payment_service = get_payment_service()
             order = payment_service.razorpay_client.fetch_order(order_id)
         except Exception as exc:
-            from services.razorpay_client import RazorpayConfigurationError
+            from services.razorpay_client import (
+    RazorpayConfigurationError,
+    is_placeholder_razorpay_credential,
+)
             if isinstance(exc, RazorpayConfigurationError):
                 raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Payment provider is not configured")
             raise
@@ -927,11 +974,17 @@ async def reconcile_payment_order(
 
     Ownership is checked from the provider order notes BEFORE any mutation.
     """
-    from services.razorpay_client import RazorpayConfigurationError
+    from services.razorpay_client import (
+    RazorpayConfigurationError,
+    is_placeholder_razorpay_credential,
+)
 
     parent_id, _ = _resolve_payer_scope(current_user)
 
-    from services.razorpay_client import RazorpayConfigurationError
+    from services.razorpay_client import (
+    RazorpayConfigurationError,
+    is_placeholder_razorpay_credential,
+)
     try:
         payment_service = get_payment_service()
     except RazorpayConfigurationError:

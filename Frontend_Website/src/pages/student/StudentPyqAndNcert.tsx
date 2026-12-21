@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   BookOpen,
   Filter,
-  Sparkles,
+  Cpu,
   Bookmark,
   CheckCircle2,
   XCircle,
@@ -726,7 +726,7 @@ export const StudentPyqAndNcert: React.FC = () => {
                             disabled={loadingSimilar || similarLocked}
                             className="mt-1 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
-                            <Sparkles className="w-3.5 h-3.5" />
+                            <Cpu className="w-3.5 h-3.5" />
                             {loadingSimilar
                               ? 'Generating…'
                               : similarLocked
@@ -750,7 +750,7 @@ export const StudentPyqAndNcert: React.FC = () => {
                   {similarQuestions.length > 0 && (
                     <div className="p-4 rounded-xl bg-slate-950 border border-indigo-500/30 space-y-3">
                       <div className="text-xs font-bold text-indigo-400 flex items-center gap-1.5">
-                        <Sparkles className="w-4 h-4" /> 3 AI-Generated Twin Practice Questions
+                        <Cpu className="w-4 h-4" /> 3 AI-Generated Twin Practice Questions
                       </div>
                       <div className="space-y-2.5">
                         {similarQuestions.map((sq: any, idx: number) => (

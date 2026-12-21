@@ -20,7 +20,7 @@ def hash_password(plain_password: str) -> str:
     """Hash a password with bcrypt or fail closed."""
     try:
         import bcrypt
-        return bcrypt.hashpw(plain_password.encode("utf-8")[:72], bcrypt.gensalt()).decode("utf-8")
+        return bcrypt.hashpw(plain_password.encode("utf-8")[:72], bcrypt.gensalt(rounds=12)).decode("utf-8")
     except Exception as e:
         logger.error(f"bcrypt hashing unavailable; refusing plaintext storage: {e}")
         raise PasswordHashingError("Password hashing is temporarily unavailable. Please try again.")

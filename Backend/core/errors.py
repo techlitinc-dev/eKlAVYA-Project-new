@@ -170,6 +170,16 @@ async def validation_error_handler(
                 for k, v in ctx.items()
             }
         sanitized.append(item)
+    summary = [
+        f"{'.'.join(str(part) for part in (item.get('loc') or []))}: {item.get('msg', 'invalid')}"
+        for item in sanitized[:5]
+    ]
+    logger.warning(
+        "Request validation failed on %s %s: %s",
+        request.method,
+        request.url.path,
+        "; ".join(summary) or "unknown error",
+    )
     err = ValidationFailed(details={"errors": sanitized})
     return JSONResponse(
         status_code=err.status_code,

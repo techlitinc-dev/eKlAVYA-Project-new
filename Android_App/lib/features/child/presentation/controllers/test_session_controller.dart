@@ -335,13 +335,24 @@ class TestSessionController extends StateNotifier<TestSessionState> {
       }
     } else {
       await _localDataSource.clearInProgress(state.testId);
-      // Fire-and-forget start request per §7.1
-      unawaited(
-        _repository.startTest(
-          testId: state.testId,
-          studentId: state.studentId,
-        ),
+      await _repository.startTest(
+        testId: state.testId,
+        studentId: state.studentId,
       );
+      if (state.test == null) {
+        final refreshed = await _repository.fetchTest(state.testId);
+        final fetchedTest = refreshed.dataOrNull;
+        if (fetchedTest != null) {
+          final durationSec = fetchedTest.durationMinutes > 0
+              ? fetchedTest.durationMinutes * 60
+              : state.totalDurationSeconds;
+          remaining = durationSec;
+          state = state.copyWith(
+            test: fetchedTest,
+            totalDurationSeconds: durationSec,
+          );
+        }
+      }
     }
 
     state = state.copyWith(

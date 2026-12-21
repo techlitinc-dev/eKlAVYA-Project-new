@@ -11,16 +11,41 @@ import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
 import '../../data/dto/schedule_dtos.dart';
 import '../providers/schedule_providers.dart';
+import '../widgets/parent_child_switcher.dart';
 import '../widgets/schedule_progress_header.dart';
 
-/// Screen displaying student's study plan history (Phase 11 text.md §5.4).
-class ScheduleHistoryPage extends ConsumerWidget {
+/// Screen displaying student's study plan history with multi-child switching,
+/// date range, `gemini`/`fallback` source badge, status pill, and `Current`
+/// marker (Task 8.4).
+class ScheduleHistoryPage extends ConsumerStatefulWidget {
   const ScheduleHistoryPage({
     super.key,
     required this.childId,
   });
 
   final String childId;
+
+  @override
+  ConsumerState<ScheduleHistoryPage> createState() =>
+      _ScheduleHistoryPageState();
+}
+
+class _ScheduleHistoryPageState extends ConsumerState<ScheduleHistoryPage> {
+  late String _selectedChildId;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedChildId = widget.childId;
+  }
+
+  @override
+  void didUpdateWidget(covariant ScheduleHistoryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.childId != widget.childId && widget.childId.isNotEmpty) {
+      _selectedChildId = widget.childId;
+    }
+  }
 
   EklavyaStatus _mapStatus(String status) {
     return switch (status.toLowerCase()) {
@@ -32,8 +57,8 @@ class ScheduleHistoryPage extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final historyAsync = ref.watch(scheduleHistoryProvider(childId));
+  Widget build(BuildContext context) {
+    final historyAsync = ref.watch(scheduleHistoryProvider(_selectedChildId));
 
     return Scaffold(
       appBar: AppBar(
@@ -54,37 +79,37 @@ class ScheduleHistoryPage extends ConsumerWidget {
               child: Padding(
                 padding: const EdgeInsets.all(EklavyaSpacing.space4),
                 child: ErrorState(
-                  message: err.toString(),
-                  onRetry: () => ref.refresh(scheduleHistoryProvider(childId)),
+                  message: err.toString().replaceFirst('Exception: ', ''),
+                  onRetry: () => ref.invalidate(scheduleHistoryProvider(_selectedChildId)),
                 ),
               ),
             ),
             data: (historyList) {
-              if (historyList.isEmpty) {
-                return const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(EklavyaSpacing.space4),
-                    child: EmptyState(
-                      title: 'No History',
-                      message: 'No previous study schedules found for this student.',
-                    ),
-                  ),
-                );
-              }
-
               return RefreshIndicator(
                 onRefresh: () async {
-                  ref.invalidate(scheduleHistoryProvider(childId));
+                  ref.invalidate(scheduleHistoryProvider(_selectedChildId));
                 },
-                child: ListView.separated(
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.all(EklavyaSpacing.space4),
-                  itemCount: historyList.length,
-                  separatorBuilder: (_, _) =>
-                      const SizedBox(height: EklavyaSpacing.space3),
-                  itemBuilder: (context, index) {
-                    final item = historyList[index];
-                    return _buildHistoryItem(context, item);
-                  },
+                  children: [
+                    ParentChildSwitcher(
+                      selectedChildId: _selectedChildId,
+                      onSelectChild: (nextId) =>
+                          setState(() => _selectedChildId = nextId),
+                    ),
+                    if (historyList.isEmpty)
+                      const EmptyState(
+                        title: 'No History',
+                        message:
+                            'No previous study schedules found for this student.',
+                      )
+                    else
+                      for (final item in historyList) ...[
+                        _buildHistoryItem(context, item),
+                        const SizedBox(height: EklavyaSpacing.space3),
+                      ],
+                  ],
                 ),
               );
             },
@@ -98,8 +123,15 @@ class ScheduleHistoryPage extends ConsumerWidget {
     final completedDays = schedule.days
         .where((d) => d.completed || d.completionPercentage >= 100.0)
         .length;
-    final totalDays = schedule.totalDays > 0 ? schedule.totalDays : schedule.days.length;
+    final totalDays =
+        schedule.totalDays > 0 ? schedule.totalDays : schedule.days.length;
     final progressPct = totalDays > 0 ? (completedDays / totalDays) * 100.0 : 0.0;
+    final isActive = schedule.status.toLowerCase() == 'active';
+    final rawSource = (schedule.source ?? 'gemini').toLowerCase().trim();
+    final sourceLabel = rawSource == 'fallback' ? 'Fallback' : 'Gemini AI';
+    final startLabel = schedule.days.isNotEmpty
+        ? _formatDate(schedule.days.first.scheduleDate)
+        : _formatDate(schedule.generatedDate);
 
     return Semantics(
       button: true,
@@ -107,7 +139,6 @@ class ScheduleHistoryPage extends ConsumerWidget {
           'Schedule ${schedule.scheduleId}, ${schedule.examType}, status ${schedule.status}, $completedDays of $totalDays days completed',
       child: GestureDetector(
         onTap: () {
-          // Open read-only view sheet
           showModalBottomSheet<void>(
             context: context,
             isScrollControlled: true,
@@ -118,7 +149,6 @@ class ScheduleHistoryPage extends ConsumerWidget {
         child: GlassCard(
           child: Row(
             children: [
-              // Mini progress ring
               SizedBox(
                 width: 48,
                 height: 48,
@@ -147,8 +177,10 @@ class ScheduleHistoryPage extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
                           schedule.examType,
@@ -160,11 +192,22 @@ class ScheduleHistoryPage extends ConsumerWidget {
                           status: _mapStatus(schedule.status),
                           label: schedule.status.toUpperCase(),
                         ),
+                        if (isActive)
+                          const StatusPill(
+                            status: EklavyaStatus.info,
+                            label: 'Current',
+                          ),
+                        StatusPill(
+                          status: rawSource == 'fallback'
+                              ? EklavyaStatus.inProgress
+                              : EklavyaStatus.info,
+                          label: sourceLabel,
+                        ),
                       ],
                     ),
                     const SizedBox(height: EklavyaSpacing.space1),
                     Text(
-                      'Target Date: ${schedule.examDate} • $totalDays Days',
+                      '$startLabel -> ${_formatDate(schedule.examDate)} • $totalDays Days',
                       style: EklavyaTypography.caption.copyWith(
                         color: EklavyaColors.textSecondary,
                       ),

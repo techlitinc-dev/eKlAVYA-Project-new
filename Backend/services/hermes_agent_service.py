@@ -231,14 +231,31 @@ class HermesAgentService:
             except Exception:
                 turns = 0
         if turns >= cap:
+            from services.system_config_service import get_hermes_daily_caps
+
+            _, premium_cap = get_hermes_daily_caps()
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=(
                     f"Daily mentor chat limit reached ({cap} on your plan). "
-                    "Upgrade via /api/payment/plans for 50 turns a day — "
+                    f"Upgrade via /api/payment/plans for {premium_cap} turns a day — "
                     "or come back tomorrow; consistency beats marathon sessions."
                 ),
             )
+
+    def get_daily_cap(self, child_id: str) -> int:
+        """Resolve daily Hermes chat cap dynamically from SystemConfigAuthority."""
+        is_premium = False
+        try:
+            ent = self.gating.get_entitlements(child_id)
+            is_premium = ent.get("plan") == "premium"
+        except HTTPException:
+            raise
+        except Exception:
+            is_premium = False
+        from services.system_config_service import get_hermes_cap_for_plan
+
+        return get_hermes_cap_for_plan(is_premium)
 
     # ── Memory ───────────────────────────────────────────────────────
 
@@ -327,7 +344,7 @@ class HermesAgentService:
         now = datetime.now(timezone.utc)
         day = now.strftime("%Y-%m-%d")
         usage_ref = self.db.collection(USAGE_COLLECTION).document(self._usage_doc_id(child_id, day))
-        self._check_daily_cap(usage_ref, self.gating.chat_cap(child_id))
+        self._check_daily_cap(usage_ref, self.get_daily_cap(child_id))
 
         if not session_id:
             session_id = self._create_session(child_id)

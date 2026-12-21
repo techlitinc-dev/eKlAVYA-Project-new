@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import '../glass_capabilities.dart';
 import '../tokens/colors.dart';
+import '../tokens/elevation.dart';
 import '../tokens/motion.dart';
 import '../tokens/shapes.dart';
 import '../tokens/spacing.dart';
 import '../tokens/typography.dart';
+export 'glass_icon_button.dart';
 
 enum GlassButtonKind {
   primary,
@@ -15,8 +17,9 @@ enum GlassButtonKind {
 
 typedef GlassButtonVariant = GlassButtonKind;
 
-/// Accessible glass button component supporting primary, secondary, ghost, and danger kinds.
-/// Enforces a minimum 48 logical-pixel touch target per WCAG guidelines.
+/// Accessible glass button component supporting primary (CTA gradient + glow),
+/// secondary (outlined lavender), ghost, and danger kinds.
+/// Disabled state uses desaturated lavender (`#EDE9FE -> #E3D9FA`, `#71648C` text).
 class GlassButton extends StatefulWidget {
   const GlassButton({
     super.key,
@@ -56,43 +59,69 @@ class GlassButton extends StatefulWidget {
 }
 
 class _GlassButtonState extends State<GlassButton> {
+  static const Color _disabledGradStart = Color(0xFFEDE9FE);
+  static const Color _disabledGradEnd = Color(0xFFE3D9FA);
+  static const Color _disabledTextColor = Color(0xFF71648C);
+
   bool _isPressed = false;
   bool _isFocused = false;
 
   bool get _effectiveLoading => widget.isLoading || widget.loading;
   bool get _effectiveEnabled =>
-      widget.isEnabled && widget.enabled && !_effectiveLoading && widget.onPressed != null;
+      widget.isEnabled &&
+      widget.enabled &&
+      !_effectiveLoading &&
+      widget.onPressed != null;
 
   @override
   Widget build(BuildContext context) {
     final enabled = _effectiveEnabled;
-    final duration = GlassCapabilities.getDuration(context, EklavyaMotion.motionFast);
+    final kind = widget.effectiveKind;
+    final duration = GlassCapabilities.getDuration(context, EklavyaMotion.fast);
 
-    Color bg;
+    Color? bg;
+    Gradient? gradient;
     Color border;
     Color text;
+    List<BoxShadow>? shadows;
 
-    switch (widget.effectiveKind) {
-      case GlassButtonKind.primary:
-        bg = enabled ? EklavyaColors.primary : EklavyaColors.primary.withAlpha(0x60);
-        border = enabled ? EklavyaColors.primaryVariant : EklavyaColors.primaryVariant.withAlpha(0x40);
-        text = enabled ? EklavyaColors.textPrimary : EklavyaColors.textDisabled;
-      case GlassButtonKind.secondary:
-        bg = enabled ? EklavyaColors.glassSurfaceStrong : EklavyaColors.glassSurface;
-        border = enabled ? EklavyaColors.primaryVariant : EklavyaColors.glassBorder.withAlpha(0x20);
-        text = enabled ? EklavyaColors.textPrimary : EklavyaColors.textDisabled;
-      case GlassButtonKind.ghost:
-        bg = enabled ? Colors.transparent : Colors.transparent;
-        border = enabled ? EklavyaColors.glassBorder : EklavyaColors.glassBorder.withAlpha(0x20);
-        text = enabled ? EklavyaColors.primaryVariant : EklavyaColors.textDisabled;
-      case GlassButtonKind.danger:
-        bg = enabled ? EklavyaColors.error.withAlpha(0x3D) : EklavyaColors.error.withAlpha(0x1F);
-        border = enabled ? EklavyaColors.error : EklavyaColors.error.withAlpha(0x40);
-        text = enabled ? EklavyaColors.textPrimary : EklavyaColors.textDisabled;
-    }
+    if (!enabled) {
+      // Disabled buttons never turn grey — use soft desaturated lavender fill.
+      gradient = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: <Color>[_disabledGradStart, _disabledGradEnd],
+      );
+      border = EklavyaColors.glassBorder;
+      text = _disabledTextColor;
+      shadows = null;
+    } else {
+      switch (kind) {
+        case GlassButtonKind.primary:
+          gradient = EklavyaColors.ctaGradient;
+          border = EklavyaColors.pearl.withValues(alpha: 0.50);
+          text = EklavyaColors.pearl;
+          shadows = EklavyaElevation.glowPurpleShadow;
+        case GlassButtonKind.secondary:
+          bg = EklavyaColors.glassSurfaceStrong;
+          border = EklavyaColors.primaryStrong;
+          text = EklavyaColors.textPrimary;
+          shadows = EklavyaElevation.smShadow;
+        case GlassButtonKind.ghost:
+          bg = Colors.transparent;
+          border = Colors.transparent;
+          text = EklavyaColors.textSecondary;
+          shadows = null;
+        case GlassButtonKind.danger:
+          bg = EklavyaColors.error.withValues(alpha: 0.10);
+          border = EklavyaColors.error.withValues(alpha: 0.35);
+          text = EklavyaColors.dangerText;
+          shadows = null;
+      }
 
-    if (_isPressed && enabled) {
-      bg = Color.alphaBlend(EklavyaColors.pressedOverlay, bg);
+      if (_isPressed && bg != null) {
+        bg = Color.alphaBlend(EklavyaColors.pressedOverlay, bg);
+      }
     }
 
     Widget content;
@@ -101,22 +130,23 @@ class _GlassButtonState extends State<GlassButton> {
         liveRegion: true,
         label: 'Loading',
         child: SizedBox(
-          width: 20.0,
-          height: 20.0,
+          width: 16.0,
+          height: 16.0,
           child: CircularProgressIndicator(
-            strokeWidth: 2.5,
+            strokeWidth: 2.0,
             valueColor: AlwaysStoppedAnimation<Color>(text),
           ),
         ),
       );
     } else {
       content = Row(
-        mainAxisSize: widget.effectiveFullWidth ? MainAxisSize.max : MainAxisSize.min,
+        mainAxisSize:
+            widget.effectiveFullWidth ? MainAxisSize.max : MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (widget.icon != null) ...[
-            Icon(widget.icon, size: 20.0, color: text),
-            const SizedBox(width: EklavyaSpacing.space2),
+        children: <Widget>[
+          if (widget.icon != null) ...<Widget>[
+            Icon(widget.icon, size: 18.0, color: text),
+            const SizedBox(width: EklavyaSpacing.s2),
           ],
           Flexible(
             child: Text(
@@ -128,6 +158,10 @@ class _GlassButtonState extends State<GlassButton> {
         ],
       );
     }
+
+    final liftY = (enabled && _isPressed && kind == GlassButtonKind.primary)
+        ? -1.5
+        : 0.0;
 
     return Semantics(
       button: true,
@@ -142,101 +176,30 @@ class _GlassButtonState extends State<GlassButton> {
           onTap: enabled ? widget.onPressed : null,
           child: AnimatedContainer(
             duration: duration,
+            curve: EklavyaMotion.standard,
+            transform: Matrix4.translationValues(0.0, liftY, 0.0),
             constraints: const BoxConstraints(
               minHeight: EklavyaSpacing.minTouchTarget,
               minWidth: EklavyaSpacing.minTouchTarget,
             ),
             padding: const EdgeInsets.symmetric(
-              horizontal: EklavyaSpacing.space4,
-              vertical: EklavyaSpacing.space3,
+              horizontal: EklavyaSpacing.s4,
+              vertical: EklavyaSpacing.s3,
             ),
             decoration: BoxDecoration(
-              color: bg,
+              color: gradient == null ? bg : null,
+              gradient: gradient,
               borderRadius: EklavyaShapes.borderRadiusM,
               border: Border.all(
                 color: _isFocused ? EklavyaColors.focusRing : border,
                 width: _isFocused ? 2.0 : 1.0,
               ),
-              boxShadow: enabled
-                  ? const [
-                      BoxShadow(
-                        color: EklavyaColors.shadow,
-                        offset: Offset(0, EklavyaShapes.elevationMedium),
-                        blurRadius: EklavyaShapes.elevationMedium * 2,
-                      ),
-                    ]
-                  : null,
+              boxShadow: shadows,
             ),
             child: Center(
-              widthFactor: widget.isFullWidth ? null : 1.0,
+              widthFactor: widget.effectiveFullWidth ? null : 1.0,
               child: content,
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Accessible glass icon button with mandatory semantics label and 48px touch target.
-class GlassIconButton extends StatelessWidget {
-  const GlassIconButton({
-    super.key,
-    required this.icon,
-    this.semanticsLabel,
-    this.tooltip,
-    this.onPressed,
-    this.isEnabled = true,
-    this.enabled = true,
-    this.isLoading = false,
-    this.loading = false,
-  }) : assert(semanticsLabel != null || tooltip != null, 'Must provide semanticsLabel or tooltip');
-
-  final IconData icon;
-  final String? semanticsLabel;
-  final String? tooltip;
-  final VoidCallback? onPressed;
-  final bool isEnabled;
-  final bool enabled;
-  final bool isLoading;
-  final bool loading;
-
-  @override
-  Widget build(BuildContext context) {
-    final effectiveLabel = semanticsLabel ?? tooltip ?? '';
-    final isBtnEnabled = isEnabled && enabled && !isLoading && !loading && onPressed != null;
-
-    return Semantics(
-      button: true,
-      enabled: isBtnEnabled,
-      label: effectiveLabel,
-      child: GestureDetector(
-        onTap: isBtnEnabled ? onPressed : null,
-        child: Container(
-          width: EklavyaSpacing.minTouchTarget,
-          height: EklavyaSpacing.minTouchTarget,
-          decoration: BoxDecoration(
-            color: isBtnEnabled ? EklavyaColors.glassSurfaceStrong : EklavyaColors.glassSurface,
-            borderRadius: EklavyaShapes.borderRadiusM,
-            border: Border.all(
-              color: isBtnEnabled ? EklavyaColors.glassBorder : EklavyaColors.glassBorder.withAlpha(0x20),
-            ),
-          ),
-          child: Center(
-            child: (isLoading || loading)
-                ? const SizedBox(
-                    width: 20.0,
-                    height: 20.0,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.0,
-                      valueColor: AlwaysStoppedAnimation<Color>(EklavyaColors.textPrimary),
-                    ),
-                  )
-                : Icon(
-                    icon,
-                    size: 20.0,
-                    color: isBtnEnabled ? EklavyaColors.textPrimary : EklavyaColors.textDisabled,
-                  ),
           ),
         ),
       ),

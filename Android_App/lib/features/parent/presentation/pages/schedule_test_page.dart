@@ -12,17 +12,25 @@ import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
 import '../../../../router/routes.dart';
+import '../../../schedule/presentation/widgets/parent_child_switcher.dart';
 import '../controllers/parent_dashboard_controller.dart';
 import '../controllers/schedule_test_controller.dart';
 
 /// Screen for selecting competitive exam and configuring subject preferences (Phase 08 text.md §9.1).
-class ScheduleTestPage extends ConsumerWidget {
+class ScheduleTestPage extends ConsumerStatefulWidget {
   const ScheduleTestPage({
     super.key,
     this.childId,
   });
 
   final String? childId;
+
+  @override
+  ConsumerState<ScheduleTestPage> createState() => _ScheduleTestPageState();
+}
+
+class _ScheduleTestPageState extends ConsumerState<ScheduleTestPage> {
+  String? _overrideChildId;
 
   String _formatDate(DateTime date) {
     const months = [
@@ -40,11 +48,12 @@ class ScheduleTestPage extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // Resolve child ID from props or parent dashboard state
-    final effectiveChildId = childId != null && childId!.isNotEmpty
-        ? childId
+  Widget build(BuildContext context) {
+    // Resolve child ID from switcher override, route param, or parent dashboard state.
+    final fallbackChildId = widget.childId != null && widget.childId!.isNotEmpty
+        ? widget.childId
         : ref.watch(parentDashboardControllerProvider).childId;
+    final effectiveChildId = _overrideChildId ?? fallbackChildId;
 
     final state = ref.watch(scheduleTestControllerProvider(effectiveChildId));
     final controller = ref.read(scheduleTestControllerProvider(effectiveChildId).notifier);
@@ -88,6 +97,11 @@ class ScheduleTestPage extends ConsumerWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                              ParentChildSwitcher(
+                                selectedChildId: effectiveChildId ?? '',
+                                onSelectChild: (nextId) =>
+                                    setState(() => _overrideChildId = nextId),
+                              ),
                               // Edit Mode Banner
                               if (state.isEditMode) ...[
                                 GlassCard(

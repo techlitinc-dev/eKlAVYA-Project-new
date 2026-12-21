@@ -1,8 +1,9 @@
 import 'package:flutter/widgets.dart';
-import 'tokens/colors.dart';
+import 'glass_page_background.dart';
 
-/// Full-screen fixed 3-stop vertical gradient backdrop for the eKlAVYA application.
-/// Ensures all glass surfaces have consistent background contrast.
+/// Backward-compatible alias wrapping [GlassPageBackground] with static orbs so
+/// legacy feature screens inherit the Light Lavender Luxury canvas immediately
+/// without impacting `pumpAndSettle()` in existing widget tests.
 class GlassBackground extends StatelessWidget {
   const GlassBackground({
     super.key,
@@ -13,21 +14,9 @@ class GlassBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          stops: [0.0, 0.5, 1.0],
-          colors: [
-            EklavyaColors.glassBgGradientStart,
-            EklavyaColors.glassBgGradientMid,
-            EklavyaColors.glassBgGradientEnd,
-          ],
-        ),
-      ),
+    return GlassPageBackground(
+      staticOrbs: true,
       child: child,
     );
   }
 }
-

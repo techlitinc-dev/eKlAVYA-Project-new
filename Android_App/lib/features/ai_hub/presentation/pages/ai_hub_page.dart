@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/design_system/components/ai_fallback_badge.dart';
 import '../../../../core/design_system/components/error_state.dart';
 import '../../../../core/design_system/components/glass_button.dart';
 import '../../../../core/design_system/components/glass_card.dart';
@@ -178,19 +179,22 @@ class _SnapSolveTab extends ConsumerWidget {
         ],
         if (state.ocrResult != null) ...[
           const SizedBox(height: EklavyaSpacing.space3),
-          Row(
+          Wrap(
+            spacing: EklavyaSpacing.space2,
+            runSpacing: EklavyaSpacing.space1,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               StatusPill(
                 label: state.subject,
                 type: StatusPillType.info,
               ),
-              const SizedBox(width: EklavyaSpacing.space2),
               Text(
                 'Confidence: ${(state.ocrResult!.confidence * 100).toStringAsFixed(0)}%'
                 '${state.ocrResult!.hasEquations ? ' • equations detected' : ''}',
                 style: EklavyaTypography.caption
                     .copyWith(color: EklavyaColors.textSecondary),
               ),
+              if (state.ocrResult!.isMockFallback) const AiFallbackBadge(),
             ],
           ),
           const SizedBox(height: EklavyaSpacing.space2),
@@ -270,9 +274,11 @@ class _StreamSection extends ConsumerWidget {
         color: EklavyaColors.glassSurfaceStrong,
         border: Border(top: BorderSide(color: EklavyaColors.glassBorder)),
       ),
-      child: ListView(
-        shrinkWrap: true,
-        children: [
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
           // Mode selector (FR-J6-2)
           Row(
             children: [
@@ -300,14 +306,18 @@ class _StreamSection extends ConsumerWidget {
             fullWidth: true,
             icon: state.isStreaming
                 ? Icons.stop_rounded
-                : Icons.auto_awesome_rounded,
+                : Icons.psychology_rounded,
             onPressed: state.isStreaming
                 ? controller.stopExplanation
                 : controller.startExplanation,
           ),
           const SizedBox(height: EklavyaSpacing.space3),
-          SseStreamViewer(state: state),
-        ],
+          SseStreamViewer(
+            state: state,
+            onRetry: controller.startExplanation,
+          ),
+          ],
+        ),
       ),
     );
   }
@@ -316,9 +326,14 @@ class _StreamSection extends ConsumerWidget {
 /// Staged SSE progress viewer (task.md 14.6): analyzing → reasoning →
 /// solution steps, live LaTeX buffer, and the [DONE] indicator.
 class SseStreamViewer extends StatelessWidget {
-  const SseStreamViewer({super.key, required this.state});
+  const SseStreamViewer({
+    super.key,
+    required this.state,
+    this.onRetry,
+  });
 
   final AiHubState state;
+  final VoidCallback? onRetry;
 
   static const _stages = [
     (key: SseStreamStatus.analyzing, label: 'analyzing'),
@@ -384,15 +399,28 @@ class SseStreamViewer extends StatelessWidget {
         ),
         if (state.streamError != null) ...[
           const SizedBox(height: EklavyaSpacing.space2),
-          ErrorState(title: 'Stream failed', message: state.streamError!),
+          ErrorState(
+            title: 'Stream failed',
+            message: state.streamError!,
+            onRetry: onRetry,
+          ),
         ],
         if (state.streamBuffer.isNotEmpty) ...[
           const SizedBox(height: EklavyaSpacing.space3),
           GlassCard(
-            child: LatexRenderer(
-              content: state.streamBuffer,
-              style: EklavyaTypography.body
-                  .copyWith(color: EklavyaColors.textPrimary),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (state.streamIsMockFallback) ...[
+                  const AiFallbackBadge(),
+                  const SizedBox(height: EklavyaSpacing.space2),
+                ],
+                LatexRenderer(
+                  content: state.streamBuffer,
+                  style: EklavyaTypography.body
+                      .copyWith(color: EklavyaColors.textPrimary),
+                ),
+              ],
             ),
           ),
           if (state.streamStatus == SseStreamStatus.done)

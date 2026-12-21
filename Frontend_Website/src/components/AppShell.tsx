@@ -5,7 +5,7 @@ import {
   Bot,
   BookOpen,
   ClipboardCheck,
-  Sparkles,
+  Cpu,
   Wrench,
   Users,
   FileBarChart,
@@ -55,6 +55,19 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const navigate = useNavigate();
   const [switching, setSwitching] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [demoEnabled, setDemoEnabled] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch('/api/superadmin/public-stats')
+      .then((res) => {
+        if (!cancelled) setDemoEnabled(Boolean(res?.demo_enabled));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const activeRole: UserRole = location.pathname.startsWith('/superadmin')
     ? 'superadmin'
@@ -148,6 +161,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     return <Navigate to={requiredRole === 'superadmin' ? '/superadmin/login' : '/login'} replace />;
   }
 
+  // Do not mount portal children until AuthProvider finishes switching to the
+  // route's requiredRole; otherwise child effects can fire with the previous
+  // role's active token (producing spurious 403s on /api/hermes/today, etc.).
+  if (requiredRole && !loading && usableRoleSession && user?.role !== requiredRole) {
+    return (
+      <div className="min-h-screen flex items-center justify-center glass-page-bg" role="status" aria-live="polite">
+        <div className="h-10 w-10 rounded-full border-4 border-[var(--color-glass-surface-strong)] border-t-[var(--color-primary)] shadow-glow-purple animate-spin" />
+        <span className="sr-only">Switching portal session…</span>
+      </div>
+    );
+  }
+
   // Fullscreen CBT Exam route hides the shell navigation for distraction-free mode
   if (location.pathname.startsWith('/student/exam/')) {
     return <div className="min-h-screen glass-page-bg text-slate-100">{children}</div>;
@@ -168,23 +193,25 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         if (role === 'student') navigate('/student/dashboard');
         else if (role === 'parent') navigate('/parent/dashboard');
         else navigate('/superadmin/dashboard');
-      } else if (activeIsRealAccount) {
-        // A real account is signed in — never substitute a demo identity.
-        // The target portal requires that role's own credentials.
-        navigate(role === 'superadmin' ? '/superadmin/login' : '/login');
+      } else if (role === 'superadmin') {
+        // SuperAdmin demo sessions are strictly prohibited by the backend —
+        // always route directly to explicit SuperAdmin authentication.
+        navigate('/superadmin/login');
+      } else if (activeIsRealAccount || !demoEnabled) {
+        // Real accounts (or environments with DEMO_SEEDING=false) route
+        // directly to role login rather than triggering a 403 on /demo-session.
+        navigate(`/login?role=${role}`);
       } else {
-        // Demo/absent context — preserve the 1-click demo experience, but
-        // only navigate when the demo session was actually established.
+        // Demo context with DEMO_SEEDING=true — preserve 1-click demo switch.
         const demoSession = await switchDemoRole(role).catch((err) => {
           console.warn(err);
           return null;
         });
         if (demoSession) {
           if (role === 'student') navigate('/student/dashboard');
-          else if (role === 'parent') navigate('/parent/dashboard');
-          else navigate('/superadmin/dashboard');
+          else navigate('/parent/dashboard');
         } else {
-          navigate(role === 'superadmin' ? '/superadmin/login' : '/login');
+          navigate(`/login?role=${role}`);
         }
       }
     } catch {
@@ -204,7 +231,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: '/student/mentor', label: 'Hermes AI Mentor', icon: Bot, badge: 'Socratic' },
     { to: '/student/pyq', label: 'PYQ & NCERT Bank', icon: BookOpen, badge: '20+ Yrs' },
     { to: '/student/tests', label: 'CBT Tests & Homework', icon: ClipboardCheck },
-    { to: '/student/revision', label: 'Flashcards & Notebooks', icon: Sparkles },
+    { to: '/student/revision', label: 'Flashcards & Notebooks', icon: Cpu },
     { to: '/student/tools', label: 'Rank & Cutoffs', icon: Wrench },
   ];
 

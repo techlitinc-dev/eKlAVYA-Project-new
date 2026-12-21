@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:eklavya_app/core/network/api_error.dart';
 import 'package:eklavya_app/core/network/api_result.dart';
 import 'package:eklavya_app/features/child/data/dto/child_home_dtos.dart';
@@ -9,6 +10,8 @@ import 'package:eklavya_app/features/parent/data/dto/onboarding_dtos.dart';
 import 'package:eklavya_app/features/parent/domain/repositories/exam_repository.dart';
 import 'package:eklavya_app/features/parent/presentation/pages/scheduled_tests_tracker_page.dart';
 import 'package:eklavya_app/features/parent/presentation/providers/exam_providers.dart';
+import 'package:eklavya_app/features/schedule/presentation/providers/schedule_providers.dart';
+import 'package:eklavya_app/router/routes.dart';
 
 class MockExamRepositoryForTracker implements ExamRepository {
   ApiResult<List<TestMetadata>> diagnosticTestsResult = const ApiSuccess([
@@ -30,6 +33,7 @@ class MockExamRepositoryForTracker implements ExamRepository {
   ]);
 
   int getStudentDiagnosticTestsCallCount = 0;
+  final List<String> queriedStudentIds = <String>[];
 
   @override
   Future<ApiResult<List<TestMetadata>>> getStudentDiagnosticTests({
@@ -39,6 +43,7 @@ class MockExamRepositoryForTracker implements ExamRepository {
     int offset = 0,
   }) async {
     getStudentDiagnosticTestsCallCount++;
+    queriedStudentIds.add(studentId);
     return diagnosticTestsResult;
   }
 
@@ -181,6 +186,91 @@ void main() {
       await tester.tap(find.text('Retry'));
       await tester.pump();
       expect(mockRepo.getStudentDiagnosticTestsCallCount, 2);
+    });
+
+    testWidgets('Task 8.5: renders all tracker status pills, links completed test to parent results, and supports multi-child switch',
+        (tester) async {
+      mockRepo.diagnosticTestsResult = const ApiSuccess([
+        TestMetadata(
+          testId: 't_pending',
+          examType: 'JEE_MAIN',
+          studentId: 'child_123',
+          status: 'pending',
+        ),
+        TestMetadata(
+          testId: 't_inprog',
+          examType: 'JEE_ADVANCED',
+          studentId: 'child_123',
+          status: 'in_progress',
+        ),
+        TestMetadata(
+          testId: 't_completed',
+          examType: 'NEET',
+          studentId: 'child_123',
+          status: 'completed',
+        ),
+        TestMetadata(
+          testId: 't_expired',
+          examType: 'MHT_CET',
+          studentId: 'child_123',
+          status: 'expired',
+        ),
+      ]);
+
+      String? navigatedAnalyticsId;
+      final router = GoRouter(
+        initialLocation: AppRoutes.parentScheduledTracker,
+        routes: [
+          GoRoute(
+            path: AppRoutes.parentScheduledTracker,
+            builder: (context, state) =>
+                const ScheduledTestsTrackerPage(childId: 'child_123'),
+          ),
+          GoRoute(
+            path: AppRoutes.parentResults,
+            builder: (context, state) {
+              navigatedAnalyticsId = state.uri.queryParameters['analyticsId'];
+              return Scaffold(body: Text('Results target: $navigatedAnalyticsId'));
+            },
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            examRepositoryProvider.overrideWithValue(mockRepo),
+            parentLinkedChildrenProvider.overrideWith(
+              (_) => const <Map<String, dynamic>>[
+                <String, dynamic>{'child_id': 'child_123', 'name': 'Aarav'},
+                <String, dynamic>{'child_id': 'child_456', 'name': 'Diya'},
+              ],
+            ),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pending'), findsOneWidget);
+      expect(find.text('In Progress'), findsOneWidget);
+      expect(find.text('Completed'), findsOneWidget);
+      expect(find.text('Expired'), findsOneWidget);
+
+      // Multi-child switch refetches tracker tests for child_456
+      await tester.tap(find.byKey(const ValueKey<String>('schedule_child_chip_child_456')));
+      await tester.pumpAndSettle();
+      expect(mockRepo.queriedStudentIds, containsAll(['child_123', 'child_456']));
+
+      // Open completed test -> tap View results -> navigates to /parent/results?analyticsId=t_completed
+      await tester.tap(find.text('NEET Diagnostic Test'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('View results'));
+      await tester.pumpAndSettle();
+
+      expect(navigatedAnalyticsId, 't_completed');
+      expect(find.text('Results target: t_completed'), findsOneWidget);
     });
   });
 }

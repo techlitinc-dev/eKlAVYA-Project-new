@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import '../../domain/models/schedule_models.dart';
 import '../dto/schedule_dtos.dart';
 
 /// Contract for real schedule network operations (Phase 11 text.md §2).
@@ -46,6 +47,51 @@ abstract interface class ScheduleRemoteDataSource {
 
   /// GET `/api/schedule/progress/today?schedule_id=` -> 200 `List<TodayTopicItem>`.
   Future<List<TodayTopicItem>> getTodayEnrichment(String scheduleId, {String? authToken});
+
+  /// Async status check (`GET /api/schedule/{schedule_id}` or `/api/schedule/status/{id}`).
+  Future<ScheduleGenerationStatus> getGenerationStatus(
+    String scheduleOrJobId, {
+    String? authToken,
+  });
+
+  /// GET `/api/study-materials/resolve` -> `TopicMaterialBundle`.
+  Future<TopicMaterialBundle> resolveStudyMaterials({
+    required String examType,
+    required String subject,
+    required String topic,
+    List<String> subtopics = const [],
+    String? studentId,
+    String? authToken,
+  });
+
+  /// POST `/api/study-materials/progress` -> track `view`, `complete`, `uncomplete`.
+  Future<void> trackStudyMaterialProgress({
+    required String studentId,
+    required String materialId,
+    required String action,
+    int timeSpentMin = 0,
+    String? authToken,
+  });
+
+  /// POST `/api/study-materials/practice/{set_id}/submit` -> `MaterialPracticeGrade`.
+  Future<MaterialPracticeGrade> submitStudyMaterialPractice({
+    required String setId,
+    required Map<String, String> answers,
+    String? authToken,
+  });
+
+  /// GET `/api/student/revision/due?student_id=` -> `List<DueRevisionItem>`.
+  Future<List<DueRevisionItem>> getDueRevisions(
+    String studentId, {
+    String? authToken,
+  });
+
+  /// POST `/api/student/revision/mark-complete/{topic_id}?student_id=`.
+  Future<void> markRevisionComplete({
+    required String studentId,
+    required String topicId,
+    String? authToken,
+  });
 }
 
 /// Concrete Dio implementation of [ScheduleRemoteDataSource].
@@ -218,5 +264,120 @@ class ScheduleRemoteDataSourceImpl implements ScheduleRemoteDataSource {
         .whereType<Map>()
         .map((e) => TodayTopicItem.fromJson(Map<String, dynamic>.from(e)))
         .toList();
+  }
+
+  @override
+  Future<ScheduleGenerationStatus> getGenerationStatus(
+    String scheduleOrJobId, {
+    String? authToken,
+  }) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/api/schedule/$scheduleOrJobId',
+      options: _buildOptions(authToken: authToken),
+    );
+    final data = response.data;
+    if (data == null) {
+      return const ScheduleGenerationStatus(status: 'pending');
+    }
+    return ScheduleGenerationStatus.fromJson(Map<String, dynamic>.from(data));
+  }
+
+  @override
+  Future<TopicMaterialBundle> resolveStudyMaterials({
+    required String examType,
+    required String subject,
+    required String topic,
+    List<String> subtopics = const [],
+    String? studentId,
+    String? authToken,
+  }) async {
+    final queryParams = <String, dynamic>{
+      'exam_type': examType,
+      'subject': subject,
+      'topic': topic,
+      if (subtopics.isNotEmpty) 'subtopics': subtopics,
+      if (studentId != null && studentId.isNotEmpty) 'student_id': studentId,
+    };
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/api/study-materials/resolve',
+      queryParameters: queryParams,
+      options: _buildOptions(authToken: authToken),
+    );
+    final data = response.data;
+    if (data == null) {
+      throw const FormatException('Empty study materials payload from server.');
+    }
+    return TopicMaterialBundle.fromJson(Map<String, dynamic>.from(data));
+  }
+
+  @override
+  Future<void> trackStudyMaterialProgress({
+    required String studentId,
+    required String materialId,
+    required String action,
+    int timeSpentMin = 0,
+    String? authToken,
+  }) async {
+    await _dio.post<Map<String, dynamic>>(
+      '/api/study-materials/progress',
+      data: <String, dynamic>{
+        'student_id': studentId,
+        'material_id': materialId,
+        'action': action,
+        'time_spent_min': timeSpentMin,
+      },
+      options: _buildOptions(authToken: authToken),
+    );
+  }
+
+  @override
+  Future<MaterialPracticeGrade> submitStudyMaterialPractice({
+    required String setId,
+    required Map<String, String> answers,
+    String? authToken,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/study-materials/practice/$setId/submit',
+      data: <String, dynamic>{'answers': answers},
+      options: _buildOptions(authToken: authToken),
+    );
+    final data = response.data;
+    if (data == null) {
+      throw const FormatException('Empty practice grade payload from server.');
+    }
+    return MaterialPracticeGrade.fromJson(Map<String, dynamic>.from(data));
+  }
+
+  @override
+  Future<List<DueRevisionItem>> getDueRevisions(
+    String studentId, {
+    String? authToken,
+  }) async {
+    final response = await _dio.get<dynamic>(
+      '/api/student/revision/due',
+      queryParameters: <String, dynamic>{'student_id': studentId},
+      options: _buildOptions(authToken: authToken),
+    );
+    final data = response.data;
+    final list = data is List
+        ? data
+        : (data is Map && data['items'] is List ? data['items'] as List : const []);
+    return list
+        .whereType<Map>()
+        .map((e) => DueRevisionItem.fromJson(Map<String, dynamic>.from(e)))
+        .toList(growable: false);
+  }
+
+  @override
+  Future<void> markRevisionComplete({
+    required String studentId,
+    required String topicId,
+    String? authToken,
+  }) async {
+    await _dio.post<dynamic>(
+      '/api/student/revision/mark-complete/$topicId',
+      queryParameters: <String, dynamic>{'student_id': studentId},
+      options: _buildOptions(authToken: authToken),
+    );
   }
 }

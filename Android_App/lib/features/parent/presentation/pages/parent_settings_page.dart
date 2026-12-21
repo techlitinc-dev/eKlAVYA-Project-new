@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:go_router/go_router.dart';
+import '../../../../core/config/app_config.dart';
 import '../../../../core/design_system/components/glass_button.dart';
 import '../../../../core/design_system/components/glass_card.dart';
 import '../../../../core/design_system/components/glass_dialog.dart';
@@ -119,6 +121,7 @@ class ParentSettingsUiState {
 /// Controller managing ParentSettings state, profile restoration, and notification toggles.
 class ParentSettingsController extends StateNotifier<ParentSettingsUiState> {
   ParentSettingsController({
+    this.role = Role.parent,
     required SessionRepository sessionRepo,
     required ParentRepository parentRepo,
     required OnboardingRepository onboardingRepo,
@@ -131,6 +134,7 @@ class ParentSettingsController extends StateNotifier<ParentSettingsUiState> {
     loadSettings();
   }
 
+  final Role role;
   final SessionRepository _sessionRepo;
   final ParentRepository _parentRepo;
   final OnboardingRepository _onboardingRepo;
@@ -139,17 +143,45 @@ class ParentSettingsController extends StateNotifier<ParentSettingsUiState> {
   Future<void> loadSettings() async {
     state = state.copyWith(loading: true, error: () => null, settingsError: () => null);
 
-    final session = _sessionManager.currentSession;
-    final parentId = session?.actorId;
+    final scopedSession = await _sessionManager.getSession(role);
+    final session = scopedSession ??
+        (_sessionManager.currentSession?.role == role
+            ? _sessionManager.currentSession
+            : null);
+    final actorId = session?.actorId;
 
-    if (parentId == null || parentId.isEmpty) {
+    if (actorId == null || actorId.isEmpty) {
       state = state.copyWith(
         loading: false,
-        error: () => 'Parent session not found. Please log in again.',
+        error: () => role == Role.child
+            ? 'Student session not found. Please log in again.'
+            : 'Parent session not found. Please log in again.',
       );
       return;
     }
 
+    if (role == Role.child) {
+      String? displayName = session?.displayName;
+      String? email = session?.email;
+
+      final profileResult = await _sessionRepo.restoreProfile(Role.child);
+      if (profileResult is ApiSuccess<dynamic> &&
+          profileResult.data is ChildProfileResponse) {
+        final c = profileResult.data as ChildProfileResponse;
+        displayName = c.name ?? displayName;
+        email = c.username ?? email;
+      }
+
+      state = state.copyWith(
+        loading: false,
+        childId: () => actorId,
+        displayName: () => displayName,
+        email: () => email,
+      );
+      return;
+    }
+
+    final parentId = actorId;
     state = state.copyWith(parentId: () => parentId);
 
     // Fetch parent profile via /api/auth/me
@@ -282,7 +314,7 @@ class ParentSettingsController extends StateNotifier<ParentSettingsUiState> {
 
   Future<void> logout() async {
     state = state.copyWith(isLoggingOut: true);
-    await _sessionRepo.logout(Role.parent);
+    await _sessionRepo.logout(role);
     state = state.copyWith(isLoggingOut: false);
   }
 }
@@ -295,6 +327,7 @@ final parentSettingsControllerProvider =
   final sessionManager = ref.watch(sessionManagerProvider);
 
   return ParentSettingsController(
+    role: Role.parent,
     sessionRepo: sessionRepo,
     parentRepo: parentRepo,
     onboardingRepo: onboardingRepo,
@@ -302,17 +335,43 @@ final parentSettingsControllerProvider =
   );
 });
 
-/// Parent Settings Page specified in Phase 05 text.md §7.9.
+final childSettingsControllerProvider = StateNotifierProvider.autoDispose<
+    ParentSettingsController, ParentSettingsUiState>((ref) {
+  final sessionRepo = ref.watch(sessionRepositoryProvider);
+  final parentRepo = ref.watch(parentRepositoryProvider);
+  final onboardingRepo = ref.watch(onboardingRepositoryProvider);
+  final sessionManager = ref.watch(sessionManagerProvider);
+
+  return ParentSettingsController(
+    role: Role.child,
+    sessionRepo: sessionRepo,
+    parentRepo: parentRepo,
+    onboardingRepo: onboardingRepo,
+    sessionManager: sessionManager,
+  );
+});
+
+/// Shared settings page for `/parent/settings` ([Role.parent]) and
+/// `/child/settings` ([Role.child]) per Phase 05 Task 5.6.
 class ParentSettingsPage extends ConsumerWidget {
-  const ParentSettingsPage({super.key});
+  const ParentSettingsPage({
+    super.key,
+    this.role = Role.parent,
+  });
+
+  final Role role;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(parentSettingsControllerProvider);
-    final controller = ref.read(parentSettingsControllerProvider.notifier);
+    final provider = role == Role.child
+        ? childSettingsControllerProvider
+        : parentSettingsControllerProvider;
+    final state = ref.watch(provider);
+    final controller = ref.read(provider.notifier);
+    final appConfig = ref.watch(appConfigProvider);
 
     // Listen for toggle errors to show toast
-    ref.listen<ParentSettingsUiState>(parentSettingsControllerProvider, (prev, next) {
+    ref.listen<ParentSettingsUiState>(provider, (prev, next) {
       if (next.settingsError != null && next.settingsError != prev?.settingsError) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -325,7 +384,7 @@ class ParentSettingsPage extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Parent Settings'),
+        title: Text(role == Role.child ? 'Student Settings' : 'Parent Settings'),
         backgroundColor: Colors.transparent,
         elevation: 0,
         actions: [
@@ -359,28 +418,35 @@ class ParentSettingsPage extends ConsumerWidget {
                     children: [
                       // Profile Card
                       _ProfileCard(
+                        role: role,
                         displayName: state.displayName,
                         email: state.email,
                         phone: state.phone,
                       ),
                       const SizedBox(height: DesignTokens.spacing20),
 
-                      // Notification Preferences
-                      _NotificationPreferencesCard(
-                        state: state,
-                        onToggle: controller.toggleSetting,
-                      ),
-                      const SizedBox(height: DesignTokens.spacing20),
+                      if (role == Role.parent) ...[
+                        // Notification Preferences
+                        _NotificationPreferencesCard(
+                          state: state,
+                          onToggle: controller.toggleSetting,
+                        ),
+                        const SizedBox(height: DesignTokens.spacing20),
 
-                      // Navigation Actions
-                      _QuickActionsCard(
-                        childId: state.childId,
-                      ),
-                      const SizedBox(height: DesignTokens.spacing24),
+                        // Navigation Actions
+                        _QuickActionsCard(
+                          childId: state.childId,
+                        ),
+                        const SizedBox(height: DesignTokens.spacing20),
+                      ] else ...[
+                        const _StudentDeviceSwitchingCard(),
+                        const SizedBox(height: DesignTokens.spacing20),
+                      ],
 
-                      // Logout Button
+                      // Sign Out Button
                       GlassButton(
-                        label: 'Log Out',
+                        key: const Key('settings_sign_out_button'),
+                        label: 'Sign Out',
                         kind: GlassButtonKind.danger,
                         icon: Icons.logout_rounded,
                         isLoading: state.isLoggingOut,
@@ -389,6 +455,9 @@ class ParentSettingsPage extends ConsumerWidget {
                             ? null
                             : () => _confirmLogout(context, controller),
                       ),
+                      const SizedBox(height: DesignTokens.spacing16),
+
+                      _EnvironmentFooterCard(appConfig: appConfig),
                       const SizedBox(height: DesignTokens.spacing24),
                     ],
                   ),
@@ -402,21 +471,23 @@ class ParentSettingsPage extends ConsumerWidget {
     BuildContext context,
     ParentSettingsController controller,
   ) async {
+    final targetLabel = role == Role.child ? 'student' : 'parent';
     final confirmed = await showGlassDialog<bool>(
       context: context,
-      title: 'Log Out',
-      content: 'Are you sure you want to log out of your parent account?',
-      confirmLabel: 'Log Out',
+      title: 'Sign Out',
+      content:
+          'Are you sure you want to sign out of your $targetLabel account?',
+      confirmLabel: 'Sign Out',
       isDestructive: true,
       dismissLabel: 'Cancel',
-      onConfirm: () => Navigator.of(context).pop(true),
-      onDismiss: () => Navigator.of(context).pop(false),
     );
 
     if (confirmed == true && context.mounted) {
       await controller.logout();
       if (context.mounted) {
-        context.go(AppRoutes.parentLogin);
+        context.go(
+          role == Role.child ? AppRoutes.loginChild : AppRoutes.parentLogin,
+        );
       }
     }
   }
@@ -424,18 +495,21 @@ class ParentSettingsPage extends ConsumerWidget {
 
 class _ProfileCard extends StatelessWidget {
   const _ProfileCard({
+    required this.role,
     this.displayName,
     this.email,
     this.phone,
   });
 
+  final Role role;
   final String? displayName;
   final String? email;
   final String? phone;
 
   @override
   Widget build(BuildContext context) {
-    final name = displayName ?? 'Parent Account';
+    final isStudent = role == Role.child;
+    final name = displayName ?? (isStudent ? 'Student Account' : 'Parent Account');
 
     return GlassCard(
       child: Row(
@@ -444,7 +518,7 @@ class _ProfileCard extends StatelessWidget {
             radius: 30,
             backgroundColor: EklavyaColors.primary.withAlpha(0x33),
             child: Text(
-              name.isNotEmpty ? name[0].toUpperCase() : 'P',
+              name.isNotEmpty ? name[0].toUpperCase() : (isStudent ? 'S' : 'P'),
               style: const TextStyle(
                 fontSize: 24,
                 fontWeight: FontWeight.bold,
@@ -471,9 +545,9 @@ class _ProfileCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    const StatusPill(
+                    StatusPill(
                       status: EklavyaStatus.info,
-                      label: 'Parent',
+                      label: isStudent ? 'Student' : 'Parent',
                     ),
                   ],
                 ),
@@ -532,18 +606,21 @@ class _NotificationPreferencesCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.notifications_active_outlined, color: EklavyaColors.primary),
+              const Icon(Icons.notifications_active_outlined,
+                  color: EklavyaColors.primary),
               const SizedBox(width: DesignTokens.spacing8),
-              const Text(
-                'Notification Preferences',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
+              const Expanded(
+                child: Text(
+                  'Notification Preferences',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
                 ),
               ),
               if (state.savingSettings) ...[
-                const Spacer(),
+                const SizedBox(width: DesignTokens.spacing8),
                 const SizedBox(
                   width: 14,
                   height: 14,
@@ -741,6 +818,97 @@ class _QuickActionsCard extends StatelessWidget {
             onTap: () {
               context.push(AppRoutes.loginChild);
             },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StudentDeviceSwitchingCard extends StatelessWidget {
+  const _StudentDeviceSwitchingCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.group_outlined, color: EklavyaColors.primary),
+              SizedBox(width: DesignTokens.spacing8),
+              Text(
+                'Device Sessions',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: DesignTokens.spacing8),
+          const Text(
+            'Multiple children on one device use isolated sessions. To switch students, sign out here first and sign in with another student account.',
+            style: TextStyle(fontSize: 12, color: Colors.white70),
+          ),
+          const Divider(color: Colors.white12, height: 24),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.family_restroom_rounded,
+                color: EklavyaColors.primary),
+            title: const Text('Switch to Parent Mode',
+                style: TextStyle(color: Colors.white)),
+            subtitle: const Text(
+              'Open parent login without disturbing your student session',
+              style: TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+            trailing:
+                const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+            onTap: () => context.push(AppRoutes.parentLogin),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EnvironmentFooterCard extends StatelessWidget {
+  const _EnvironmentFooterCard({required this.appConfig});
+
+  final AppConfig appConfig;
+
+  String get _buildMode {
+    if (kReleaseMode || appConfig.isRelease) return 'release';
+    if (kProfileMode) return 'profile';
+    return 'debug';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      key: const Key('settings_env_footer'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'App & Environment',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: DesignTokens.spacing4),
+          const Text(
+            'eKlAVYA Android v1.0.0+1',
+            style: TextStyle(fontSize: 12, color: Colors.white70),
+          ),
+          const SizedBox(height: DesignTokens.spacing4),
+          Text(
+            'Mode: $_buildMode • API: ${appConfig.baseUrl}',
+            style: const TextStyle(fontSize: 12, color: Colors.white54),
           ),
         ],
       ),

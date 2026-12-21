@@ -5,7 +5,7 @@ import {
   Camera,
   CheckCircle2,
   Lock,
-  Sparkles,
+  Cpu,
   Languages,
   Award,
   Activity,
@@ -862,7 +862,7 @@ export const StudentMentor: React.FC = () => {
                   ) : (
                     <>
                       <div className="font-bold text-white flex items-center gap-1.5">
-                        <Sparkles className="w-4 h-4 text-amber-400" />
+                        <Cpu className="w-4 h-4 text-amber-400" />
                         Server-graded score: <span className="text-indigo-300">{quizResult.score_pct}%</span>
                         {' '}({quizResult.correct}/{quizResult.total_questions} correct) — state:{' '}
                         <span className="text-indigo-300">{quizResult.state}</span>

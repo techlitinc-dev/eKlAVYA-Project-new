@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import {
   Calendar,
   History,
-  Sparkles,
+  Cpu,
   ArrowLeft,
   PlusCircle,
   AlertCircle,
@@ -125,7 +125,7 @@ export const ParentScheduleViewerPage: React.FC = () => {
             onClick={() => navigate(`/parent/schedule/generate/${effectiveChildId}`)}
             className="px-6 py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs cursor-pointer transition-all flex items-center gap-2 shadow-lg shadow-sky-500/20"
           >
-            <Sparkles className="w-4 h-4" />
+            <Cpu className="w-4 h-4" />
             Generate Study Plan Now
           </button>
         </div>

@@ -143,6 +143,7 @@ Schedule _$ScheduleFromJson(Map<String, dynamic> json) => Schedule(
           ?.map((e) => TopicPriority.fromJson(e as Map<String, dynamic>))
           .toList() ??
       const [],
+  source: json['source'] as String? ?? json['generation_source'] as String?,
 );
 
 Map<String, dynamic> _$ScheduleToJson(Schedule instance) => <String, dynamic>{
@@ -160,6 +161,7 @@ Map<String, dynamic> _$ScheduleToJson(Schedule instance) => <String, dynamic>{
   'practice_test_days': instance.practiceTestDays,
   'buffer_days': instance.bufferDays,
   'priority_topics': instance.priorityTopics,
+  if (instance.source != null) 'source': instance.source,
 };
 
 ProgressTopicItem _$ProgressTopicItemFromJson(Map<String, dynamic> json) =>
@@ -275,10 +277,16 @@ Map<String, dynamic> _$ProgressSummaryToJson(ProgressSummary instance) =>
     };
 
 RegenerateRequest _$RegenerateRequestFromJson(Map<String, dynamic> json) =>
-    RegenerateRequest(currentDay: _toInt(json['current_day']));
+    RegenerateRequest(
+      currentDay: _toInt(json['current_day']),
+      reason: json['reason'] as String?,
+    );
 
 Map<String, dynamic> _$RegenerateRequestToJson(RegenerateRequest instance) =>
-    <String, dynamic>{'current_day': instance.currentDay};
+    <String, dynamic>{
+      'current_day': instance.currentDay,
+      if (instance.reason != null) 'reason': instance.reason,
+    };
 
 UpdateScheduleRequest _$UpdateScheduleRequestFromJson(
   Map<String, dynamic> json,

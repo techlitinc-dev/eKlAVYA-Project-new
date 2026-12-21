@@ -8,7 +8,7 @@ import {
   AlertCircle,
   TrendingUp,
   TrendingDown,
-  Sparkles,
+  Cpu,
   HelpCircle,
   Award,
 } from 'lucide-react';
@@ -195,7 +195,7 @@ export const SubjectAnalysisCard: React.FC<SubjectAnalysisCardProps> = ({
       {/* AI Subject Insight note if available */}
       {aiInsights && (
         <div className="p-3 rounded-lg bg-[var(--color-primary)]/10 border border-[var(--color-primary)]/25 text-xs text-[var(--color-text-primary)]/90 flex items-start gap-2">
-          <Sparkles className="h-4 w-4 text-[var(--color-primary-variant)] shrink-0 mt-0.5" aria-hidden="true" />
+          <Cpu className="h-4 w-4 text-[var(--color-primary-variant)] shrink-0 mt-0.5" aria-hidden="true" />
           <div>
             <span className="font-semibold text-[var(--color-primary-variant)] block mb-0.5">AI Subject Analysis</span>
             <span>{aiInsights}</span>

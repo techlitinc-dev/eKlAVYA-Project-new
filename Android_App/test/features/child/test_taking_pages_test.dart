@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:eklavya_app/core/network/api_error.dart';
 import 'package:eklavya_app/core/network/api_result.dart';
@@ -136,11 +137,13 @@ Widget createTestWidget({
   required MockTestRepo repo,
   required MockLocalSource local,
   required MockSessionMgr session,
+  required SharedPreferences prefs,
   TestSessionState? initialSessionState,
   String testId = 'test_sample',
 }) {
   return ProviderScope(
     overrides: [
+      sharedPreferencesProvider.overrideWithValue(prefs),
       diagnosticTestRepositoryProvider.overrideWithValue(repo),
       testLocalDataSourceProvider.overrideWithValue(local),
       sessionManagerProvider.overrideWithValue(session),
@@ -169,8 +172,11 @@ void main() {
     late MockTestRepo repo;
     late MockLocalSource local;
     late MockSessionMgr session;
+    late SharedPreferences prefs;
 
-    setUp(() {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      prefs = await SharedPreferences.getInstance();
       repo = MockTestRepo();
       local = MockLocalSource();
       session = MockSessionMgr();
@@ -192,6 +198,7 @@ void main() {
           repo: repo,
           local: local,
           session: session,
+          prefs: prefs,
           testId: 'test_blocked',
         ),
       );
@@ -222,6 +229,7 @@ void main() {
           repo: repo,
           local: local,
           session: session,
+          prefs: prefs,
           testId: 'test_done',
         ),
       );
@@ -250,6 +258,7 @@ void main() {
           repo: repo,
           local: local,
           session: session,
+          prefs: prefs,
           testId: 'test_future',
         ),
       );
@@ -303,6 +312,7 @@ void main() {
           repo: repo,
           local: local,
           session: session,
+          prefs: prefs,
           testId: 'test_eligible',
         ),
       );
@@ -345,14 +355,22 @@ void main() {
     late MockTestRepo repo;
     late MockLocalSource local;
     late MockSessionMgr session;
+    late SharedPreferences prefs;
 
-    setUp(() {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      prefs = await SharedPreferences.getInstance();
       repo = MockTestRepo();
       local = MockLocalSource();
       session = MockSessionMgr();
     });
 
     testWidgets('renders single question PageView, option selection, timer, and question palette', (tester) async {
+      tester.view.physicalSize = const Size(412, 892);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       const testObj = DiagnosticTest(
         testId: 'test_runner_1',
         instructions: 'Test instructions',
@@ -402,6 +420,7 @@ void main() {
           repo: repo,
           local: local,
           session: session,
+          prefs: prefs,
           initialSessionState: runningState,
           testId: 'test_runner_1',
         ),
@@ -415,19 +434,21 @@ void main() {
       expect(find.text('What is the velocity of light?'), findsOneWidget);
       expect(find.text('3x10^8 m/s'), findsOneWidget);
 
-      // Select option A
+      // Select option A & commit via Save & Next OR palette open after selecting
       await tester.tap(find.text('3x10^8 m/s'));
       await tester.pump();
+      await tester.tap(find.text('Save & Next'));
+      await tester.pumpAndSettle();
 
       // Open palette
       await tester.tap(find.byTooltip('Question Palette'));
       await tester.pumpAndSettle();
 
       expect(find.text('Question Palette'), findsOneWidget);
-      expect(find.text('Answered (1)'), findsOneWidget);
+      expect(find.text('Answered 1'), findsOneWidget);
 
-      // Close palette by tapping outside or on Question 2
-      await tester.tap(find.text('2'));
+      // Jump to Question 2
+      await tester.tap(find.byKey(const ValueKey<String>('palette_tile_2')));
       await tester.pumpAndSettle();
 
       // Verify jumped to Question 2 (numerical)
@@ -440,8 +461,11 @@ void main() {
     late MockTestRepo repo;
     late MockLocalSource local;
     late MockSessionMgr session;
+    late SharedPreferences prefs;
 
-    setUp(() {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      prefs = await SharedPreferences.getInstance();
       repo = MockTestRepo();
       local = MockLocalSource();
       session = MockSessionMgr();
@@ -459,6 +483,7 @@ void main() {
           repo: repo,
           local: local,
           session: session,
+          prefs: prefs,
           initialSessionState: state,
           testId: 'test_submitting',
         ),
@@ -483,6 +508,7 @@ void main() {
           repo: repo,
           local: local,
           session: session,
+          prefs: prefs,
           initialSessionState: state,
           testId: 'test_fail',
         ),
@@ -529,6 +555,7 @@ void main() {
           repo: repo,
           local: local,
           session: session,
+          prefs: prefs,
           initialSessionState: state,
           testId: 'test_123',
         ),

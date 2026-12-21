@@ -4,6 +4,7 @@ import 'package:eklavya_app/core/network/api_result.dart';
 import 'package:eklavya_app/features/analytics/data/dto/analytics_dtos.dart';
 import 'package:eklavya_app/features/analytics/domain/repositories/analytics_repository.dart';
 import 'package:eklavya_app/features/schedule/data/dto/schedule_dtos.dart';
+import 'package:eklavya_app/features/schedule/domain/models/schedule_models.dart';
 import 'package:eklavya_app/features/schedule/domain/repositories/schedule_repository.dart';
 import 'package:eklavya_app/features/schedule/presentation/controllers/schedule_generate_controller.dart';
 
@@ -63,7 +64,11 @@ class FakeParentScheduleRepository implements ParentScheduleRepository {
   }
 
   @override
-  Future<ApiResult<Schedule>> regenerateSchedule(String scheduleId, int currentDay) async {
+  Future<ApiResult<Schedule>> regenerateSchedule(
+    String scheduleId,
+    int currentDay, {
+    String? reason,
+  }) async {
     throw UnimplementedError();
   }
 
@@ -90,6 +95,29 @@ class FakeParentScheduleRepository implements ParentScheduleRepository {
   @override
   Future<ApiResult<List<TodayTopicItem>>> getTodayEnrichment(String scheduleId) async {
     throw UnimplementedError();
+  }
+
+  @override
+  Future<ApiResult<ScheduleGenerationStatus>> getGenerationStatus(
+    String scheduleOrJobId,
+  ) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<ApiResult<TopicMaterialBundle>> resolveStudyMaterials({
+    required String examType,
+    required String subject,
+    required String topic,
+    List<String> subtopics = const [],
+    String? studentId,
+  }) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<ApiResult<List<DueRevisionItem>>> getDueRevisions(String studentId) async {
+    return const ApiSuccess<List<DueRevisionItem>>(<DueRevisionItem>[]);
   }
 
   @override

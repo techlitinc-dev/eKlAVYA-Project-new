@@ -22,7 +22,10 @@ import hashlib
 import json
 import logging
 import os
+import tempfile
+import threading
 import uuid
+import weakref
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -38,6 +41,7 @@ from models.marks_sathee_models import (
     DailyDoseSubmitRequest,
     ErrorNotebookEntry,
     ErrorNotebookListResponse,
+    FlashCardCreateCMS,
     FlashCardDeckResponse,
     FlashCardItem,
     FlashCardMasteryRequest,
@@ -46,7 +50,9 @@ from models.marks_sathee_models import (
     MonthlyHeatmapResponse,
     NotebookItem,
     UpdateNotebookRequest,
+    flashcard_to_cms_dict,
 )
+from models.question_models import normalize_cms_subject, slugify_cms_segment
 from services.cpyqb_ctg_service import (
     _STATE as _CPYQB_STATE,
     _persist_user_attempt,
@@ -62,7 +68,18 @@ SYLLABUS_GLOB = os.path.join(
     "syllabus",
     "*.json",
 )
+FLASHCARDS_FILE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "data",
+    "flashcards.json",
+)
+_FLASHCARDS_LOCK = threading.RLock()
+_LIVE_ECOSYSTEM_INSTANCES: "weakref.WeakSet[MarksEcosystemService]" = weakref.WeakSet()
 
+# VOLATILE: Process-global in-memory store (GAP-008, GAP-054 / SA-TEL-02).
+# Writes mirror to Firestore when initialized, but _seed_defaults() injects a demo assignment
+# (as_demo_6x9a21) and assignments are NOT bulk-hydrated on boot. Telemetry readers MUST query
+# Firestore `assignments` directly and MUST NOT fabricate demo counts on read failure (H-5).
 _ECOSYSTEM_STATE: Dict[str, Any] = {
     "rfc_mastery": {},        # {student_id: {card_id: "mastered" | "needs_revision"}}
     "notebooks": {},          # {student_id: {notebook_id: dict}}
@@ -234,44 +251,86 @@ CURATED_FLASHCARDS: List[Dict[str, Any]] = [
 ]
 
 
-def _remote_flashcard_overrides() -> Dict[str, Optional[Dict[str, Any]]]:
-    """GAP-027: durable curated-flashcard overrides.
+def _default_flashcard_store() -> Dict[str, Any]:
+    return {
+        "curated_cards": [
+            {
+                **dict(c),
+                "deck": "curated",
+                "subject": normalize_cms_subject(c["subjectId"])[0],
+                "chapter": c["chapterName"],
+                "is_seeded": True,
+                "created_by": "system_seed",
+            }
+            for c in CURATED_FLASHCARDS
+        ],
+        "deleted_seeded_ids": [],
+    }
 
-    Returns {cardId: card-dict} for active remote cards and {cardId: None}
-    for remotely deleted ones. Firestore absence yields {} (pure curated
-    defaults), so reads stay side-effect free.
-    """
+
+def _read_flashcard_store(path: Optional[str] = None) -> Dict[str, Any]:
+    target = path or FLASHCARDS_FILE
+    with _FLASHCARDS_LOCK:
+        if os.path.exists(target):
+            try:
+                with open(target, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    return {
+                        "curated_cards": list(data.get("curated_cards") or []),
+                        "deleted_seeded_ids": list(data.get("deleted_seeded_ids") or []),
+                    }
+            except Exception as exc:
+                logger.warning(f"Failed reading flashcard store {target}: {exc}")
+        return _default_flashcard_store()
+
+
+def _write_flashcard_store(payload: Dict[str, Any], path: Optional[str] = None) -> None:
+    target = os.path.abspath(path or FLASHCARDS_FILE)
+    parent_dir = os.path.dirname(target)
+    os.makedirs(parent_dir, exist_ok=True)
+    tmp_fd, tmp_name = tempfile.mkstemp(
+        dir=parent_dir,
+        prefix=".flashcards_",
+        suffix=".tmp",
+    )
     try:
-        from utils.firebase_config import get_firestore_client
-        db = get_firestore_client()
-        overrides: Dict[str, Optional[Dict[str, Any]]] = {}
-        for doc in db.collection("curated_flashcards").stream():
-            data = doc.to_dict() or {}
-            cid = data.get("cardId") or doc.id
-            if data.get("deleted"):
-                overrides[cid] = None
-            else:
-                overrides[cid] = data
-        return overrides
-    except Exception as e:
-        logger.warning(f"Flashcard override load failed: {e}")
-        return {}
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as tmp_fp:
+            json.dump(payload, tmp_fp, indent=2, ensure_ascii=False)
+            tmp_fp.write("\n")
+            tmp_fp.flush()
+            os.fsync(tmp_fp.fileno())
+        os.replace(tmp_name, target)
+    except Exception:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+        raise
 
 
-def load_all_flashcards(syllabus_glob: str = SYLLABUS_GLOB) -> List[Dict[str, Any]]:
-    """Build flashcard library combining curated cards and syllabus formulas.
+def load_all_flashcards(
+    syllabus_glob: str = SYLLABUS_GLOB,
+    flashcards_file: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Build flashcard library from durable `Backend/data/flashcards.json` and syllabus formulas."""
+    with _FLASHCARDS_LOCK:
+        store = _read_flashcard_store(flashcards_file)
+        deleted_ids = {str(cid) for cid in store.get("deleted_seeded_ids", [])}
+        curated_cards = [dict(c) for c in store.get("curated_cards", [])]
+        CURATED_FLASHCARDS[:] = curated_cards
 
-    GAP-027: durable admin overrides (create/delete) from the
-    `curated_flashcards` collection are applied on top — admin CMS changes
-    survive restarts and are visible to students.
-    """
-    cards_by_id: Dict[str, Dict[str, Any]] = {c["cardId"]: dict(c) for c in CURATED_FLASHCARDS}
-
-    for cid, override in _remote_flashcard_overrides().items():
-        if override is None:
-            cards_by_id.pop(cid, None)
-        else:
-            cards_by_id[cid] = dict(override)
+    cards_by_id: Dict[str, Dict[str, Any]] = {}
+    for c in curated_cards:
+        cid = str(c.get("cardId") or c.get("card_id") or "")
+        if not cid or cid in deleted_ids:
+            continue
+        card_copy = dict(c)
+        card_copy.setdefault("cardId", cid)
+        card_copy.setdefault("deck", "curated")
+        card_copy.setdefault("is_seeded", cid in {"gauss_law", "rolling_incline", "first_order_kinetics", "kings_property"})
+        cards_by_id[cid] = card_copy
 
     for path in sorted(glob.glob(syllabus_glob)):
         try:
@@ -280,7 +339,8 @@ def load_all_flashcards(syllabus_glob: str = SYLLABUS_GLOB) -> List[Dict[str, An
         except Exception:
             continue
 
-        subj = (data.get("subject") or "Physics").lower()
+        subj_label = data.get("subject") or "Physics"
+        subj = str(subj_label).lower()
         for ch in data.get("chapters", []):
             ch_name = ch.get("chapter_name", "General")
             ch_slug = ch_name.lower().replace(" ", "_")
@@ -293,7 +353,7 @@ def load_all_flashcards(syllabus_glob: str = SYLLABUS_GLOB) -> List[Dict[str, An
                         continue
                     sub_name = sub.get("subtopic_name", top_name)
                     cid = "rfc_" + hashlib.md5(f"{subj}|{ch_slug}|{sub_name}".encode()).hexdigest()[:8]
-                    if cid in cards_by_id:
+                    if cid in deleted_ids or cid in cards_by_id:
                         continue
                     formula_html = (
                         "<p>" + "<br/>".join(f"$${fm}$$" for fm in formulas) + "</p>"
@@ -302,14 +362,18 @@ def load_all_flashcards(syllabus_glob: str = SYLLABUS_GLOB) -> List[Dict[str, An
                     )
                     cards_by_id[cid] = {
                         "cardId": cid,
+                        "deck": "syllabus",
                         "subjectId": subj,
+                        "subject": str(subj_label),
                         "chapterId": ch_slug,
                         "chapterName": ch_name,
+                        "chapter": ch_name,
                         "topicName": top_name,
                         "title": sub_name,
                         "frontText": f"Review key formulas and concepts for {sub_name} ({ch_name}).",
                         "backFormulaHtml": formula_html,
                         "keyTakeaways": concepts[:4] if concepts else [sub.get("content", "")[:120]],
+                        "is_seeded": True,
                     }
 
     return list(cards_by_id.values())
@@ -335,15 +399,211 @@ class MarksEcosystemService:
     """Service managing RFC, Smart Notebooks, Error Notebook, Assignments, Heatmaps & Leagues."""
 
     def __init__(self):
+        self._flashcards_path: Optional[str] = None
+        _LIVE_ECOSYSTEM_INSTANCES.add(self)
         self.reload_dataset()
         self._seed_defaults()
 
+    def reload_cards(self) -> None:
+        with _FLASHCARDS_LOCK:
+            self.cards = load_all_flashcards(flashcards_file=self._flashcards_path)
+            self.cards_by_id = {c["cardId"]: c for c in self.cards}
+
     def reload_dataset(self) -> None:
-        self.cards = load_all_flashcards()
-        self.cards_by_id = {c["cardId"]: c for c in self.cards}
+        self.reload_cards()
         self.pyq_data = load_pyq_dataset()
         self.questions = self.pyq_data.get("pyq_questions", [])
         self.questions_by_id = {q["id"]: q for q in self.questions}
+
+    def _reload_all_live_card_caches(self) -> None:
+        self.reload_cards()
+        for inst in list(_LIVE_ECOSYSTEM_INSTANCES):
+            if inst is not self:
+                inst.reload_cards()
+
+    def _aggregate_flashcard_mastery_stats(self) -> Dict[str, Dict[str, int]]:
+        """Compute per-card mastery stats summary across durable Firestore + live memory."""
+        per_card_students: Dict[str, Dict[str, str]] = {}
+        db = _notebook_firestore_db()
+        if db is not None:
+            try:
+                for doc in db.collection("rfc_mastery").stream():
+                    data = doc.to_dict() or {}
+                    cid = data.get("card_id")
+                    sid = data.get("student_id")
+                    lvl = str(data.get("mastery_level") or "unseen").lower()
+                    if cid and sid:
+                        per_card_students.setdefault(str(cid), {})[str(sid)] = lvl
+            except Exception as exc:
+                logger.debug(f"rfc_mastery summary read skipped: {exc}")
+
+        for sid, mmap in _ECOSYSTEM_STATE.get("rfc_mastery", {}).items():
+            for cid, lvl in mmap.items():
+                per_card_students.setdefault(str(cid), {})[str(sid)] = str(lvl).lower()
+
+        stats: Dict[str, Dict[str, int]] = {}
+        for cid, student_levels in per_card_students.items():
+            mastered = sum(1 for v in student_levels.values() if v == "mastered")
+            needs_rev = sum(1 for v in student_levels.values() if v == "needs_revision")
+            unseen = sum(1 for v in student_levels.values() if v not in ("mastered", "needs_revision"))
+            stats[cid] = {
+                "mastered": mastered,
+                "needs_revision": needs_rev,
+                "unseen": unseen,
+                "total_tracked": len(student_levels),
+            }
+        return stats
+
+    def cms_list_flashcards(
+        self,
+        *,
+        subject: Optional[str] = None,
+        chapter: Optional[str] = None,
+        deck: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Dict[str, Any]:
+        """List curated + syllabus flashcards with filters, pagination, and mastery stats."""
+        with _FLASHCARDS_LOCK:
+            cards = list(self.cards)
+
+        norm_subj_id: Optional[str] = None
+        if subject and subject.strip().lower() != "all":
+            try:
+                norm_subj_id = normalize_cms_subject(subject)[1]
+            except ValueError:
+                norm_subj_id = subject.strip().lower()
+
+        chapter_needle = (chapter or "").strip().lower()
+        deck_needle = (deck or "").strip().lower()
+        mastery_by_card = self._aggregate_flashcard_mastery_stats()
+
+        filtered: List[Dict[str, Any]] = []
+        for raw in cards:
+            cid = str(raw.get("cardId") or raw.get("card_id") or "")
+            if norm_subj_id and str(raw.get("subjectId") or "").lower() != norm_subj_id:
+                continue
+            if chapter_needle and chapter_needle != "all":
+                ch_id = str(raw.get("chapterId") or "").lower()
+                ch_name = str(raw.get("chapterName") or raw.get("chapter") or "").lower()
+                if chapter_needle != ch_id and chapter_needle not in ch_name and chapter_needle not in ch_id:
+                    continue
+            if deck_needle and deck_needle != "all":
+                c_deck = str(raw.get("deck") or ("syllabus" if raw.get("is_seeded") and cid.startswith("rfc_") else "curated")).lower()
+                if c_deck != deck_needle:
+                    continue
+            filtered.append(flashcard_to_cms_dict(raw, mastery_stats=mastery_by_card.get(cid)))
+
+        total = len(filtered)
+        page_items = filtered[offset : offset + limit]
+        return {
+            "status": True,
+            "totalCount": total,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "items": page_items,
+            "cards": page_items,
+        }
+
+    def cms_create_flashcard(
+        self,
+        payload: Any,
+        *,
+        created_by: str = "superadmin",
+    ) -> Dict[str, Any]:
+        """Validate, atomically persist to Backend/data/flashcards.json, and hot-reload RFC caches."""
+        model = (
+            payload
+            if isinstance(payload, FlashCardCreateCMS)
+            else FlashCardCreateCMS.model_validate(payload)
+        )
+        subj_label, subj_id = normalize_cms_subject(model.subject)
+        ch_id = slugify_cms_segment(model.chapter, "general")
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        with _FLASHCARDS_LOCK:
+            self.reload_cards()
+            cid = model.card_id.strip() if model.card_id and model.card_id.strip() else f"fc_{uuid.uuid4().hex[:8]}"
+            if cid in self.cards_by_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Flashcard id already exists: {cid}",
+                )
+
+            store = _read_flashcard_store(self._flashcards_path)
+            card_row: Dict[str, Any] = {
+                "cardId": cid,
+                "deck": model.deck,
+                "subjectId": subj_id,
+                "subject": subj_label,
+                "chapterId": ch_id,
+                "chapterName": model.chapter,
+                "chapter": model.chapter,
+                "topicName": model.topic_name,
+                "title": (model.title or "").strip() or model.front_text[:80],
+                "frontText": model.front_text,
+                "backFormulaHtml": model.back_formula_html,
+                "keyTakeaways": list(model.key_takeaways),
+                "is_seeded": False,
+                "created_at": now_iso,
+                "created_by": created_by,
+            }
+            store["curated_cards"].insert(0, card_row)
+            store["deleted_seeded_ids"] = [
+                x for x in store.get("deleted_seeded_ids", []) if x != cid
+            ]
+            _write_flashcard_store(store, self._flashcards_path)
+            self._reload_all_live_card_caches()
+            return flashcard_to_cms_dict(card_row)
+
+    def cms_delete_flashcard(
+        self,
+        card_id: str,
+        *,
+        force: bool = False,
+        reason: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Delete a flashcard durably (404 missing, 409 SEEDED_CARD if seeded without force+reason)."""
+        with _FLASHCARDS_LOCK:
+            self.reload_cards()
+            existing = self.cards_by_id.get(card_id)
+            if existing is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Flashcard not found: {card_id}",
+                )
+
+            is_seeded = bool(existing.get("is_seeded", False))
+            if is_seeded and not force:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": "SEEDED_CARD",
+                        "message": f"Flashcard '{card_id}' is seeded; pass force=true with reason to delete.",
+                    },
+                )
+            if is_seeded and force and not (reason and reason.strip()):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="A reason is required when force-deleting a seeded flashcard.",
+                )
+
+            before_cms = flashcard_to_cms_dict(existing)
+            store = _read_flashcard_store(self._flashcards_path)
+            store["curated_cards"] = [
+                c
+                for c in store.get("curated_cards", [])
+                if (c.get("cardId") or c.get("card_id")) != card_id
+            ]
+            if is_seeded:
+                deleted = set(store.get("deleted_seeded_ids", []))
+                deleted.add(card_id)
+                store["deleted_seeded_ids"] = sorted(deleted)
+
+            _write_flashcard_store(store, self._flashcards_path)
+            self._reload_all_live_card_caches()
+            return before_cms
 
     def _seed_defaults(self) -> None:
         """Seed realistic initial activity, notebooks, errors, and assignment 6X9A21 if empty."""
@@ -917,16 +1177,37 @@ class MarksEcosystemService:
     def create_assignment(
         self, creator_id: str, request: CreateAssignmentRequest
     ) -> CreateAssignmentResponse:
-        valid_qids = [
-            qid for qid in request.questionIds
-            if qid in self.questions_by_id
-            and self.questions_by_id[qid].get("published") is not False
-        ]
-        if not valid_qids:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="None of the provided questionIds exist in the PYQ repository",
-            )
+        if request.questionIds:
+            valid_qids = [
+                qid for qid in request.questionIds
+                if qid in self.questions_by_id
+                and self.questions_by_id[qid].get("published") is not False
+            ]
+            if not valid_qids:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="None of the provided questionIds exist in the PYQ repository",
+                )
+        else:
+            target_sub = str(request.subjectId or "physics").strip().lower()
+            matching = [
+                q["id"]
+                for q in self.questions
+                if q.get("published") is not False
+                and str(q.get("subjectId") or q.get("subject") or "").strip().lower() == target_sub
+            ]
+            if not matching:
+                matching = [
+                    q["id"]
+                    for q in self.questions
+                    if q.get("published") is not False
+                ]
+            valid_qids = matching[: int(getattr(request, "questionCount", 4) or 4)]
+            if not valid_qids:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="No published questions available to build this assignment",
+                )
 
         assignment_id = f"as_{uuid.uuid4().hex[:8]}"
         join_code = uuid.uuid4().hex[:6].upper()

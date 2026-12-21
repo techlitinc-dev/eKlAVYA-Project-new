@@ -6,6 +6,12 @@ import '../../data/datasources/image_picker_gateway.dart';
 import '../../data/repositories/ai_hub_repository_impl.dart';
 import '../../domain/repositories/ai_hub_repository.dart';
 import '../controllers/ai_hub_controller.dart';
+import '../controllers/doubt_solver_controller.dart';
+
+/// Provider for [AppSettingsLauncher] (`Task 9.5` camera permission denied).
+final appSettingsLauncherProvider = Provider<AppSettingsLauncher>((ref) {
+  return MethodChannelAppSettingsLauncher();
+});
 
 /// Provider for [ImagePickerGateway].
 final imagePickerGatewayProvider = Provider<ImagePickerGateway>((ref) {
@@ -24,10 +30,23 @@ final aiHubRepositoryProvider = Provider<AiHubRepository>((ref) {
   return AiHubRepositoryImpl(remoteDataSource: remote);
 });
 
+/// Provider for the stage-aware SSE [DoubtSolverController] (`Task 9.4`).
+final doubtSolverControllerProvider =
+    StateNotifierProvider.autoDispose<DoubtSolverController, DoubtSolverState>(
+        (ref) {
+  final remote = ref.watch(aiHubRemoteDataSourceProvider);
+  return DoubtSolverController(remoteDataSource: remote);
+});
+
 /// Provider for the Phase 14 AI Hub controller.
 final aiHubControllerProvider =
     StateNotifierProvider.autoDispose<AiHubController, AiHubState>((ref) {
   final repository = ref.watch(aiHubRepositoryProvider);
   final imagePicker = ref.watch(imagePickerGatewayProvider);
-  return AiHubController(repository: repository, imagePicker: imagePicker);
+  final settingsLauncher = ref.watch(appSettingsLauncherProvider);
+  return AiHubController(
+    repository: repository,
+    imagePicker: imagePicker,
+    settingsLauncher: settingsLauncher,
+  );
 });

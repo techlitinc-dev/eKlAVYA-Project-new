@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Calendar,
-  Sparkles,
+  Cpu,
   ArrowLeft,
   CheckCircle2,
   AlertCircle,

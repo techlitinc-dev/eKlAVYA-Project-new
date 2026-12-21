@@ -219,3 +219,28 @@ class TestVerificationSecurity:
         data = docs[-1].to_dict()
         assert "otp" not in data
         assert data.get("code_hash")
+
+
+def test_child_profile_request_accepts_valid_long_email_and_rejects_bad_email():
+    from pydantic import ValidationError
+    from models.child_models import ChildProfileRequest
+
+    req = ChildProfileRequest(
+        name="Aarav Sharma",
+        age=17,
+        grade=12,
+        current_level="intermediate",
+        username="Aarav.Sharma+jee2026@school-portal.edu.in",
+        password="StrongPassword1!",
+    )
+    assert req.username == "aarav.sharma+jee2026@school-portal.edu.in"
+
+    with pytest.raises(ValidationError):
+        ChildProfileRequest(
+            name="Aarav Sharma",
+            age=17,
+            grade=12,
+            current_level="intermediate",
+            username="bad@email",
+            password="StrongPassword1!",
+        )

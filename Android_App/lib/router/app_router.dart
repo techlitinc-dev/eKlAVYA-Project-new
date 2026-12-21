@@ -1,15 +1,30 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../core/design_system/components/app_shell.dart';
+import '../core/design_system/components/glass_card.dart';
 import '../core/design_system/design_system_catalog_page.dart';
+import '../core/design_system/tokens/colors.dart';
+import '../core/design_system/tokens/spacing.dart';
+import '../core/design_system/tokens/typography.dart';
+import '../core/session/session.dart';
+import '../core/session/session_events.dart';
+import '../core/session/session_manager.dart';
 import '../core/session/session_providers.dart';
+import '../core/session/session_scope.dart';
 import '../features/analytics/presentation/pages/ai_processing_status_page.dart';
 import '../features/analytics/presentation/pages/child_results_page.dart';
 import '../features/auth/presentation/pages/child_login_page.dart';
-import '../features/child/presentation/pages/child_dashboard_page.dart';
+import '../features/child/presentation/pages/child_create_page.dart';
 import '../features/child/presentation/pages/child_profile_create_page.dart';
+import '../features/dashboard/presentation/pages/child_dashboard_page.dart'
+    as dashboard_feature;
+import '../features/child/presentation/pages/child_profile_page.dart';
 import '../features/child/presentation/pages/child_profile_view_page.dart';
+import '../features/child/presentation/pages/children_list_page.dart';
+import '../features/child/presentation/pages/link_child_page.dart';
 import '../features/child/presentation/pages/child_submission_status_page.dart';
 import '../features/child/presentation/pages/child_test_instructions_page.dart';
 import '../features/child/presentation/pages/child_shell_page.dart';
@@ -94,7 +109,7 @@ class PlaceholderPage extends StatelessWidget {
   }
 }
 
-/// Pure child-route guard decision (Phase 18 / task.md 18.5).
+/// Pure child-route guard decision preserved for Phase 18 unit tests.
 ///
 /// - Unauthenticated access to any `/child/*` route → child login.
 /// - Authenticated child visiting the login page → child dashboard.
@@ -110,59 +125,294 @@ String? resolveChildRedirect({
   return null;
 }
 
+bool _isSafeDeepLinkForRole(String rawTarget, Role role) {
+  final parsed = Uri.tryParse(rawTarget);
+  if (parsed == null || parsed.hasScheme || parsed.host.isNotEmpty) {
+    return false;
+  }
+  final path = parsed.path;
+  if (!path.startsWith('/')) {
+    return false;
+  }
+  final requiredRole = AppRoutes.routeRoleForPath(path);
+  return switch (role) {
+    Role.parent =>
+      requiredRole == RouteRole.parent ||
+          requiredRole == RouteRole.anyAuthenticated,
+    Role.child =>
+      requiredRole == RouteRole.student ||
+          requiredRole == RouteRole.anyAuthenticated,
+  };
+}
+
+/// Resolves whether `/schedule/day/*` renders in read-only parent viewer mode
+/// (`true`) or child completion mode (`false`) (`GAP-033`).
+bool resolveDayDetailIsParent({
+  bool? explicitIsParent,
+  required Session? session,
+  required Role? activeRole,
+}) {
+  if (explicitIsParent != null) return explicitIsParent;
+  return activeRole == Role.parent && session != null && !session.isStudent;
+}
+
+/// Pure, matrix-testable strict role-guard decision (Task 3.4 / GAP-033).
+///
+/// Enforces:
+/// - Parent routes require `activeRole == Role.parent` AND a valid non-expired
+///   parent session (`!session.isStudent`).
+/// - Student routes require `activeRole == Role.child` AND a valid non-expired
+///   student session (`session.isStudent`).
+/// - Cross-role navigation is strictly blocked and redirected to the target
+///   role's login screen with a notice query parameter.
+/// - Unauthenticated protected navigation preserves `from` for post-login return.
+/// - Public login/welcome routes redirect already-authenticated users to their
+///   role dashboard (or validated `from` deep link).
+String? resolveAppRedirect({
+  required Uri uri,
+  required Session? session,
+  required Role? activeRole,
+  Role? lastExpiredRole,
+  int? nowEpochMs,
+}) {
+  final path = uri.path.isEmpty ? '/' : uri.path;
+  final targetLocation = uri.toString();
+
+  final hasValidParent = session != null &&
+      activeRole == Role.parent &&
+      !session.isStudent &&
+      !session.isExpired(nowEpochMs);
+  final hasValidStudent = session != null &&
+      activeRole == Role.child &&
+      session.isStudent &&
+      !session.isExpired(nowEpochMs);
+  final hasAnyValidSession = hasValidParent || hasValidStudent;
+
+  final requiredRole = AppRoutes.routeRoleForPath(path);
+
+  switch (requiredRole) {
+    case RouteRole.parent:
+      if (hasValidParent) return null;
+      if (hasValidStudent) {
+        return Uri(
+          path: AppRoutes.parentLogin,
+          queryParameters: const {'notice': 'parent_role_required'},
+        ).toString();
+      }
+      return Uri(
+        path: AppRoutes.parentLogin,
+        queryParameters: {'from': targetLocation},
+      ).toString();
+
+    case RouteRole.student:
+      if (hasValidStudent) return null;
+      if (hasValidParent) {
+        return Uri(
+          path: AppRoutes.childLogin,
+          queryParameters: const {'notice': 'student_role_required'},
+        ).toString();
+      }
+      return Uri(
+        path: AppRoutes.childLogin,
+        queryParameters: {'from': targetLocation},
+      ).toString();
+
+    case RouteRole.anyAuthenticated:
+      if (hasAnyValidSession) return null;
+      final loginPath = lastExpiredRole == Role.child
+          ? AppRoutes.childLogin
+          : AppRoutes.parentLogin;
+      return Uri(
+        path: loginPath,
+        queryParameters: {'from': targetLocation},
+      ).toString();
+
+    case RouteRole.public:
+      if (path == AppRoutes.parentWelcome || path == '/') {
+        if (hasValidParent) return AppRoutes.parentDashboard;
+        if (hasValidStudent) return AppRoutes.childDashboard;
+        return null;
+      }
+      if (path == AppRoutes.parentLogin || path == AppRoutes.loginParent) {
+        if (hasValidParent) {
+          final from = uri.queryParameters['from'];
+          if (from != null && _isSafeDeepLinkForRole(from, Role.parent)) {
+            return from;
+          }
+          return AppRoutes.parentDashboard;
+        }
+        return null;
+      }
+      if (path == AppRoutes.childLogin) {
+        if (hasValidStudent) {
+          final from = uri.queryParameters['from'];
+          if (from != null && _isSafeDeepLinkForRole(from, Role.child)) {
+            return from;
+          }
+          return AppRoutes.childDashboard;
+        }
+        return null;
+      }
+      return null;
+  }
+}
+
+/// Bridges [SessionManager.activeSession] and [SessionEventBus] into GoRouter's
+/// `refreshListenable` so login, logout, role switch, and token expiration
+/// immediately re-evaluate route guards.
+class _RouterSessionRefreshNotifier extends ChangeNotifier {
+  _RouterSessionRefreshNotifier(SessionManager sessionManager) {
+    _sessionSub = sessionManager.activeSession.listen((session) {
+      if (session != null) {
+        lastExpiredRole = null;
+      }
+      notifyListeners();
+    });
+    _eventSub = SessionEventBus.events.listen((event) {
+      if (event is SessionExpired ||
+          event is LoggedOut ||
+          event is SessionStorageError) {
+        lastExpiredRole = event.role;
+        notifyListeners();
+      }
+    });
+  }
+
+  Role? lastExpiredRole;
+  late final StreamSubscription<Session?> _sessionSub;
+  late final StreamSubscription<SessionEvent> _eventSub;
+
+  @override
+  void dispose() {
+    _sessionSub.cancel();
+    _eventSub.cancel();
+    super.dispose();
+  }
+}
+
+/// Pure tab-resolution helper mapping a parent location to [EklavyaAppShell] tab index.
+int resolveParentTabIndex(String location) {
+  if (location == AppRoutes.parentDashboard) return 0;
+  if (location == AppRoutes.parentReports ||
+      location.startsWith(AppRoutes.parentResults) ||
+      location == AppRoutes.parentClassroomAnalytics) {
+    return 1;
+  }
+  if (location == AppRoutes.parentScheduledTracker ||
+      location == AppRoutes.parentScheduleTest ||
+      location == AppRoutes.parentScheduleSuccess ||
+      location.startsWith('/parent/schedule/')) {
+    return 2;
+  }
+  return 3;
+}
+
+/// Parent portal shell built with Phase 02 [EklavyaAppShell].
+class ParentShellPage extends StatelessWidget {
+  const ParentShellPage({super.key, required this.child});
+
+  final Widget child;
+
+  static const List<({String path, String label, IconData icon})>
+      _moreDestinations = [
+    (path: AppRoutes.parentGoals, label: 'Learning Goals', icon: Icons.flag_rounded),
+    (
+      path: AppRoutes.parentAssignments,
+      label: 'Assignments',
+      icon: Icons.assignment_rounded,
+    ),
+    (
+      path: AppRoutes.parentBilling,
+      label: 'Billing & Plan',
+      icon: Icons.workspace_premium_rounded,
+    ),
+    (
+      path: AppRoutes.parentChildren,
+      label: 'Child Profiles',
+      icon: Icons.family_restroom_rounded,
+    ),
+    (path: AppRoutes.parentSettings, label: 'Settings', icon: Icons.settings_rounded),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final location = GoRouterState.of(context).uri.path;
+    final currentIndex = resolveParentTabIndex(location);
+
+    return EklavyaAppShell(
+      role: EklavyaShellRole.parent,
+      currentIndex: currentIndex,
+      onSelectTab: (index) {
+        switch (index) {
+          case 0:
+            context.go(AppRoutes.parentDashboard);
+          case 1:
+            context.go(AppRoutes.parentReports);
+          case 2:
+            context.go(AppRoutes.parentScheduledTracker);
+          default:
+            _showMoreSheet(context);
+        }
+      },
+      child: child,
+    );
+  }
+
+  void _showMoreSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => GlassCard(
+        margin: const EdgeInsets.all(EklavyaSpacing.space3),
+        padding: const EdgeInsets.all(EklavyaSpacing.space4),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Parent Menu',
+                style: EklavyaTypography.h2.copyWith(
+                  color: EklavyaColors.textPrimary,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: EklavyaSpacing.space2),
+              for (final dest in _moreDestinations)
+                ListTile(
+                  leading: Icon(dest.icon, color: EklavyaColors.primaryStrong),
+                  title: Text(dest.label),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    context.go(dest.path);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Provider for the root GoRouter.
 final appRouterProvider = Provider<GoRouter>((ref) {
   final sessionManager = ref.watch(sessionManagerProvider);
+  // Keep stream subscription active so UI/router share session updates reactively.
+  ref.watch(sessionChangesProvider);
+  final refreshNotifier = _RouterSessionRefreshNotifier(sessionManager);
+  ref.onDispose(refreshNotifier.dispose);
 
   return GoRouter(
     initialLocation: AppRoutes.parentWelcome,
+    refreshListenable: refreshNotifier,
     redirect: (context, state) {
-      final session = sessionManager.currentSession;
-      final isAuthenticated = session != null && !session.isExpired();
-      // GAP-033: role-aware sessions. A parent route requires a PARENT
-      // session (a child session must not enter /parent/*); a child route
-      // requires a STUDENT session (existing resolveChildRedirect below).
-      final isParentSession = isAuthenticated && !session.isStudent;
-      final loc = state.matchedLocation;
-
-      final isAuthRoute = loc == AppRoutes.parentWelcome ||
-          loc == AppRoutes.parentLogin ||
-          loc == AppRoutes.parentRegister ||
-          loc == AppRoutes.parentVerifyEmail ||
-          loc == AppRoutes.parentVerifyPhone ||
-          loc == AppRoutes.parentForgotPassword;
-
-      final isParentProtectedRoute = loc.startsWith('/parent/') && !isAuthRoute;
-
-      // If authenticated parent attempts to visit welcome or login, route to dashboard
-      if (isParentSession && (loc == AppRoutes.parentWelcome || loc == AppRoutes.parentLogin)) {
-        return AppRoutes.parentDashboard;
-      }
-
-      // If an unauthenticated (or wrong-role) user attempts to visit a
-      // protected parent route, route to the parent login.
-      if (!isParentSession && isParentProtectedRoute) {
-        return AppRoutes.parentLogin;
-      }
-
-      // GAP-033: shared schedule day routes are viewable by either role but
-      // require SOME authenticated session — never render anonymously.
-      final isSharedScheduleRoute = loc.startsWith('/schedule/');
-      if (!isAuthenticated && isSharedScheduleRoute) {
-        return AppRoutes.parentLogin;
-      }
-
-      // Phase 18 child guards (role-isolated: only a valid STUDENT session
-      // counts, so an active parent session cannot enter /child/*).
-      final childRedirect = resolveChildRedirect(
-        location: loc,
-        childAuthenticated: session != null &&
-            session.isStudent &&
-            !session.isExpired(),
+      return resolveAppRedirect(
+        uri: state.uri,
+        session: sessionManager.currentSession,
+        activeRole: sessionManager.currentScope,
+        lastExpiredRole: refreshNotifier.lastExpiredRole,
       );
-      if (childRedirect != null) return childRedirect;
-
-      return null;
     },
     routes: [
       // Welcome / Hero
@@ -183,7 +433,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.parentVerifyEmail,
         builder: (context, state) {
           final email = state.uri.queryParameters['email'] ?? '';
-          return VerifyEmailPage(email: email);
+          final phone = state.uri.queryParameters['phone'] ?? '';
+          return VerifyEmailPage(email: email, phone: phone);
         },
       ),
       GoRoute(
@@ -205,64 +456,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const ParentForgotPasswordPage(),
       ),
 
-      // Child Login (Phase 07)
-      GoRoute(
-        name: AppRoutes.nameChildLogin,
-        path: AppRoutes.childLogin,
-        builder: (context, state) => const ChildLoginPage(),
-      ),
-
-      // Parent Dashboard & Features
-      GoRoute(
-        name: AppRoutes.nameParentDashboard,
-        path: AppRoutes.parentDashboard,
-        builder: (context, state) => const ParentDashboardPage(),
-      ),
-      GoRoute(
-        name: AppRoutes.nameParentReports,
-        path: AppRoutes.parentReports,
-        builder: (context, state) {
-          final childId = state.uri.queryParameters['child_id'] ?? '';
-          return WeeklyReportPage(childId: childId);
-        },
-      ),
-      GoRoute(
-        name: AppRoutes.nameParentGoals,
-        path: AppRoutes.parentGoals,
-        builder: (context, state) {
-          final childId = state.uri.queryParameters['child_id'] ?? '';
-          return GoalsPage(childId: childId);
-        },
-      ),
-      GoRoute(
-        name: AppRoutes.nameParentSettings,
-        path: AppRoutes.parentSettings,
-        builder: (context, state) => const ParentSettingsPage(),
-      ),
-      GoRoute(
-        name: AppRoutes.nameParentResults,
-        path: AppRoutes.parentResults,
-        builder: (context, state) {
-          final childId = state.uri.queryParameters['child_id'] ?? '';
-          final analyticsId = state.uri.queryParameters['analyticsId'];
-          return ParentResultsPage(
-            childId: childId,
-            analyticsId: analyticsId,
-          );
-        },
-      ),
-      GoRoute(
-        name: AppRoutes.nameParentResultsDetail,
-        path: AppRoutes.parentResultsDetail,
-        builder: (context, state) {
-          final analyticsId = state.pathParameters['analyticsId'] ?? '';
-          return ParentResultsPage(
-            childId: '',
-            analyticsId: analyticsId,
-          );
-        },
-      ),
-
       // Auth aliases for Phase 02 compatibility
       GoRoute(
         path: AppRoutes.loginParent,
@@ -273,19 +466,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const ParentRegisterPage(),
       ),
 
-      // Child profile management routes (Phase 06)
+      // Child Login (Phase 07)
       GoRoute(
-        name: AppRoutes.nameChildProfileCreate,
-        path: AppRoutes.parentChildProfileCreate,
-        builder: (context, state) => const ChildProfileCreatePage(),
-      ),
-      GoRoute(
-        name: AppRoutes.nameChildProfileView,
-        path: AppRoutes.parentChildProfile,
-        builder: (context, state) => const ChildProfileViewPage(),
+        name: AppRoutes.nameChildLogin,
+        path: AppRoutes.childLogin,
+        builder: (context, state) => const ChildLoginPage(),
       ),
 
-      // Parent Onboarding Wizard (Phase 09)
+      // Parent Onboarding Wizard (outside bottom-nav shell)
       GoRoute(
         name: AppRoutes.nameOnboardingPreferences,
         path: AppRoutes.onboardingPreferences,
@@ -300,51 +488,174 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         },
       ),
 
-      // Parent Monitoring & Subscription (Phase 17)
-      GoRoute(
-        name: AppRoutes.nameParentSubscription,
-        path: AppRoutes.parentSubscription,
-        builder: (context, state) => const SubscriptionPage(),
-      ),
-      GoRoute(
-        name: AppRoutes.nameParentHomeworkBuilder,
-        path: AppRoutes.parentHomeworkBuilder,
-        builder: (context, state) => const HomeworkBuilderPage(),
-      ),
-      GoRoute(
-        name: AppRoutes.nameParentClassroomAnalytics,
-        path: AppRoutes.parentClassroomAnalytics,
-        builder: (context, state) => ClassroomAnalyticsPage(
-          initialCode: state.uri.queryParameters['code'],
-        ),
-      ),
-      // Test Scheduling & Tracker routes (Phase 08)
-      GoRoute(
-        name: AppRoutes.nameParentScheduleTest,
-        path: AppRoutes.parentScheduleTest,
-        builder: (context, state) {
-          final childId = state.uri.queryParameters['child_id'];
-          return ScheduleTestPage(childId: childId);
-        },
-      ),
-      GoRoute(
-        name: AppRoutes.nameParentScheduleSuccess,
-        path: AppRoutes.parentScheduleSuccess,
-        builder: (context, state) {
-          final response = state.extra as ExamSelectionResponse?;
-          if (response == null) {
-            return const ScheduleTestPage();
-          }
-          return ScheduleSuccessPage(response: response);
-        },
-      ),
-      GoRoute(
-        name: AppRoutes.nameParentScheduledTracker,
-        path: AppRoutes.parentScheduledTracker,
-        builder: (context, state) {
-          final childId = state.uri.queryParameters['child_id'];
-          return ScheduledTestsTrackerPage(childId: childId);
-        },
+      // Parent Shell (Phase 02 EklavyaAppShell): persistent 4-tab bottom navigation
+      ShellRoute(
+        builder: (context, state, child) => ParentShellPage(child: child),
+        routes: [
+          GoRoute(
+            name: AppRoutes.nameParentDashboard,
+            path: AppRoutes.parentDashboard,
+            builder: (context, state) => const ParentDashboardPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentReports,
+            path: AppRoutes.parentReports,
+            builder: (context, state) {
+              final childId = state.uri.queryParameters['child_id'] ?? '';
+              return WeeklyReportPage(childId: childId);
+            },
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentGoals,
+            path: AppRoutes.parentGoals,
+            builder: (context, state) {
+              final childId = state.uri.queryParameters['child_id'] ?? '';
+              return GoalsPage(childId: childId);
+            },
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentSettings,
+            path: AppRoutes.parentSettings,
+            builder: (context, state) => const ParentSettingsPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentResults,
+            path: AppRoutes.parentResults,
+            builder: (context, state) {
+              final childId = state.uri.queryParameters['child_id'] ?? '';
+              final analyticsId = state.uri.queryParameters['analyticsId'];
+              return ParentResultsPage(
+                childId: childId,
+                analyticsId: analyticsId,
+              );
+            },
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentResultsDetail,
+            path: AppRoutes.parentResultsDetail,
+            builder: (context, state) {
+              final analyticsId = state.pathParameters['analyticsId'] ?? '';
+              return ParentResultsPage(
+                childId: '',
+                analyticsId: analyticsId,
+              );
+            },
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildProfileCreate,
+            path: AppRoutes.parentChildProfileCreate,
+            builder: (context, state) => const ChildProfileCreatePage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentChildrenCreate,
+            path: AppRoutes.parentChildrenCreate,
+            builder: (context, state) => const ChildCreatePage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentChildrenLink,
+            path: AppRoutes.parentChildrenLink,
+            builder: (context, state) => const LinkChildPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildProfileView,
+            path: AppRoutes.parentChildProfile,
+            builder: (context, state) => const ChildProfileViewPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentChildren,
+            path: AppRoutes.parentChildren,
+            builder: (context, state) => const ChildrenListPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentChildDetail,
+            path: AppRoutes.parentChildDetail,
+            builder: (context, state) => ChildProfilePage(
+              childId: state.pathParameters['childId'] ?? '',
+            ),
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentSubscription,
+            path: AppRoutes.parentSubscription,
+            builder: (context, state) => const SubscriptionPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentBilling,
+            path: AppRoutes.parentBilling,
+            builder: (context, state) => const SubscriptionPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentHomeworkBuilder,
+            path: AppRoutes.parentHomeworkBuilder,
+            builder: (context, state) => const HomeworkBuilderPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentAssignments,
+            path: AppRoutes.parentAssignments,
+            builder: (context, state) => const HomeworkBuilderPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentClassroomAnalytics,
+            path: AppRoutes.parentClassroomAnalytics,
+            builder: (context, state) => ClassroomAnalyticsPage(
+              initialCode: state.uri.queryParameters['code'],
+            ),
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentScheduleTest,
+            path: AppRoutes.parentScheduleTest,
+            builder: (context, state) {
+              final childId = state.uri.queryParameters['child_id'];
+              return ScheduleTestPage(childId: childId);
+            },
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentScheduleSuccess,
+            path: AppRoutes.parentScheduleSuccess,
+            builder: (context, state) {
+              final response = state.extra as ExamSelectionResponse?;
+              if (response == null) {
+                return const ScheduleTestPage();
+              }
+              return ScheduleSuccessPage(response: response);
+            },
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentScheduledTracker,
+            path: AppRoutes.parentScheduledTracker,
+            builder: (context, state) {
+              final childId = state.uri.queryParameters['child_id'];
+              return ScheduledTestsTrackerPage(childId: childId);
+            },
+          ),
+          GoRoute(
+            name: AppRoutes.nameScheduleGenerate,
+            path: AppRoutes.scheduleGenerate,
+            builder: (context, state) {
+              final childId = state.pathParameters['childId'] ?? '';
+              final analyticsId = state.uri.queryParameters['analyticsId'];
+              return ScheduleGeneratePage(
+                childId: childId,
+                initialAnalyticsId: analyticsId,
+              );
+            },
+          ),
+          GoRoute(
+            name: AppRoutes.nameParentSchedule,
+            path: AppRoutes.parentSchedule,
+            builder: (context, state) {
+              final childId = state.pathParameters['childId'] ?? '';
+              return ParentScheduleViewerPage(childId: childId);
+            },
+          ),
+          GoRoute(
+            name: AppRoutes.nameScheduleHistory,
+            path: AppRoutes.scheduleHistory,
+            builder: (context, state) {
+              final childId = state.pathParameters['childId'] ?? '';
+              return ScheduleHistoryPage(childId: childId);
+            },
+          ),
+        ],
       ),
 
       // Student Shell (Phase 18): persistent 5-tab bottom navigation.
@@ -352,157 +663,151 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ShellRoute(
         builder: (context, state, child) => ChildShellPage(child: child),
         routes: [
-        // Child routes (Phase 07)
-        GoRoute(
-          name: AppRoutes.nameChildDashboard,
-          path: AppRoutes.childDashboard,
-          builder: (context, state) => const ChildDashboardPage(),
-        ),
-        GoRoute(
-          name: AppRoutes.nameChildTestInstructions,
-          path: AppRoutes.childTestInstructions,
-          builder: (context, state) {
-            final testId = state.pathParameters['testId'] ?? '';
-            final examType = state.uri.queryParameters['exam_type'];
-            final examDate = state.uri.queryParameters['exam_date'];
-            return ChildTestInstructionsPage(
-              testId: testId,
-              examType: examType,
-              examDate: examDate,
-            );
-          },
-        ),
-        GoRoute(
-          name: AppRoutes.nameChildSubmissionStatus,
-          path: AppRoutes.childSubmissionStatus,
-          builder: (context, state) {
-            final testId = state.pathParameters['testId'] ?? '';
-            return ChildSubmissionStatusPage(testId: testId);
-          },
-        ),
-        GoRoute(
-          path: AppRoutes.childTestList,
-          builder: (context, state) => const ChildTestsHubPage(),
-        ),
-        GoRoute(
-          path: AppRoutes.childTestTaking,
-          builder: (context, state) {
-            final testId = state.pathParameters['testId'] ?? '';
-            final examType = state.uri.queryParameters['exam_type'];
-            final examDate = state.uri.queryParameters['exam_date'];
-            return ChildTestInstructionsPage(
-              testId: testId,
-              examType: examType,
-              examDate: examDate,
-            );
-          },
-        ),
-        GoRoute(
-          name: AppRoutes.nameChildAiProcessing,
-          path: AppRoutes.childAiProcessing,
-          builder: (context, state) {
-            final testId = state.pathParameters['testId'] ?? '';
-            return AiProcessingStatusPage(testId: testId);
-          },
-        ),
-        GoRoute(
-          path: AppRoutes.childResultsList,
-          builder: (context, state) {
-            final analyticsId = state.uri.queryParameters['analyticsId'];
-            return ChildResultsPage(analyticsId: analyticsId);
-          },
-        ),
-        GoRoute(
-          name: AppRoutes.nameChildResults,
-          path: AppRoutes.childResults,
-          builder: (context, state) {
-            final testId = state.pathParameters['testId'] ?? '';
-            return ChildSubmissionStatusPage(testId: testId);
-          },
-        ),
-        GoRoute(
-          name: AppRoutes.nameChildResultsDetail,
-          path: AppRoutes.childResultsDetail,
-          builder: (context, state) {
-            final analyticsId = state.pathParameters['analyticsId'] ?? '';
-            return ChildResultsPage(analyticsId: analyticsId);
-          },
-        ),
-        GoRoute(
-          name: AppRoutes.nameChildSchedule,
-          path: AppRoutes.childSchedule,
-          builder: (context, state) {
-            final scheduleId = state.uri.queryParameters['scheduleId'];
-            return ChildSchedulePage(scheduleId: scheduleId);
-          },
-        ),
-
-        // Hermes Mentor (Phase 11)
-        GoRoute(
-          name: AppRoutes.nameChildMentor,
-          path: AppRoutes.childMentor,
-          builder: (context, state) => const HermesMentorPage(),
-        ),
-
-        // Chapter-wise PYQ Bank (Phase 12)
-        GoRoute(
-          name: AppRoutes.nameChildPyq,
-          path: AppRoutes.childPyq,
-          builder: (context, state) => const PyqBankPage(),
-        ),
-
-        // Custom Test Generator & NTA CBT (Phase 13)
-        GoRoute(
-          name: AppRoutes.nameChildCtgStep1,
-          path: AppRoutes.childCtgStep1,
-          builder: (context, state) => const CtgStep1Page(),
-        ),
-        GoRoute(
-          name: AppRoutes.nameChildCtgStep2,
-          path: AppRoutes.childCtgStep2,
-          builder: (context, state) => const CtgStep2Page(),
-        ),
-        GoRoute(
-          name: AppRoutes.nameChildCustomReport,
-          path: AppRoutes.childCustomReport,
-          builder: (context, state) => CustomTestReportCardPage(
-            testId: state.uri.queryParameters['testId'] ?? '',
+          GoRoute(
+            name: AppRoutes.nameChildDashboard,
+            path: AppRoutes.childDashboard,
+            builder: (context, state) =>
+                const dashboard_feature.ChildDashboardPage(),
           ),
-        ),
-        GoRoute(
-          name: AppRoutes.nameChildHomeworkJoin,
-          path: AppRoutes.childHomeworkJoin,
-          builder: (context, state) => const HomeworkJoinPage(),
-        ),
-
-        // AI Hub: Snap & Solve + SSE Doubt Solver (Phase 14)
-        GoRoute(
-          name: AppRoutes.nameChildAiHub,
-          path: AppRoutes.childAiHub,
-          builder: (context, state) => const AiHubPage(),
-        ),
-
-        // Revision Hub: Flashcards, Notebooks, Error Notebook (Phase 15)
-        GoRoute(
-          name: AppRoutes.nameChildRevision,
-          path: AppRoutes.childRevision,
-          builder: (context, state) => const RevisionHubPage(),
-        ),
-        GoRoute(
-          name: AppRoutes.nameChildRevisionNotebook,
-          path: AppRoutes.childRevisionNotebook,
-          builder: (context, state) => NotebookQuestionsPage(
-            notebookId: state.uri.queryParameters['notebookId'] ?? '',
-            title: state.uri.queryParameters['title'] ?? '',
+          GoRoute(
+            name: AppRoutes.nameChildTestInstructions,
+            path: AppRoutes.childTestInstructions,
+            builder: (context, state) {
+              final testId = state.pathParameters['testId'] ?? '';
+              final examType = state.uri.queryParameters['exam_type'];
+              final examDate = state.uri.queryParameters['exam_date'];
+              return ChildTestInstructionsPage(
+                testId: testId,
+                examType: examType,
+                examDate: examDate,
+              );
+            },
           ),
-        ),
-
-        // Exam Utilities: OMR Grader, Rank Predictor, Cutoffs (Phase 16)
-        GoRoute(
-          name: AppRoutes.nameChildTools,
-          path: AppRoutes.childTools,
-          builder: (context, state) => const ExamToolsPage(),
-        ),
+          GoRoute(
+            name: AppRoutes.nameChildSubmissionStatus,
+            path: AppRoutes.childSubmissionStatus,
+            builder: (context, state) {
+              final testId = state.pathParameters['testId'] ?? '';
+              return ChildSubmissionStatusPage(testId: testId);
+            },
+          ),
+          GoRoute(
+            path: AppRoutes.childTestList,
+            builder: (context, state) => const ChildTestsHubPage(),
+          ),
+          GoRoute(
+            path: AppRoutes.childTestTaking,
+            builder: (context, state) {
+              final testId = state.pathParameters['testId'] ?? '';
+              final examType = state.uri.queryParameters['exam_type'];
+              final examDate = state.uri.queryParameters['exam_date'];
+              return ChildTestInstructionsPage(
+                testId: testId,
+                examType: examType,
+                examDate: examDate,
+              );
+            },
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildAiProcessing,
+            path: AppRoutes.childAiProcessing,
+            builder: (context, state) {
+              final testId = state.pathParameters['testId'] ?? '';
+              return AiProcessingStatusPage(testId: testId);
+            },
+          ),
+          GoRoute(
+            path: AppRoutes.childResultsList,
+            builder: (context, state) {
+              final analyticsId = state.uri.queryParameters['analyticsId'];
+              return ChildResultsPage(analyticsId: analyticsId);
+            },
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildResults,
+            path: AppRoutes.childResults,
+            builder: (context, state) {
+              final testId = state.pathParameters['testId'] ?? '';
+              return ChildSubmissionStatusPage(testId: testId);
+            },
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildResultsDetail,
+            path: AppRoutes.childResultsDetail,
+            builder: (context, state) {
+              final analyticsId = state.pathParameters['analyticsId'] ?? '';
+              return ChildResultsPage(analyticsId: analyticsId);
+            },
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildSchedule,
+            path: AppRoutes.childSchedule,
+            builder: (context, state) {
+              final scheduleId = state.uri.queryParameters['scheduleId'];
+              return ChildSchedulePage(scheduleId: scheduleId);
+            },
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildMentor,
+            path: AppRoutes.childMentor,
+            builder: (context, state) => const HermesMentorPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildPyq,
+            path: AppRoutes.childPyq,
+            builder: (context, state) => const PyqBankPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildCtgStep1,
+            path: AppRoutes.childCtgStep1,
+            builder: (context, state) => const CtgStep1Page(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildCtgStep2,
+            path: AppRoutes.childCtgStep2,
+            builder: (context, state) => const CtgStep2Page(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildCustomReport,
+            path: AppRoutes.childCustomReport,
+            builder: (context, state) => CustomTestReportCardPage(
+              testId: state.uri.queryParameters['testId'] ?? '',
+            ),
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildHomeworkJoin,
+            path: AppRoutes.childHomeworkJoin,
+            builder: (context, state) => const HomeworkJoinPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildAiHub,
+            path: AppRoutes.childAiHub,
+            builder: (context, state) => const AiHubPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildRevision,
+            path: AppRoutes.childRevision,
+            builder: (context, state) => const RevisionHubPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildRevisionNotebook,
+            path: AppRoutes.childRevisionNotebook,
+            builder: (context, state) => NotebookQuestionsPage(
+              notebookId: state.uri.queryParameters['notebookId'] ?? '',
+              title: state.uri.queryParameters['title'] ?? '',
+            ),
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildTools,
+            path: AppRoutes.childTools,
+            builder: (context, state) => const ExamToolsPage(),
+          ),
+          GoRoute(
+            name: AppRoutes.nameChildSettings,
+            path: AppRoutes.childSettings,
+            builder: (context, state) =>
+                const ParentSettingsPage(role: Role.child),
+          ),
         ],
       ),
 
@@ -523,59 +828,66 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         ),
       ),
       GoRoute(
-        name: AppRoutes.nameScheduleGenerate,
-        path: AppRoutes.scheduleGenerate,
-        builder: (context, state) {
-          final childId = state.pathParameters['childId'] ?? '';
-          final analyticsId = state.uri.queryParameters['analyticsId'];
-          return ScheduleGeneratePage(
-            childId: childId,
-            initialAnalyticsId: analyticsId,
-          );
-        },
+        path: AppRoutes.childCustomRunnerWithId,
+        builder: (context, state) => CustomTestRunnerPage(
+          testId: state.pathParameters['testId'],
+        ),
       ),
-      GoRoute(
-        name: AppRoutes.nameParentSchedule,
-        path: AppRoutes.parentSchedule,
-        builder: (context, state) {
-          final childId = state.pathParameters['childId'] ?? '';
-          return ParentScheduleViewerPage(childId: childId);
-        },
-      ),
+
+      // Shared schedule day detail (GAP-033: authenticated either role)
       GoRoute(
         name: AppRoutes.nameDayDetail,
         path: AppRoutes.dayDetail,
         builder: (context, state) {
           final scheduleId = state.pathParameters['scheduleId'] ?? '';
-          final dayNumber = int.tryParse(state.pathParameters['dayNumber'] ?? '') ?? 1;
+          final dayNumber =
+              int.tryParse(state.pathParameters['dayNumber'] ?? '') ?? 1;
           final extra = state.extra as Map<String, dynamic>?;
-          // GAP-033: navigation normally passes the full objects. When extra
-          // is absent (deep link / refresh) the page fetches the schedule by
-          // ID — empty fabricated objects are never shown.
           return DayDetailPage(
             scheduleId: scheduleId,
             dayNumber: dayNumber,
             day: extra?['day'] as ScheduleDay?,
             schedule: extra?['schedule'] as Schedule?,
-            isParent: extra?['isParent'] as bool? ?? false,
+            isParent: resolveDayDetailIsParent(
+              explicitIsParent: extra?['isParent'] as bool?,
+              session: sessionManager.currentSession,
+              activeRole: sessionManager.currentScope,
+            ),
           );
         },
       ),
       GoRoute(
-        name: AppRoutes.nameScheduleHistory,
-        path: AppRoutes.scheduleHistory,
+        path: AppRoutes.dayDetailShort,
         builder: (context, state) {
-          final childId = state.pathParameters['childId'] ?? '';
-          return ScheduleHistoryPage(childId: childId);
+          final dayNumber =
+              int.tryParse(state.pathParameters['dayNumber'] ?? '') ?? 1;
+          final scheduleId = state.uri.queryParameters['scheduleId'] ?? '';
+          final extra = state.extra as Map<String, dynamic>?;
+          return DayDetailPage(
+            scheduleId: scheduleId,
+            dayNumber: dayNumber,
+            day: extra?['day'] as ScheduleDay?,
+            schedule: extra?['schedule'] as Schedule?,
+            isParent: resolveDayDetailIsParent(
+              explicitIsParent: extra?['isParent'] as bool?,
+              session: sessionManager.currentSession,
+              activeRole: sessionManager.currentScope,
+            ),
+          );
         },
       ),
 
-      // Debug-only design system catalog route
-      if (kDebugMode)
+      // Debug-only design system catalog routes
+      if (kDebugMode) ...[
+        GoRoute(
+          path: AppRoutes.devDesignSystem,
+          builder: (context, state) => const DesignSystemCatalogPage(),
+        ),
         GoRoute(
           path: AppRoutes.designSystem,
           builder: (context, state) => const DesignSystemCatalogPage(),
         ),
+      ],
     ],
   );
 });

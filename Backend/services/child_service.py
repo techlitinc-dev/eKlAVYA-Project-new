@@ -131,7 +131,7 @@ class ChildService:
             
             # Create email for child - if username already contains @, use it directly
             if "@" in profile.username:
-                child_email = profile.username
+                child_email = profile.username.strip().lower()
             else:
                 child_email = f"{profile.username}@mentor-ai.local"
             
@@ -164,9 +164,13 @@ class ChildService:
                 logger.info(f"Child Firebase Auth user created successfully: {child_user.uid}")
             except EmailAlreadyExistsError:
                 logger.warning(f"Child email already exists: {child_email}")
+                if "@" in profile.username:
+                    detail_msg = f"Student email ID '{child_email}' is already registered. Please use a different email address."
+                else:
+                    detail_msg = f"Username '{profile.username}' is already taken. Please choose a different username."
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Username '{profile.username}' is already taken. Please choose a different username."
+                    detail=detail_msg,
                 )
             
             # Get Firestore client

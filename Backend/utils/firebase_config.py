@@ -355,26 +355,65 @@ class InMemoryQuery:
         filters: Optional[List[Any]] = None,
         limit_val: Optional[int] = None,
         order_by_fields: Optional[List[Any]] = None,
+        offset_val: int = 0,
     ):
         self._client = client
         self._path = path
         self._filters = filters or []
         self._limit = limit_val
         self._order_by = order_by_fields or []
+        self._offset = max(0, int(offset_val))
 
     def where(self, field: str, op: str, value: Any) -> "InMemoryQuery":
         new_filters = list(self._filters) + [(field, op, value)]
-        return InMemoryQuery(self._client, self._path, new_filters, self._limit, self._order_by)
+        return InMemoryQuery(
+            self._client,
+            self._path,
+            new_filters,
+            self._limit,
+            self._order_by,
+            self._offset,
+        )
 
     def limit(self, count: int) -> "InMemoryQuery":
-        return InMemoryQuery(self._client, self._path, self._filters, count, self._order_by)
+        return InMemoryQuery(
+            self._client,
+            self._path,
+            self._filters,
+            count,
+            self._order_by,
+            self._offset,
+        )
+
+    def offset(self, count: int) -> "InMemoryQuery":
+        return InMemoryQuery(
+            self._client,
+            self._path,
+            self._filters,
+            self._limit,
+            self._order_by,
+            max(0, int(count)),
+        )
 
     def order_by(self, field: str, direction: str = "ASCENDING") -> "InMemoryQuery":
         new_order = list(self._order_by) + [(field, direction)]
-        return InMemoryQuery(self._client, self._path, self._filters, self._limit, new_order)
+        return InMemoryQuery(
+            self._client,
+            self._path,
+            self._filters,
+            self._limit,
+            new_order,
+            self._offset,
+        )
 
     def stream(self):
-        return self._client._query_stream(self._path, self._filters, self._limit, self._order_by)
+        return self._client._query_stream(
+            self._path,
+            self._filters,
+            self._limit,
+            self._order_by,
+            self._offset,
+        )
 
     def get(self):
         return list(self.stream())
@@ -489,7 +528,14 @@ class InMemoryFirestoreClient:
             del self._data[col_path][doc_id]
             self._persist()
 
-    def _query_stream(self, col_path: str, filters: List[Any], limit_val: Optional[int], order_by: List[Any]):
+    def _query_stream(
+        self,
+        col_path: str,
+        filters: List[Any],
+        limit_val: Optional[int],
+        order_by: List[Any],
+        offset_val: int = 0,
+    ):
         col = self._data.get(col_path, {})
         results: List[InMemoryDocumentSnapshot] = []
         for doc_id, data in list(col.items()):
@@ -527,18 +573,22 @@ class InMemoryFirestoreClient:
                 ref = InMemoryDocumentReference(self, col_path, doc_id)
                 results.append(InMemoryDocumentSnapshot(doc_id, data, exists=True, reference=ref))
 
-        # Apply requested ordering before limit so fallback query semantics match
-        # Firestore. Missing values sort last; string coercion keeps mixed
-        # timestamp formats deterministic.
+        # Apply requested ordering before offset/limit so fallback query semantics
+        # match Firestore while always placing missing values last.
         for field, direction in reversed(order_by):
             reverse = str(direction).upper() == "DESCENDING"
+            non_null = [
+                s for s in results if (s.to_dict() or {}).get(field) is not None
+            ]
+            nulls = [s for s in results if (s.to_dict() or {}).get(field) is None]
+            non_null.sort(
+                key=lambda s, f=field: str((s.to_dict() or {}).get(f)),
+                reverse=reverse,
+            )
+            results = non_null + nulls
 
-            def _sort_key(snapshot, field=field):
-                value = (snapshot.to_dict() or {}).get(field)
-                return (value is None, "" if value is None else str(value))
-
-            results.sort(key=_sort_key, reverse=reverse)
-
+        if offset_val > 0:
+            results = results[offset_val:]
         if limit_val is not None:
             results = results[:limit_val]
         return results

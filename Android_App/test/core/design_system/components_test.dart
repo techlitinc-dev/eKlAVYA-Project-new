@@ -1,21 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:eklavya_app/core/design_system/design_system.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:eklavya_app/core/design_system/components/analysis_card.dart';
-import 'package:eklavya_app/core/design_system/components/empty_state.dart';
-import 'package:eklavya_app/core/design_system/components/error_state.dart';
-import 'package:eklavya_app/core/design_system/components/glass_bottom_sheet.dart';
-import 'package:eklavya_app/core/design_system/components/glass_button.dart';
-import 'package:eklavya_app/core/design_system/components/glass_chip.dart';
-import 'package:eklavya_app/core/design_system/components/glass_dialog.dart';
-import 'package:eklavya_app/core/design_system/components/glass_progress.dart';
-import 'package:eklavya_app/core/design_system/components/glass_text_field.dart';
-import 'package:eklavya_app/core/design_system/components/result_card.dart';
-import 'package:eklavya_app/core/design_system/components/schedule_card.dart';
-import 'package:eklavya_app/core/design_system/components/skeleton_loader.dart';
-import 'package:eklavya_app/core/design_system/components/status_pill.dart';
-import 'package:eklavya_app/core/design_system/components/test_question_card.dart';
-import 'package:eklavya_app/core/design_system/glass_capabilities.dart';
-import 'package:eklavya_app/core/design_system/tokens/spacing.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   tearDown(() {
@@ -426,6 +412,218 @@ void main() {
         ),
         findsNothing,
       );
+    });
+
+    testWidgets('SkeletonLoader respects MediaQuery.disableAnimations', (tester) async {
+      await tester.pumpWidget(
+        const MediaQuery(
+          data: MediaQueryData(disableAnimations: true),
+          child: MaterialApp(
+            home: Scaffold(
+              body: SkeletonLoader(width: 100, height: 16),
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        find.descendant(
+          of: find.byType(SkeletonLoader),
+          matching: find.byType(AnimatedBuilder),
+        ),
+        findsNothing,
+      );
+    });
+  });
+
+  group('Phase 02 Task 2.4 Component Kit Coverage', () {
+    testWidgets('GlassCard renders all four variants', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Column(
+                children: [
+                  GlassCard(variant: GlassCardVariant.standard, child: Text('Standard')),
+                  GlassCard(variant: GlassCardVariant.strong, child: Text('Strong')),
+                  GlassCard(variant: GlassCardVariant.well, child: Text('Well')),
+                  GlassCard(variant: GlassCardVariant.soft3d, child: Text('Soft3D')),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Standard'), findsOneWidget);
+      expect(find.text('Strong'), findsOneWidget);
+      expect(find.text('Well'), findsOneWidget);
+      expect(find.text('Soft3D'), findsOneWidget);
+    });
+
+    testWidgets('GlassButton renders all variants and desaturated lavender disabled state', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                GlassButton(label: 'Primary', kind: GlassButtonKind.primary, onPressed: () {}),
+                GlassButton(label: 'Secondary', kind: GlassButtonKind.secondary, onPressed: () {}),
+                GlassButton(label: 'Ghost', kind: GlassButtonKind.ghost, onPressed: () {}),
+                GlassButton(label: 'Danger', kind: GlassButtonKind.danger, onPressed: () {}),
+                GlassButton(label: 'Disabled', enabled: false, onPressed: () {}),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Primary'), findsOneWidget);
+      expect(find.text('Secondary'), findsOneWidget);
+      expect(find.text('Ghost'), findsOneWidget);
+      expect(find.text('Danger'), findsOneWidget);
+
+      final disabledText = tester.widget<Text>(find.text('Disabled'));
+      expect(disabledText.style?.color?.toARGB32(), equals(0xFF71648C));
+    });
+
+    testWidgets('StatusPill renders all StatusPillType variants', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Wrap(
+              children: [
+                StatusPill(type: StatusPillType.success, label: 'Done'),
+                StatusPill(type: StatusPillType.warning, label: 'Warn'),
+                StatusPill(type: StatusPillType.error, label: 'Err'),
+                StatusPill(type: StatusPillType.info, label: 'Info'),
+                StatusPill(type: StatusPillType.neutral, label: 'Neutral'),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(StatusPill), findsNWidgets(5));
+    });
+
+    testWidgets('GlassProgress circular variant renders', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: GlassProgress.circular(value: 0.6, label: 'Syncing'),
+          ),
+        ),
+      );
+
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    });
+
+    testWidgets('GlassDataTable renders sortable columns, rows, and handles sort & tap', (tester) async {
+      String? sortedBy;
+      String? tappedRow;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: GlassDataTable<Map<String, String>>(
+              caption: 'Students',
+              sortKey: 'name',
+              sortAscending: true,
+              onSort: (k) => sortedBy = k,
+              onRowTap: (row) => tappedRow = row['id'],
+              columns: [
+                EklavyaDataColumn(
+                  key: 'name',
+                  header: 'Name',
+                  sortable: true,
+                  cellBuilder: (r) => Text(r['name']!),
+                ),
+                EklavyaDataColumn(
+                  key: 'exam',
+                  header: 'Exam',
+                  cellBuilder: (r) => Text(r['exam']!),
+                ),
+              ],
+              rows: const [
+                {'id': 's1', 'name': 'Aarav', 'exam': 'JEE Main'},
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Name'), findsOneWidget);
+      expect(find.text('Aarav'), findsOneWidget);
+      await tester.tap(find.text('Name'));
+      expect(sortedBy, equals('name'));
+      await tester.tap(find.text('Aarav'));
+      expect(tappedRow, equals('s1'));
+    });
+
+    testWidgets('LatexRenderer splits 3 inline + 2 display math segments and unescapes entities', (tester) async {
+      const sample =
+          r'Given $a &gt; 0$, $b = 2$, and $c = 3$: $$x = \frac{-b}{2a}$$ and $$E = mc^2$$';
+      final segments = LatexRenderer.tokenize(sample);
+      final mathSegs = segments.where((s) => s.isMath).toList();
+      final inlineMath = mathSegs.where((s) => !s.display).toList();
+      final displayMath = mathSegs.where((s) => s.display).toList();
+
+      expect(inlineMath.length, equals(3));
+      expect(displayMath.length, equals(2));
+      expect(inlineMath.first.text, equals('a > 0'));
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: LatexRenderer(content: sample),
+          ),
+        ),
+      );
+
+      expect(find.byType(Math), findsNWidgets(5));
+    });
+
+    testWidgets('EklavyaAppShell renders student 5-tab nav and parent 4-tab nav', (tester) async {
+      var selectedIdx = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: EklavyaTheme.lightTheme,
+          home: StatefulBuilder(
+            builder: (context, setState) => EklavyaAppShell(
+              role: EklavyaShellRole.student,
+              staticOrbs: true,
+              currentIndex: selectedIdx,
+              onSelectTab: (i) => setState(() => selectedIdx = i),
+              child: const Center(child: Text('Student Body')),
+            ),
+          ),
+        ),
+      );
+
+      for (final label in ['Dashboard', 'Mentor', 'Tests', 'Revision', 'More']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      await tester.tap(find.text('Mentor'));
+      expect(selectedIdx, equals(1));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: EklavyaTheme.lightTheme,
+          home: EklavyaAppShell(
+            role: EklavyaShellRole.parent,
+            staticOrbs: true,
+            currentIndex: 0,
+            onSelectTab: (_) {},
+            child: const Center(child: Text('Parent Body')),
+          ),
+        ),
+      );
+
+      for (final label in ['Home', 'Reports', 'Schedule', 'More']) {
+        expect(find.text(label), findsOneWidget);
+      }
     });
   });
 }

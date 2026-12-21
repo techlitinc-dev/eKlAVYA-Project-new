@@ -34,6 +34,18 @@ void main() {
       expect(config.isRelease, isTrue);
     });
 
+    test('release mode accepts https://api.example.com with live key', () {
+      final config = AppConfig.fromEnvironment(
+        rawBaseUrl: 'https://api.example.com',
+        rawRazorpayKeyId: 'rzp_live_example123',
+        isReleaseOverride: true,
+      );
+
+      expect(config.baseUrl, 'https://api.example.com');
+      expect(config.razorpayKeyId, 'rzp_live_example123');
+      expect(config.isRelease, isTrue);
+    });
+
     test('release mode throws StateError when base URL is missing', () {
       expect(
         () => AppConfig.fromEnvironment(

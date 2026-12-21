@@ -8,7 +8,7 @@ import {
   ChevronRight,
   AlertCircle,
   PlusCircle,
-  Sparkles,
+  Cpu,
 } from 'lucide-react';
 import { Schedule, ScheduleStatus } from '../../types/schedule';
 import { scheduleApi } from '../../services/scheduleApi';
@@ -153,7 +153,7 @@ export const ScheduleHistoryPage: React.FC = () => {
             onClick={() => navigate(`/parent/schedule/generate/${effectiveChildId}`)}
             className="px-5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs cursor-pointer transition-all inline-flex items-center gap-2"
           >
-            <Sparkles className="w-4 h-4" />
+            <Cpu className="w-4 h-4" />
             <span>Generate Study Plan</span>
           </button>
         </div>

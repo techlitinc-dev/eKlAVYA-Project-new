@@ -1,19 +1,35 @@
 import React, { useState } from 'react';
 import { getMonitoringSubmissions } from '../../api';
+import type { DurabilityClass, WorkflowStatsResponse } from '../../types';
 import { MonitoringShell } from './MonitoringShell';
 import { useMonitoringFeed } from './useMonitoringFeed';
 import { SUBMISSIONS_COLUMNS, SUBMISSIONS_FILTERS } from './spec';
 
-export const SubmissionsMonitoring: React.FC = () => {
+export interface MonitoringPageProps {
+  initialData?: {
+    rows?: any[];
+    total?: number;
+    generatedAt?: string | null;
+    durability?: DurabilityClass | null;
+    workflowStats?: WorkflowStatsResponse | null;
+  } | null;
+}
+
+export const SubmissionsMonitoring: React.FC<MonitoringPageProps> = ({ initialData = null }) => {
   const [filters, setFilters] = useState(SUBMISSIONS_FILTERS);
   const filterMap: Record<string, string> = Object.fromEntries(
-    filters.map((f) => [f.id, f.selectedValue])
+    filters.map((f) => [f.id, f.selectedValue || 'all'])
   );
-  const { rows, total, loading, error, refresh } = useMonitoringFeed(
-    getMonitoringSubmissions,
-    'submissions',
-    filterMap
-  );
+  const {
+    rows,
+    total,
+    generatedAt,
+    durability,
+    workflowStats,
+    loading,
+    error,
+    refresh,
+  } = useMonitoringFeed(getMonitoringSubmissions, 'submissions', filterMap, { initialData });
 
   return (
     <MonitoringShell
@@ -27,6 +43,9 @@ export const SubmissionsMonitoring: React.FC = () => {
       onReset={() => setFilters(SUBMISSIONS_FILTERS)}
       rows={rows}
       total={total}
+      generatedAt={generatedAt}
+      durability={durability}
+      workflowStats={workflowStats}
       loading={loading}
       error={error}
       onRefresh={refresh}

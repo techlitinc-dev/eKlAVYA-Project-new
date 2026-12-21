@@ -52,6 +52,47 @@ def detect_subject_from_text(text: str) -> str:
     return "Physics"
 
 
+def _latest_cutoff_year_map(branch: Dict[str, Any]) -> Dict[str, Any]:
+    """Return cutoff mapping for the latest numeric year available on a branch."""
+    cutoffs = branch.get("cutoffs") or {}
+    if not isinstance(cutoffs, dict) or not cutoffs:
+        return {}
+    numeric_years = [k for k in cutoffs.keys() if str(k).isdigit()]
+    if numeric_years:
+        latest_key = max(numeric_years, key=lambda y: int(y))
+        return cutoffs.get(latest_key) or {}
+    return cutoffs.get("2025") or next(iter(cutoffs.values()), {}) or {}
+
+
+def _resolve_category_cutoff(year_map: Dict[str, Any], category: str) -> Optional[int]:
+    """Resolve closing rank for a requested category using canonical aliases without fabricating defaults."""
+    if not isinstance(year_map, dict) or not year_map:
+        return None
+    alias_candidates = {
+        "general": ("General", "OPEN", "GEN"),
+        "open": ("OPEN", "General", "GEN"),
+        "gen": ("General", "OPEN", "GEN"),
+        "obc-ncl": ("OBC-NCL", "OBC"),
+        "obc": ("OBC", "OBC-NCL"),
+        "sc": ("SC",),
+        "st": ("ST",),
+        "ews": ("EWS",),
+        "pwd": ("PwD", "PWD"),
+    }
+    lowered = {str(k).strip().lower(): v for k, v in year_map.items()}
+    req_key = str(category or "").strip()
+    if req_key in year_map and year_map[req_key] is not None:
+        return int(year_map[req_key])
+    if req_key.lower() in lowered and lowered[req_key.lower()] is not None:
+        return int(lowered[req_key.lower()])
+    for cand in alias_candidates.get(req_key.lower(), ()):
+        if cand in year_map and year_map[cand] is not None:
+            return int(year_map[cand])
+        if cand.lower() in lowered and lowered[cand.lower()] is not None:
+            return int(lowered[cand.lower()])
+    return lowered.get("general") or lowered.get("open")
+
+
 def compute_rank_prediction(
     request: RankPredictRequest,
     colleges: Optional[List[Dict[str, Any]]] = None,
@@ -114,8 +155,8 @@ def compute_rank_prediction(
             if str(col.get("exam", "")).lower() != exam:
                 continue
             for br in col.get("branches", []):
-                latest = (br.get("cutoffs") or {}).get("2025") or {}
-                cat_cutoff = latest.get(request.category) or latest.get("General")
+                latest = _latest_cutoff_year_map(br)
+                cat_cutoff = _resolve_category_cutoff(latest, request.category)
                 if cat_cutoff is None:
                     continue
                 if predicted_air <= int(cat_cutoff):
@@ -677,8 +718,10 @@ class AIHubAdmissionsService:
                         br_copy["cutoffForCategory"] = None
                     branches_out.append(br_copy)
                     continue
-                latest_cutoffs = br.get("cutoffs", {}).get("2025", {})
-                cat_cutoff = latest_cutoffs.get(category) or latest_cutoffs.get("General", 1000)
+                latest_cutoffs = _latest_cutoff_year_map(br)
+                cat_cutoff = _resolve_category_cutoff(latest_cutoffs, category)
+                if cat_cutoff is None:
+                    cat_cutoff = 1000
                 if student_air is not None:
                     br_copy["isEligible"] = int(student_air) <= int(cat_cutoff)
                     br_copy["cutoffForCategory"] = cat_cutoff

@@ -4,7 +4,7 @@ import {
   CreditCard,
   Crown,
   RefreshCw,
-  Sparkles,
+  Cpu,
   Calendar,
   ShieldCheck,
   AlertTriangle,
@@ -57,6 +57,7 @@ export const SubscriptionPlansPanel: React.FC<SubscriptionPlansPanelProps> = ({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [checkoutEnabled, setCheckoutEnabled] = useState(true);
   const [paymentMessage, setPaymentMessage] = useState('');
   const [pendingOrderId, setPendingOrderId] = useState('');
 
@@ -64,14 +65,18 @@ export const SubscriptionPlansPanel: React.FC<SubscriptionPlansPanelProps> = ({
     if (!accountId) return;
     setLoadError(null);
     try {
-      const [plansRes, subRes, txnRes] = await Promise.all([
+      const [plansRes, subRes, txnRes, cfgRes] = await Promise.all([
         apiFetch('/api/payment/plans'),
         apiFetch(`/api/payment/subscription/${encodeURIComponent(accountId)}`),
         apiFetch(`/api/payment/transactions/${encodeURIComponent(accountId)}`),
+        apiFetch('/api/payment/checkout-config').catch(() => ({ checkout_enabled: true })),
       ]);
       setPlans(Array.isArray(plansRes) ? plansRes : plansRes?.plans || []);
       setSubscription(subRes);
       setTransactions(Array.isArray(txnRes) ? txnRes : []);
+      if (typeof cfgRes?.checkout_enabled === 'boolean') {
+        setCheckoutEnabled(cfgRes.checkout_enabled);
+      }
     } catch (err: any) {
       setLoadError(String(err?.message || 'Unable to load subscription details.').replace(/^HTTP \d+:\s*/, ''));
     } finally {
@@ -90,12 +95,19 @@ export const SubscriptionPlansPanel: React.FC<SubscriptionPlansPanelProps> = ({
 
   const handleCheckout = async (plan: any) => {
     if (checkoutBusy || !accountId) return;
+    if (!checkoutEnabled) {
+      setPaymentMessage(
+        'Online payment checkout is not configured in this environment. Set valid RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Backend/.env to enable Razorpay checkout.'
+      );
+      return;
+    }
     setCheckoutBusy(true);
     setPaymentMessage(`Creating Razorpay order for ${plan.name} (₹${Math.round(plan.price / 100)})...`);
     try {
-      const sdkPromise = loadRazorpayCheckout();
+      const authHeaders = session?.token ? { Authorization: `Bearer ${session.token}` } : undefined;
       const order = await apiFetch('/api/payment/create-order', {
         method: 'POST',
+        headers: authHeaders,
         body: JSON.stringify({ parent_id: accountId, plan_id: plan.plan_id }),
       });
       if (!order?.order_id) {
@@ -103,7 +115,7 @@ export const SubscriptionPlansPanel: React.FC<SubscriptionPlansPanelProps> = ({
         return;
       }
       const keyId = order.key_id;
-      const sdkReady = await sdkPromise;
+      const sdkReady = keyId ? await loadRazorpayCheckout() : false;
       if (!keyId || !sdkReady || !(window as any).Razorpay) {
         setPendingOrderId(order.order_id);
         setPaymentMessage(
@@ -215,12 +227,24 @@ export const SubscriptionPlansPanel: React.FC<SubscriptionPlansPanelProps> = ({
           role="status"
           aria-live="polite"
           className={`p-4 rounded-xl border text-xs font-bold ${
-            /could not|failed|unavailable|pending/i.test(paymentMessage)
+            /could not|failed|unavailable|pending|not configured|error/i.test(paymentMessage)
               ? 'bg-amber-950/60 border-amber-500/40 text-amber-200'
               : 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
           }`}
         >
           {paymentMessage}
+        </div>
+      )}
+
+      {!checkoutEnabled && !isPaidActive && (
+        <div
+          role="status"
+          className="p-4 rounded-xl bg-amber-950/50 border border-amber-500/35 text-xs text-amber-200 flex items-start gap-2.5"
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <div>
+            Online Razorpay checkout is disabled in this environment because <code className="font-mono">RAZORPAY_KEY_ID</code> / <code className="font-mono">RAZORPAY_KEY_SECRET</code> are unset or placeholder values in <code className="font-mono">Backend/.env</code>. Set valid Razorpay test/live keys and restart the backend to test checkout.
+          </div>
         </div>
       )}
 
@@ -329,7 +353,7 @@ export const SubscriptionPlansPanel: React.FC<SubscriptionPlansPanelProps> = ({
                     {p.duration_days} days
                   </span>
                   <Soft3DIcon size="sm" tone={isFree ? 'mint' : 'lavender'}>
-                    {isFree ? <Sparkles /> : <Crown />}
+                    {isFree ? <Cpu /> : <Crown />}
                   </Soft3DIcon>
                 </div>
                 <h3 className="text-lg font-extrabold text-white">{p.name}</h3>
@@ -376,11 +400,12 @@ export const SubscriptionPlansPanel: React.FC<SubscriptionPlansPanelProps> = ({
               ) : (
                 <button
                   type="button"
-                  disabled={checkoutBusy}
+                  disabled={checkoutBusy || !checkoutEnabled}
+                  title={!checkoutEnabled ? 'Configure valid Razorpay keys in Backend/.env to enable online checkout' : undefined}
                   onClick={() => void handleCheckout(p)}
-                  className="btn-glow w-full py-3 rounded-xl text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5 transition-all"
+                  className="btn-glow w-full py-3 rounded-xl text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 transition-all"
                 >
-                  <Sparkles className="w-4 h-4" />
+                  <Cpu className="w-4 h-4" />
                   {checkoutBusy ? 'Opening checkout…' : isPaidActive ? 'Renew / Switch Plan' : 'Upgrade to Premium'}
                 </button>
               )}

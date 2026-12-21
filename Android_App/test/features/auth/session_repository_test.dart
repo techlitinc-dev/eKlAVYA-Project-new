@@ -92,6 +92,51 @@ class FakeAuthRemoteDataSource implements AuthRemoteDataSource {
     if (errorToThrow != null) throw errorToThrow!;
     return nextChildProfile!;
   }
+
+  @override
+  Future<AuthResponse> registerSimple(SimpleRegisterRequest request) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<EmailVerificationSendResponse> sendEmailVerification(
+    EmailVerificationSendRequest request,
+  ) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<VerificationResponse> confirmEmailVerification(
+    EmailVerificationConfirmRequest request,
+  ) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<PhoneOtpSendResponse> sendPhoneOtp(PhoneOtpSendRequest request) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<VerificationResponse> confirmPhoneOtp(
+    PhoneOtpConfirmRequest request,
+  ) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<ForgotPasswordResponse> forgotPassword(
+    ForgotPasswordRequest request,
+  ) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<ResetPasswordResponse> resetPassword(
+    ResetPasswordRequest request,
+  ) async {
+    throw UnimplementedError();
+  }
 }
 
 void main() {

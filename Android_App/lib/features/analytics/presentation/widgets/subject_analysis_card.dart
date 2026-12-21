@@ -235,7 +235,7 @@ class SubjectAnalysisCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Icon(
-                    Icons.auto_awesome,
+                    Icons.psychology_rounded,
                     size: 18,
                     color: EklavyaColors.primaryVariant,
                   ),

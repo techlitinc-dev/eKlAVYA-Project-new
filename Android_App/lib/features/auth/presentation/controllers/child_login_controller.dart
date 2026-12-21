@@ -8,7 +8,7 @@ import '../providers/auth_providers.dart';
 
 /// Validation rules for child login credentials per Phase 07 text.md §2.1.
 abstract final class ChildLoginValidators {
-  static final RegExp _usernameRegex = RegExp(r'^[a-zA-Z0-9_@.]+$');
+  static final RegExp _usernameRegex = RegExp(r'^[a-zA-Z0-9_@.+-]+$');
   static final RegExp _letterRegex = RegExp(r'[a-zA-Z]');
   static final RegExp _digitRegex = RegExp(r'[0-9]');
 
@@ -21,7 +21,7 @@ abstract final class ChildLoginValidators {
       return 'Username or email must be 3–100 characters';
     }
     if (!_usernameRegex.hasMatch(trimmed)) {
-      return 'Letters, numbers, _, @, and . only';
+      return 'Letters, numbers, _, @, +, -, and . only';
     }
     return null;
   }
@@ -51,6 +51,8 @@ class ChildLoginState {
     this.passwordError,
     this.errorMessage,
     this.isSubmitting = false,
+    this.isMaintenanceMode = false,
+    this.maintenanceMessage,
     this.isSuccess = false,
     this.isStudent = false,
   });
@@ -62,6 +64,8 @@ class ChildLoginState {
   final String? passwordError;
   final String? errorMessage;
   final bool isSubmitting;
+  final bool isMaintenanceMode;
+  final String? maintenanceMessage;
   final bool isSuccess;
   final bool isStudent;
 
@@ -77,6 +81,8 @@ class ChildLoginState {
     String? Function()? passwordError,
     String? Function()? errorMessage,
     bool? isSubmitting,
+    bool? isMaintenanceMode,
+    String? Function()? maintenanceMessage,
     bool? isSuccess,
     bool? isStudent,
   }) {
@@ -88,6 +94,10 @@ class ChildLoginState {
       passwordError: passwordError != null ? passwordError() : this.passwordError,
       errorMessage: errorMessage != null ? errorMessage() : this.errorMessage,
       isSubmitting: isSubmitting ?? this.isSubmitting,
+      isMaintenanceMode: isMaintenanceMode ?? this.isMaintenanceMode,
+      maintenanceMessage: maintenanceMessage != null
+          ? maintenanceMessage()
+          : this.maintenanceMessage,
       isSuccess: isSuccess ?? this.isSuccess,
       isStudent: isStudent ?? this.isStudent,
     );
@@ -141,6 +151,14 @@ class ChildLoginController extends StateNotifier<ChildLoginState> {
   /// Submits child login request.
   /// Never logs credentials (text.md §9.5).
   /// On 401: surfaces one generic "Invalid username or password" message (text.md §2.3).
+  void exitMaintenanceMode() {
+    state = state.copyWith(
+      isMaintenanceMode: false,
+      maintenanceMessage: () => null,
+      errorMessage: () => null,
+    );
+  }
+
   Future<bool> submit() async {
     if (!validateAll()) {
       return false;
@@ -149,6 +167,8 @@ class ChildLoginController extends StateNotifier<ChildLoginState> {
     state = state.copyWith(
       isSubmitting: true,
       errorMessage: () => null,
+      isMaintenanceMode: false,
+      maintenanceMessage: () => null,
     );
 
     final result = await _repository.loginChild(
@@ -168,6 +188,16 @@ class ChildLoginController extends StateNotifier<ChildLoginState> {
         return true;
 
       case ApiFailure(:final error):
+        if (error.isMaintenanceMode) {
+          state = state.copyWith(
+            isSubmitting: false,
+            isMaintenanceMode: true,
+            maintenanceMessage: () => error.message,
+            errorMessage: () => null,
+          );
+          return false;
+        }
+
         final msg = switch (error.httpStatus) {
           401 => 'Invalid username or password', // Generic message per text.md §2.3
           0 => 'Unable to connect to server. Please check your network and retry.',

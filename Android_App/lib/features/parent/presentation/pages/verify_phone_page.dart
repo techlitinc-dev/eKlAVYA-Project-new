@@ -1,20 +1,24 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../../../core/design_system/components/error_state.dart';
 import '../../../../core/design_system/components/glass_button.dart';
 import '../../../../core/design_system/components/glass_card.dart';
-import '../../../../core/design_system/components/glass_text_field.dart';
 import '../../../../core/design_system/components/status_pill.dart';
 import '../../../../core/design_system/glass_background.dart';
-import '../../../../core/design_system/tokens/design_tokens.dart';
+import '../../../../core/design_system/tokens/colors.dart';
+import '../../../../core/design_system/tokens/shapes.dart';
+import '../../../../core/design_system/tokens/spacing.dart';
+import '../../../../core/design_system/tokens/typography.dart';
 import '../../../../core/network/api_result.dart';
 import '../../../../router/routes.dart';
+import '../../../auth/presentation/widgets/auth_debug_banner.dart';
 import '../../data/dto/parent_dtos.dart';
 import '../providers/parent_providers.dart';
+import '../widgets/otp_code_input.dart';
 
 /// State for phone OTP verification screen.
 class VerifyPhoneState {
@@ -83,14 +87,21 @@ class VerifyPhoneController extends StateNotifier<VerifyPhoneState> {
   void onOtpChanged(String value) {
     final clean = value.trim();
     String? error;
-    if (clean.isNotEmpty && (clean.length != 6 || !_digitsRegExp.hasMatch(clean))) {
+    if (clean.isNotEmpty &&
+        (clean.length != 6 || !_digitsRegExp.hasMatch(clean))) {
       error = 'OTP must be exactly 6 digits.';
     }
-    state = state.copyWith(otp: clean, otpError: () => error, errorMessage: () => null);
+    state = state.copyWith(
+      otp: clean,
+      otpError: () => error,
+      errorMessage: () => null,
+    );
   }
 
   Future<void> sendOtp() async {
-    if (state.phone.isEmpty || state.resendCooldownSec > 0 || state.isSending) return;
+    if (state.phone.isEmpty || state.resendCooldownSec > 0 || state.isSending) {
+      return;
+    }
 
     state = state.copyWith(isSending: true, errorMessage: () => null);
     final result = await _repository.sendPhoneOtp(state.phone);
@@ -98,7 +109,7 @@ class VerifyPhoneController extends StateNotifier<VerifyPhoneState> {
     if (result is ApiSuccess<PhoneOtpSendResponse>) {
       state = state.copyWith(
         isSending: false,
-        devOtp: () => result.data.otp,
+        devOtp: () => kDebugMode ? result.data.otp : null,
         resendCooldownSec: 60,
       );
       _startCooldown();
@@ -113,6 +124,10 @@ class VerifyPhoneController extends StateNotifier<VerifyPhoneState> {
   void _startCooldown() {
     _cooldownTimer?.cancel();
     _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
       if (state.resendCooldownSec <= 1) {
         timer.cancel();
         state = state.copyWith(resendCooldownSec: 0);
@@ -122,20 +137,31 @@ class VerifyPhoneController extends StateNotifier<VerifyPhoneState> {
     });
   }
 
-  Future<bool> verify() async {
-    if (state.otp.length != 6 || !_digitsRegExp.hasMatch(state.otp)) {
+  Future<bool> verify([String? otpOverride]) async {
+    final otp = (otpOverride ?? state.otp).trim();
+    if (otp.length != 6 || !_digitsRegExp.hasMatch(otp)) {
       state = state.copyWith(
         otpError: () => 'OTP must be exactly 6 digits.',
       );
       return false;
     }
+    if (state.isVerifying) return false;
 
-    state = state.copyWith(isVerifying: true, errorMessage: () => null);
-    final result = await _repository.confirmPhoneOtp(state.phone, state.otp);
+    state = state.copyWith(otp: otp, isVerifying: true, errorMessage: () => null);
+    final result = await _repository.confirmPhoneOtp(state.phone, otp);
 
     if (result is ApiSuccess<VerificationResponse>) {
-      state = state.copyWith(isVerifying: false, isVerified: true);
-      return true;
+      if (result.data.verified) {
+        _cooldownTimer?.cancel();
+        state = state.copyWith(isVerifying: false, isVerified: true);
+        return true;
+      }
+      state = state.copyWith(
+        isVerifying: false,
+        isVerified: false,
+        errorMessage: () => result.data.message ?? 'Invalid or expired OTP.',
+      );
+      return false;
     } else if (result is ApiFailure<VerificationResponse>) {
       state = state.copyWith(
         isVerifying: false,
@@ -161,19 +187,32 @@ final verifyPhoneControllerProvider = StateNotifierProvider.autoDispose
   return VerifyPhoneController(phone: phone, repository: repo);
 });
 
-/// Verify Phone Page specified in Phase 05 text.md §7.3.
+/// Verify Phone Page matching web OTP verification step & auto-submit UX.
 class VerifyPhonePage extends ConsumerWidget {
   const VerifyPhonePage({super.key, required this.phone});
 
   final String phone;
 
+  Future<void> _submitAndFinish(
+    BuildContext context,
+    VerifyPhoneController controller, [
+    String? overrideOtp,
+  ]) async {
+    final ok = await controller.verify(overrideOtp);
+    if (!ok || !context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Account verified — log in')),
+    );
+    context.go(AppRoutes.parentLogin);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(verifyPhoneControllerProvider(phone));
     final controller = ref.read(verifyPhoneControllerProvider(phone).notifier);
-    final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Verify Phone'),
         backgroundColor: Colors.transparent,
@@ -184,50 +223,59 @@ class VerifyPhonePage extends ConsumerWidget {
           child: Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(
-                horizontal: DesignTokens.spacing24,
-                vertical: DesignTokens.spacing16,
+                horizontal: EklavyaSpacing.s6,
+                vertical: EklavyaSpacing.s4,
               ),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 440),
-                child: GlassCard(
-                  padding: const EdgeInsets.all(DesignTokens.spacing24),
-                  child: Column(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const AuthDebugBanner(),
+                    GlassCard(
+                      variant: GlassCardVariant.strong,
+                      padding: const EdgeInsets.all(EklavyaSpacing.s6),
+                      child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const Icon(
                         Icons.sms_rounded,
                         size: 48,
-                        color: DesignTokens.electricCyan,
+                        color: EklavyaColors.primaryStrong,
                       ),
-                      const SizedBox(height: DesignTokens.spacing16),
-                      Text(
+                      const SizedBox(height: EklavyaSpacing.s4),
+                      const Text(
                         'Enter 6-Digit OTP',
-                        style: textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: DesignTokens.textPrimaryDark,
-                        ),
+                        style: EklavyaTypography.h2,
                         textAlign: TextAlign.center,
                       ),
-                      const SizedBox(height: DesignTokens.spacing8),
+                      const SizedBox(height: EklavyaSpacing.s2),
                       Text(
                         'We sent an OTP to:\n${state.phone}',
-                        style: textTheme.bodyMedium?.copyWith(
-                          color: DesignTokens.textSecondaryDark,
+                        style: EklavyaTypography.bodySmall.copyWith(
+                          color: EklavyaColors.textSecondary,
                         ),
                         textAlign: TextAlign.center,
                       ),
-                      const SizedBox(height: DesignTokens.spacing24),
+                      const SizedBox(height: EklavyaSpacing.s2),
+                      Center(
+                        child: TextButton(
+                          onPressed: () => context.go(AppRoutes.parentRegister),
+                          child: const Text('Change phone number'),
+                        ),
+                      ),
+                      const SizedBox(height: EklavyaSpacing.s4),
 
-                      // DEV ONLY Banner
                       if (kDebugMode && state.devOtp != null) ...[
                         Container(
-                          padding: const EdgeInsets.all(DesignTokens.spacing12),
+                          padding: const EdgeInsets.all(EklavyaSpacing.s3),
                           decoration: BoxDecoration(
-                            color: DesignTokens.warningAmber.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(DesignTokens.radius12),
+                            color: EklavyaColors.amberBg,
+                            borderRadius: EklavyaShapes.borderRadiusS,
                             border: Border.all(
-                              color: DesignTokens.warningAmber.withValues(alpha: 0.4),
+                              color: EklavyaColors.warning.withValues(alpha: 0.4),
                             ),
                           ),
                           child: Row(
@@ -236,50 +284,42 @@ class VerifyPhonePage extends ConsumerWidget {
                                 label: 'DEV ONLY',
                                 type: StatusPillType.warning,
                               ),
-                              const SizedBox(width: DesignTokens.spacing8),
+                              const SizedBox(width: EklavyaSpacing.s2),
                               Expanded(
                                 child: Text(
                                   'OTP: ${state.devOtp}',
-                                  style: textTheme.bodyMedium?.copyWith(
+                                  style: EklavyaTypography.bodySmall.copyWith(
                                     fontWeight: FontWeight.bold,
-                                    color: DesignTokens.warningAmber,
+                                    color: EklavyaColors.amberText,
                                   ),
                                 ),
                               ),
                             ],
                           ),
                         ),
-                        const SizedBox(height: DesignTokens.spacing16),
+                        const SizedBox(height: EklavyaSpacing.s4),
                       ],
 
-                      // Error banner
                       if (state.errorMessage != null) ...[
                         ErrorState(
                           title: 'Verification Error',
                           message: state.errorMessage!,
                         ),
-                        const SizedBox(height: DesignTokens.spacing16),
+                        const SizedBox(height: EklavyaSpacing.s4),
                       ],
 
-                      // OTP Input
-                      GlassTextField(
+                      OtpCodeInput(
                         label: '6-Digit OTP',
-                        hint: '123456',
-                        prefixIcon: Icons.lock_clock_rounded,
-                        keyboardType: TextInputType.number,
+                        value: state.otp,
+                        digitsOnly: true,
                         errorText: state.otpError,
+                        enabled: !state.isVerifying,
                         onChanged: controller.onOtpChanged,
-                        textInputAction: TextInputAction.done,
-                        onSubmitted: (_) async {
-                          final ok = await controller.verify();
-                          if (ok && context.mounted) {
-                            context.go(AppRoutes.parentLogin);
-                          }
-                        },
+                        onCompleted: (otp) =>
+                            _submitAndFinish(context, controller, otp),
                       ),
-                      const SizedBox(height: DesignTokens.spacing24),
+                      const SizedBox(height: EklavyaSpacing.s6),
 
-                      // Verify Submit
                       GlassButton(
                         text: 'Confirm OTP',
                         variant: GlassButtonVariant.primary,
@@ -287,16 +327,10 @@ class VerifyPhonePage extends ConsumerWidget {
                         isLoading: state.isVerifying,
                         onPressed: state.isVerifying
                             ? null
-                            : () async {
-                                final ok = await controller.verify();
-                                if (ok && context.mounted) {
-                                  context.go(AppRoutes.parentLogin);
-                                }
-                              },
+                            : () => _submitAndFinish(context, controller),
                       ),
-                      const SizedBox(height: DesignTokens.spacing12),
+                      const SizedBox(height: EklavyaSpacing.s3),
 
-                      // Resend OTP
                       GlassButton(
                         text: state.resendCooldownSec > 0
                             ? 'Resend OTP (${state.resendCooldownSec}s)'
@@ -308,15 +342,16 @@ class VerifyPhonePage extends ConsumerWidget {
                             ? null
                             : controller.sendOtp,
                       ),
-                      const SizedBox(height: DesignTokens.spacing12),
+                      const SizedBox(height: EklavyaSpacing.s3),
 
-                      // Skip for now
                       TextButton(
                         onPressed: () => context.go(AppRoutes.parentLogin),
                         child: const Text('Skip for now and log in'),
                       ),
                     ],
                   ),
+                ),
+                  ],
                 ),
               ),
             ),

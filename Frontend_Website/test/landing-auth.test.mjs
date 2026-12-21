@@ -133,3 +133,28 @@ test('6. Login page has no Teacher tab and ?role=teacher falls back to Student',
   assert.ok(!html.includes('>Teacher<'), 'Teacher tab must not exist');
   assert.ok(html.includes('Student Email'), '?role=teacher must fall back to the default Student login');
 });
+
+test('7. Registration form uses Student Email ID instead of Student Username and checks strong password', async () => {
+  const html = renderWithProviders(
+    React.createElement(AuthAndOnboardingPage, { initialTab: 'register' }),
+    ['/register']
+  );
+
+  assert.ok(html.includes('Student Email ID *'), 'Registration form must show Student Email ID');
+  assert.ok(!html.includes('Student Username *'), 'Student Username must be removed from registration form');
+  assert.ok(html.includes('Set a strong password'), 'Registration form must advertise strong password requirement');
+
+  const valMod = await viteServer.ssrLoadModule('./src/lib/validation.ts');
+  assert.equal(valMod.isValidEmail('student.name+jee@school-edu.in'), true);
+  assert.equal(valMod.isValidEmail('notanemail'), false);
+  assert.equal(valMod.isValidEmail('student@gmail'), false);
+  assert.equal(valMod.getPasswordStrength('weak123').isStrong, false);
+  assert.equal(valMod.getPasswordStrength('Strong@123').isStrong, true);
+});
+
+test('8. Parent login resolves linked child via /api/parent/children (avoids 404 when parent has 0 children)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/pages/LandingAndAuth.tsx', import.meta.url), 'utf8');
+  assert.ok(src.includes('/api/parent/children?parent_id='));
+  assert.ok(!src.includes("api.get(\n            `/api/onboarding/child?parent_id="));
+});

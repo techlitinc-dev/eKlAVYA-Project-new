@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/legacy.dart';
 import '../../../../core/network/api_result.dart';
 import '../../data/datasources/mentor_remote_data_source.dart';
 import '../../data/dtos/mentor_dtos.dart';
+import '../../domain/models/mentor_models.dart';
 import '../../domain/repositories/mentor_repository.dart';
 
 /// 11-language selector options (FR-J3-2).
@@ -31,11 +32,17 @@ class MentorChatMessage {
     required this.role,
     required this.text,
     this.meta,
+    this.createdAt,
+    this.isMockFallback = false,
+    this.isError = false,
   });
 
-  final String role; // user | assistant
+  final String role; // user | assistant | system
   final String text;
   final String? meta;
+  final DateTime? createdAt;
+  final bool isMockFallback;
+  final bool isError;
 }
 
 /// Phase of the Hermes mentor mastery quiz.
@@ -57,13 +64,17 @@ class MentorState {
     this.chatLoading = false,
     this.chatError,
     this.sessionId,
+    this.sessions = const [],
     this.turnsUsed = 0,
     this.dailyCap = 50,
+    this.plan = 'free',
+    this.dailySummary,
     // SSE doubt solver
     this.ssePrompt = '',
     this.sseStageReached,
     this.sseBuffer = '',
     this.sseStreaming = false,
+    this.sseIsMockFallback = false,
     this.sseError,
     // Mastery quiz (GAP-016: server-graded)
     this.quizPhase = MasteryQuizPhase.idle,
@@ -89,13 +100,17 @@ class MentorState {
   final bool chatLoading;
   final String? chatError;
   final String? sessionId;
+  final List<MentorSession> sessions;
   final int turnsUsed;
   final int dailyCap;
+  final String plan;
+  final HermesDailySummary? dailySummary;
 
   final String ssePrompt;
   final String? sseStageReached;
   final String sseBuffer;
   final bool sseStreaming;
+  final bool sseIsMockFallback;
   final String? sseError;
 
   final MasteryQuizPhase quizPhase;
@@ -118,7 +133,8 @@ class MentorState {
       selectedTopic?.conceptWallLocked == true ||
       (progress?.lockedTopics.isNotEmpty ?? false);
 
-  int get turnsRemaining => dailyCap - turnsUsed;
+  int get turnsRemaining =>
+      dailyCap > turnsUsed ? dailyCap - turnsUsed : 0;
 
   MentorState copyWith({
     List<MentorTopicDto>? topics,
@@ -133,12 +149,16 @@ class MentorState {
     bool? chatLoading,
     String? Function()? chatError,
     String? Function()? sessionId,
+    List<MentorSession>? sessions,
     int? turnsUsed,
     int? dailyCap,
+    String? plan,
+    HermesDailySummary? Function()? dailySummary,
     String? ssePrompt,
     String? Function()? sseStageReached,
     String? sseBuffer,
     bool? sseStreaming,
+    bool? sseIsMockFallback,
     String? Function()? sseError,
     MasteryQuizPhase? quizPhase,
     String? Function()? quizAttemptId,
@@ -163,14 +183,19 @@ class MentorState {
       chatLoading: chatLoading ?? this.chatLoading,
       chatError: chatError != null ? chatError() : this.chatError,
       sessionId: sessionId != null ? sessionId() : this.sessionId,
+      sessions: sessions ?? this.sessions,
       turnsUsed: turnsUsed ?? this.turnsUsed,
       dailyCap: dailyCap ?? this.dailyCap,
+      plan: plan ?? this.plan,
+      dailySummary:
+          dailySummary != null ? dailySummary() : this.dailySummary,
       ssePrompt: ssePrompt ?? this.ssePrompt,
       sseStageReached: sseStageReached != null
           ? sseStageReached()
           : this.sseStageReached,
       sseBuffer: sseBuffer ?? this.sseBuffer,
       sseStreaming: sseStreaming ?? this.sseStreaming,
+      sseIsMockFallback: sseIsMockFallback ?? this.sseIsMockFallback,
       sseError: sseError != null ? sseError() : this.sseError,
       quizPhase: quizPhase ?? this.quizPhase,
       quizAttemptId: quizAttemptId != null ? quizAttemptId() : this.quizAttemptId,
@@ -194,6 +219,10 @@ class MentorController extends StateNotifier<MentorState> {
         super(const MentorState()) {
     loadTopics();
     loadProgress();
+    if (_repository is HermesRepository) {
+      loadDailySummary();
+      loadSessions();
+    }
   }
 
   final MentorRepository _repository;
@@ -240,6 +269,70 @@ class MentorController extends StateNotifier<MentorState> {
     }
   }
 
+  Future<void> loadDailySummary() async {
+    final repo = _repository;
+    if (repo is! HermesRepository) return;
+    final result = await repo.getTodaySummary();
+    if (result case ApiSuccess(:final data)) {
+      state = state.copyWith(
+        dailySummary: () => data,
+        turnsUsed: data.chatTurnsToday,
+        dailyCap: data.chatDailyCap,
+        plan: data.plan,
+      );
+    }
+  }
+
+  Future<void> loadSessions() async {
+    final repo = _repository;
+    if (repo is! HermesRepository) return;
+    final result = await repo.listSessions();
+    if (result case ApiSuccess(:final data)) {
+      state = state.copyWith(sessions: data);
+    }
+  }
+
+  Future<void> openSession(String sessionId) async {
+    final repo = _repository;
+    if (repo is! HermesRepository) return;
+    state = state.copyWith(
+      sessionId: () => sessionId,
+      chatLoading: true,
+      chatError: () => null,
+    );
+    final result = await repo.getSessionMessages(sessionId);
+    switch (result) {
+      case ApiSuccess(:final data):
+        state = state.copyWith(
+          chatLoading: false,
+          messages: data
+              .map(
+                (m) => MentorChatMessage(
+                  role: m.role == ChatMessageRole.user ? 'user' : 'assistant',
+                  text: m.text,
+                  createdAt: m.createdAt,
+                  isMockFallback: m.isMockFallback,
+                  isError: m.isError,
+                ),
+              )
+              .toList(growable: false),
+        );
+      case ApiFailure(:final error):
+        state = state.copyWith(
+          chatLoading: false,
+          chatError: () => error.message,
+        );
+    }
+  }
+
+  void startNewSession() {
+    state = state.copyWith(
+      sessionId: () => null,
+      messages: const [],
+      chatError: () => null,
+    );
+  }
+
   void selectTopic(String microTopicId) =>
       state = state.copyWith(selectedTopicId: () => microTopicId);
 
@@ -248,14 +341,26 @@ class MentorController extends StateNotifier<MentorState> {
 
   // ── Socratic chat ───────────────────────────────────────────────────────
 
+  /// Retries the most recent student turn after an explicit failure.
+  Future<void> retryLastMessage() async {
+    for (var i = state.messages.length - 1; i >= 0; i--) {
+      if (state.messages[i].role == 'user') {
+        final prompt = state.messages[i].text;
+        await sendMessage(prompt);
+        return;
+      }
+    }
+  }
+
   Future<void> sendMessage(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty || state.chatLoading) return;
 
+    final now = DateTime.now();
     state = state.copyWith(
       messages: [
         ...state.messages,
-        MentorChatMessage(role: 'user', text: trimmed),
+        MentorChatMessage(role: 'user', text: trimmed, createdAt: now),
       ],
       chatLoading: true,
       chatError: () => null,
@@ -270,10 +375,16 @@ class MentorController extends StateNotifier<MentorState> {
 
     switch (result) {
       case ApiSuccess(:final data):
+        final nextCap = data.dailyCap ?? state.dailyCap;
+        final nextUsed = data.turnsUsed ??
+            (data.turnsRemaining != null
+                ? (nextCap - data.turnsRemaining!).clamp(0, nextCap)
+                : state.turnsUsed + 1);
         state = state.copyWith(
           chatLoading: false,
           sessionId: () => data.sessionId.isEmpty ? state.sessionId : data.sessionId,
-          turnsUsed: state.turnsUsed + 1,
+          turnsUsed: nextUsed,
+          dailyCap: nextCap,
           messages: [
             ...state.messages,
             MentorChatMessage(
@@ -281,12 +392,15 @@ class MentorController extends StateNotifier<MentorState> {
               text: data.answer,
               meta:
                   '${state.selectedTopic?.name ?? 'General'} • ${data.language.toUpperCase()}',
+              createdAt: DateTime.now(),
+              isMockFallback: data.mock,
             ),
           ],
         );
       case ApiFailure(:final error):
         state = state.copyWith(
           chatLoading: false,
+          turnsUsed: error.httpStatus == 429 ? state.dailyCap : state.turnsUsed,
           chatError: () => error.message,
         );
     }
@@ -304,6 +418,7 @@ class MentorController extends StateNotifier<MentorState> {
       sseStageReached: () => '',
       sseBuffer: '',
       sseStreaming: true,
+      sseIsMockFallback: false,
       sseError: () => null,
     );
 
@@ -320,6 +435,7 @@ class MentorController extends StateNotifier<MentorState> {
               ? state.sseStageReached
               : chunk.stage,
           sseBuffer: state.sseBuffer + chunk.delta,
+          sseIsMockFallback: state.sseIsMockFallback || chunk.mock,
         );
       },
       onError: (Object err) {

@@ -29,6 +29,12 @@ os.environ["FIREBASE_CREDENTIALS_PATH"] = os.path.join(
 )
 os.environ["IN_MEMORY_PERSIST"] = "false"
 
+# Keep automated SuperAdmin test suites isolated from developer Backend/.env overrides.
+os.environ["SUPERADMIN_EMAIL"] = "admin@eklavya.ai"
+os.environ["SUPERADMIN_ALLOWED_EMAILS"] = ""
+os.environ.pop("SUPERADMIN_PASSWORD", None)
+os.environ["SUPERADMIN_PASSWORD_HASH"] = "$2b$12$xaGSvIezWdLZjtmp5lXAGOrnr28mXIb00SkaA.4VFZe97VQ6URR26"
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -109,13 +115,23 @@ def app():
 
 @pytest.fixture(autouse=True)
 def fresh_repository(app):
-    """Install a freshly seeded repository before every test."""
+    """Install a freshly seeded repository and reset in-memory rate/config state before every test."""
     from repositories.memory import InMemoryRepository
     from seed import bootstrap_development_data
+    from services import system_config_service
 
     repository = InMemoryRepository()
     bootstrap_development_data(repository)
     app.state.repository = repository
+
+    limiter = _legacy_rate_limiter.get_rate_limiter()
+    limiter.global_requests.clear()
+    limiter.user_requests.clear()
+
+    with system_config_service._AUTHORITY._lock:
+        system_config_service._AUTHORITY._config = system_config_service._default_config_dict()
+        system_config_service._AUTHORITY._last_refresh_monotonic = 0.0
+
     yield repository
 
 

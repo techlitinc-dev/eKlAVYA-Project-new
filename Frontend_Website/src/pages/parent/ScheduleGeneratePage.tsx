@@ -3,7 +3,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Calendar,
   Clock,
-  Sparkles,
+  Cpu,
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
@@ -258,7 +258,7 @@ export const ScheduleGeneratePage: React.FC = () => {
           <div className="relative w-20 h-20 mx-auto">
             <div className="w-full h-full border-4 border-sky-500/20 border-t-sky-500 rounded-full animate-spin" />
             <div className="absolute inset-0 flex items-center justify-center">
-              <Sparkles className="w-8 h-8 text-sky-400 animate-pulse" />
+              <Cpu className="w-8 h-8 text-sky-400 animate-pulse" />
             </div>
           </div>
           <div className="space-y-2">
@@ -437,7 +437,7 @@ export const ScheduleGeneratePage: React.FC = () => {
               disabled={isGenerating || analyticsList.length === 0}
               className="px-8 py-3.5 rounded-2xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-sm cursor-pointer transition-all disabled:opacity-50 shadow-xl shadow-sky-500/20 flex items-center gap-2"
             >
-              <Sparkles className="w-4 h-4" />
+              <Cpu className="w-4 h-4" />
               Generate Study Plan →
             </button>
           </div>

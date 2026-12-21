@@ -1,17 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import '../glass_capabilities.dart';
 import '../tokens/colors.dart';
-import '../tokens/motion.dart';
 import '../tokens/shapes.dart';
 
-/// Shimmer skeleton loader indicating in-flight data fetching.
-///
-/// Features:
-/// - Custom width, height, and radius
-/// - Strong glass surface background
-/// - Animated shimmer sweep with duration [EklavyaMotion.motionSlow] * 2
-/// - Static render without animation under reduced motion
-/// - Accessible busy / loading semantics
+/// Shimmer skeleton loader with `glassSurfaceStrong` base and moving white 40%
+/// gradient sweep; honours `MediaQuery.disableAnimations` and reduced-motion.
 class SkeletonLoader extends StatefulWidget {
   const SkeletonLoader({
     super.key,
@@ -19,7 +12,7 @@ class SkeletonLoader extends StatefulWidget {
     this.height = 16.0,
     double? radius,
     double? borderRadius,
-  }) : radius = borderRadius ?? radius ?? EklavyaShapes.radiusS;
+  }) : radius = borderRadius ?? radius ?? EklavyaShapes.s;
 
   final double? width;
   final double height;
@@ -29,7 +22,8 @@ class SkeletonLoader extends StatefulWidget {
   State<SkeletonLoader> createState() => _SkeletonLoaderState();
 }
 
-class _SkeletonLoaderState extends State<SkeletonLoader> with SingleTickerProviderStateMixin {
+class _SkeletonLoaderState extends State<SkeletonLoader>
+    with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
 
   @override
@@ -37,8 +31,24 @@ class _SkeletonLoaderState extends State<SkeletonLoader> with SingleTickerProvid
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    )..repeat();
+      duration: const Duration(milliseconds: 1500),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    final disabledByMedia = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final isReduced = disabledByMedia || GlassCapabilities.isReducedMotion(context);
+    if (isReduced) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
   }
 
   @override
@@ -49,12 +59,10 @@ class _SkeletonLoaderState extends State<SkeletonLoader> with SingleTickerProvid
 
   @override
   Widget build(BuildContext context) {
-    final isReduced = GlassCapabilities.isReducedMotion(context);
+    final disabledByMedia = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final isReduced = disabledByMedia || GlassCapabilities.isReducedMotion(context);
 
     if (isReduced) {
-      if (_controller.isAnimating) {
-        _controller.stop();
-      }
       return Semantics(
         label: 'Loading',
         child: Container(
@@ -66,10 +74,6 @@ class _SkeletonLoaderState extends State<SkeletonLoader> with SingleTickerProvid
           ),
         ),
       );
-    }
-
-    if (!_controller.isAnimating) {
-      _controller.repeat();
     }
 
     return Semantics(
@@ -86,10 +90,10 @@ class _SkeletonLoaderState extends State<SkeletonLoader> with SingleTickerProvid
               gradient: LinearGradient(
                 begin: Alignment(-1.5 + (_controller.value * 3.0), -0.3),
                 end: Alignment(-0.5 + (_controller.value * 3.0), 0.3),
-                colors: const [
-                  Colors.transparent,
-                  Color(0x1AFFFFFF), // soft shimmer highlight
-                  Colors.transparent,
+                colors: <Color>[
+                  EklavyaColors.glassSurfaceStrong,
+                  Colors.white.withValues(alpha: 0.40),
+                  EklavyaColors.glassSurfaceStrong,
                 ],
               ),
             ),

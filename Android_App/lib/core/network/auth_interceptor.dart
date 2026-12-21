@@ -20,12 +20,34 @@ class AuthInterceptor extends Interceptor {
   final Dio refreshDio;
 
   static const String _retryKey = 'is_auth_retry';
+  static const String idempotencyExtraKey = 'idempotencyKey';
+  static const String idempotencyHeader = 'Idempotency-Key';
 
   /// In-flight refresh completers per role to guarantee single-flight refresh.
   final Map<Role, Completer<bool>> _inFlightRefreshes = {};
 
+  static bool _hasHeader(Map<String, dynamic> headers, String headerName) {
+    final target = headerName.toLowerCase();
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == target) {
+        final value = entry.value;
+        return value != null && (value is! String || value.isNotEmpty);
+      }
+    }
+    return false;
+  }
+
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    // Copy caller-provided idempotency key into HTTP headers when absent.
+    final rawIdempotencyKey = options.extra[idempotencyExtraKey];
+    if (rawIdempotencyKey is String) {
+      final trimmed = rawIdempotencyKey.trim();
+      if (trimmed.isNotEmpty && !_hasHeader(options.headers, idempotencyHeader)) {
+        options.headers[idempotencyHeader] = trimmed;
+      }
+    }
+
     // Skip Bearer token attachment on public authentication & verification routes
     final path = options.path.toLowerCase();
     final isPublicRoute = path.contains('/api/auth/login') ||
@@ -34,13 +56,10 @@ class AuthInterceptor extends Interceptor {
         path.contains('/verify/') ||
         path.contains('/health');
 
-    if (!isPublicRoute) {
-      final existingAuth = options.headers['Authorization'];
-      if (existingAuth == null || (existingAuth is String && existingAuth.isEmpty)) {
-        final session = sessionManager.currentSession;
-        if (session != null && session.token.isNotEmpty) {
-          options.headers['Authorization'] = 'Bearer ${session.token}';
-        }
+    if (!isPublicRoute && !_hasHeader(options.headers, 'Authorization')) {
+      final session = sessionManager.currentSession;
+      if (session != null && session.token.isNotEmpty) {
+        options.headers['Authorization'] = 'Bearer ${session.token}';
       }
     }
 

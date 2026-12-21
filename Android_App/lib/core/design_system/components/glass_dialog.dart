@@ -6,15 +6,7 @@ import '../tokens/spacing.dart';
 import '../tokens/typography.dart';
 import 'glass_button.dart';
 
-/// Modal dialog styled with glassmorphism surface.
-///
-/// Features:
-/// - Title and body message
-/// - Primary confirm action and optional dismiss action
-/// - Destructive variant (danger button styling)
-/// - 45% black scrim (`0x73000000`)
-/// - Large radius (`radiusL = 24`) and large/medium blur
-/// - Barrier dismissal disabled for critical confirmation dialogs
+/// Modal dialog styled with strong Light Lavender pearl-glass surface and `#30204F @ 26%` scrim.
 class GlassDialog extends StatelessWidget {
   const GlassDialog({
     super.key,
@@ -43,52 +35,70 @@ class GlassDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final maxDialogHeight =
+        MediaQuery.sizeOf(context).height - (EklavyaSpacing.s6 * 2);
+
     return Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,
       insetPadding: const EdgeInsets.symmetric(
-        horizontal: EklavyaSpacing.space6,
-        vertical: EklavyaSpacing.space6,
+        horizontal: EklavyaSpacing.s6,
+        vertical: EklavyaSpacing.s6,
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
+        constraints: BoxConstraints(
+          maxWidth: 420,
+          maxHeight: maxDialogHeight > 0 ? maxDialogHeight : 420,
+        ),
         child: GlassSurface(
+          isStrong: true,
           blur: EklavyaShapes.blurMedium,
-          radius: EklavyaShapes.radiusL,
+          radius: EklavyaShapes.l,
           elevation: EklavyaShapes.elevationHigh,
-          padding: const EdgeInsets.all(EklavyaSpacing.space6),
+          padding: const EdgeInsets.all(EklavyaSpacing.s6),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  style: EklavyaTypography.h2.copyWith(
-                    color: EklavyaColors.textPrimary,
+            children: <Widget>[
+              Flexible(
+                fit: FlexFit.loose,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          title,
+                          style: EklavyaTypography.h2.copyWith(
+                            color: EklavyaColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: EklavyaSpacing.s3),
+                      if (content.isNotEmpty)
+                        Text(
+                          content,
+                          style: EklavyaTypography.body.copyWith(
+                            color: EklavyaColors.textSecondary,
+                          ),
+                        ),
+                      if (child != null) ...<Widget>[
+                        const SizedBox(height: EklavyaSpacing.s4),
+                        child!,
+                      ],
+                    ],
                   ),
                 ),
               ),
-              const SizedBox(height: EklavyaSpacing.space3),
-              if (content.isNotEmpty)
-                Text(
-                  content,
-                  style: EklavyaTypography.body.copyWith(
-                    color: EklavyaColors.textSecondary,
-                  ),
-                ),
-              if (child != null) ...[
-                const SizedBox(height: EklavyaSpacing.space4),
-                child!,
-              ],
-              const SizedBox(height: EklavyaSpacing.space6),
+              const SizedBox(height: EklavyaSpacing.s6),
               Wrap(
                 alignment: WrapAlignment.end,
                 crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: EklavyaSpacing.space3,
-                runSpacing: EklavyaSpacing.space2,
-                children: [
+                spacing: EklavyaSpacing.s3,
+                runSpacing: EklavyaSpacing.s2,
+                children: <Widget>[
                   if (dismissLabel != null)
                     GlassButton(
                       label: dismissLabel!,
@@ -97,7 +107,9 @@ class GlassDialog extends StatelessWidget {
                     ),
                   GlassButton(
                     label: confirmLabel,
-                    kind: isDestructive ? GlassButtonKind.danger : GlassButtonKind.primary,
+                    kind: isDestructive
+                        ? GlassButtonKind.danger
+                        : GlassButtonKind.primary,
                     enabled: confirmEnabled,
                     loading: confirmLoading,
                     onPressed: onConfirm ?? () => Navigator.of(context).pop(true),
@@ -112,7 +124,7 @@ class GlassDialog extends StatelessWidget {
   }
 }
 
-/// Helper function to show a [GlassDialog] with the standard 45% black scrim.
+/// Helper function to show a [GlassDialog] with `#30204F @ 26%` scrim.
 Future<T?> showGlassDialog<T>({
   required BuildContext context,
   required String title,
@@ -128,21 +140,16 @@ Future<T?> showGlassDialog<T>({
   return showDialog<T>(
     context: context,
     barrierDismissible: barrierDismissible,
-    barrierColor: const Color(0x73000000), // 45% black scrim per text.md §4.5
+    barrierColor: EklavyaColors.scrim,
     builder: (ctx) => GlassDialog(
       title: title,
       content: content,
       confirmLabel: confirmLabel,
-      onConfirm: onConfirm != null ? () {
-        onConfirm();
-      } : null,
+      onConfirm: onConfirm != null ? () => onConfirm() : null,
       dismissLabel: dismissLabel,
-      onDismiss: onDismiss != null ? () {
-        onDismiss();
-      } : null,
+      onDismiss: onDismiss != null ? () => onDismiss() : null,
       isDestructive: isDestructive,
       child: child,
     ),
   );
 }
-

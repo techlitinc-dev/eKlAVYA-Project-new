@@ -16,17 +16,34 @@ Author: Mentor AI Team
 Version: 1.0.0
 """
 
+import copy
 import json
 import logging
 import os
 import re
+import tempfile
+import threading
 import uuid
+import weakref
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from fastapi import HTTPException, status
 
+from models.question_models import (
+    CMSOption,
+    CMSQuestionCreate,
+    CMSQuestionRecord,
+    CMSQuestionUpdate,
+    cms_record_to_storage,
+    normalize_cms_exam,
+    normalize_cms_subject,
+    slugify_cms_segment,
+    storage_to_cms_dict,
+)
+
 from models.marks_sathee_models import (
+    _STORAGE_CATEGORY_MAP,
     CTGChapterInfo,
     CTGExamSummary,
     CTGGeneratedTestResponse,
@@ -37,6 +54,7 @@ from models.marks_sathee_models import (
     CTGSubjectSummary,
     CTGSubmitRequest,
     CTGSubmitResponse,
+    CollegeCutoffUpsertRequest,
     NcertModuleItem,
     NcertModuleListResponse,
     PYQOption,
@@ -45,6 +63,7 @@ from models.marks_sathee_models import (
     PracticeAttemptRequest,
     PracticeAttemptResponse,
     UserAttemptState,
+    college_to_cms_dict,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,7 +74,14 @@ DATA_FILE = os.path.join(
     "pyq_and_colleges.json",
 )
 
-# Shared in-memory state (mirrored to Firestore when initialized)
+# Inter-thread lock serializing canonical JSON store read-modify-write operations (Task 5.1)
+_DATASET_LOCK = threading.RLock()
+_LIVE_INSTANCES: "weakref.WeakSet[CPYQBAndCTGService]" = weakref.WeakSet()
+
+# VOLATILE: Process-global in-memory store (GAP-008 / SA-TEL-01).
+# Writes mirror to Firestore (pyq_attempts, custom_tests, custom_attempts) when initialized,
+# but custom_tests / custom_attempts are NOT bulk-hydrated on boot (lazy single-doc reads only).
+# Telemetry readers MUST query Firestore directly instead of len(_STATE["custom_tests"]).
 _STATE: Dict[str, Any] = {
     "user_attempts": {},      # {student_id: {question_id: {status, selectedOption, numericalAnswer, isStarred}}}
     "custom_tests": {},       # {test_id: dict}
@@ -110,14 +136,42 @@ def _persist_custom_attempt(record: Dict[str, Any]) -> None:
     db.collection("custom_attempts").document(record["attemptId"]).set(record)
 
 
-def load_pyq_dataset(path: str = DATA_FILE) -> Dict[str, Any]:
-    """Load curated PYQ, NCERT module, and college cutoff dataset."""
+def load_pyq_dataset(path: Optional[str] = None) -> Dict[str, Any]:
+    """Load curated PYQ, NCERT module, and college cutoff dataset under the dataset lock."""
+    target_path = path or DATA_FILE
+    with _DATASET_LOCK:
+        try:
+            with open(target_path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception as exc:
+            logger.error(f"Failed to load {target_path}: {exc}")
+            return {"pyq_questions": [], "ncert_modules": [], "colleges": []}
+
+
+def _atomic_write_json(path: str, payload: Dict[str, Any]) -> None:
+    """Atomically persist JSON payload via temp file in same directory + fsync + os.replace."""
+    abs_path = os.path.abspath(path)
+    parent_dir = os.path.dirname(abs_path)
+    os.makedirs(parent_dir, exist_ok=True)
+    tmp_fd, tmp_name = tempfile.mkstemp(
+        dir=parent_dir,
+        prefix=".pyq_and_colleges_",
+        suffix=".tmp",
+    )
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as exc:
-        logger.error(f"Failed to load {path}: {exc}")
-        return {"pyq_questions": [], "ncert_modules": [], "colleges": []}
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as tmp_fp:
+            json.dump(payload, tmp_fp, indent=2, ensure_ascii=False)
+            tmp_fp.write("\n")
+            tmp_fp.flush()
+            os.fsync(tmp_fp.fileno())
+        os.replace(tmp_name, abs_path)
+    except Exception:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+        raise
 
 
 def evaluate_question_attempt(
@@ -176,13 +230,22 @@ class CPYQBAndCTGService:
     ):
         self.error_recorder = error_recorder
         self.heatmap_recorder = heatmap_recorder
+        self._data_path: Optional[str] = None
+        _LIVE_INSTANCES.add(self)
         self.reload_dataset()
 
-    def reload_dataset(self) -> None:
-        self.dataset = load_pyq_dataset()
+    def _apply_dataset(self, dataset: Dict[str, Any]) -> None:
+        self.dataset = dataset
         self.questions: List[Dict[str, Any]] = self.dataset.get("pyq_questions", [])
-        self.questions_by_id: Dict[str, Dict[str, Any]] = {q["id"]: q for q in self.questions}
+        self.questions_by_id: Dict[str, Dict[str, Any]] = {
+            q["id"]: q for q in self.questions if q.get("id")
+        }
         self.ncert_modules: List[Dict[str, Any]] = self.dataset.get("ncert_modules", [])
+
+    def reload_dataset(self) -> None:
+        with _DATASET_LOCK:
+            dataset = load_pyq_dataset(self._data_path)
+            self._apply_dataset(dataset)
 
     def _get_student_attempts(self, student_id: str) -> Dict[str, Dict[str, Any]]:
         student_attempts = _STATE["user_attempts"].setdefault(student_id, {})
@@ -974,3 +1037,449 @@ class CPYQBAndCTGService:
             )
 
         return NcertModuleListResponse(subjectId=subject_id, modules=modules)
+
+    # ─── 5. Canonical PYQ Storage Contract & CMS Methods (Phase 05 Task 5.1) ───
+
+    def get_dataset(self) -> Dict[str, Any]:
+        """Thread-safe snapshot of the canonical pyq_and_colleges dataset."""
+        with _DATASET_LOCK:
+            return copy.deepcopy(self.dataset)
+
+    def _persist_locked(self, next_dataset: Dict[str, Any]) -> None:
+        """Atomically persist `next_dataset` and hot-reload all live service instances (caller holds _DATASET_LOCK)."""
+        target_path = self._data_path or DATA_FILE
+        _atomic_write_json(target_path, next_dataset)
+        self._apply_dataset(next_dataset)
+        for inst in list(_LIVE_INSTANCES):
+            if inst is not self:
+                inst.reload_dataset()
+
+    def save_dataset(self, dataset: Dict[str, Any]) -> None:
+        """Thread-safe atomic save of canonical dataset + in-process hot-reload."""
+        with _DATASET_LOCK:
+            self._persist_locked(dataset)
+
+    def get_colleges(self) -> List[Dict[str, Any]]:
+        """Thread-safe read of college cutoff rows via the canonical store."""
+        with _DATASET_LOCK:
+            return copy.deepcopy(self.dataset.get("colleges", []))
+
+    def cms_list_colleges(
+        self,
+        *,
+        college_type: Optional[str] = None,
+        q: Optional[str] = None,
+        branch: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Dict[str, Any]:
+        """List colleges with type/branch/search filters, branch count, year range & pagination."""
+        raw_cols = self.get_colleges()
+        type_filter = (college_type or "").strip().upper()
+        q_needle = (q or "").strip().lower()
+        branch_needle = (branch or "").strip().lower()
+
+        filtered: List[Dict[str, Any]] = []
+        for col in raw_cols:
+            cms_col = college_to_cms_dict(col)
+            if type_filter and type_filter != "ALL":
+                if cms_col["type"].upper() != type_filter:
+                    continue
+            if branch_needle and branch_needle != "all":
+                branch_matched = any(
+                    branch_needle == str(b.get("branchCode") or "").lower()
+                    or branch_needle == str(b.get("branchName") or "").lower()
+                    or branch_needle in str(b.get("branchName") or "").lower()
+                    or branch_needle in str(b.get("branchCode") or "").lower()
+                    for b in cms_col["branches"]
+                )
+                if not branch_matched:
+                    continue
+            if q_needle:
+                haystack_parts = [
+                    cms_col["college_id"],
+                    cms_col["name"],
+                    cms_col["type"],
+                    cms_col["location"],
+                ] + [
+                    f"{b.get('branchCode', '')} {b.get('branchName', '')}"
+                    for b in cms_col["branches"]
+                ]
+                if q_needle not in " ".join(haystack_parts).lower():
+                    continue
+            filtered.append(cms_col)
+
+        total = len(filtered)
+        page_items = filtered[offset : offset + limit]
+        return {
+            "status": True,
+            "totalCount": total,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "items": page_items,
+            "colleges": page_items,
+        }
+
+    def cms_upsert_college_cutoff(
+        self,
+        college_id: str,
+        payload: Union[CollegeCutoffUpsertRequest, Dict[str, Any]],
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """Validate target college + canonical branch, atomically upsert cutoff row(s), return `(before, after)`."""
+        req = (
+            payload
+            if isinstance(payload, CollegeCutoffUpsertRequest)
+            else CollegeCutoffUpsertRequest.model_validate(payload)
+        )
+        req_branch = (req.branch if req.branch is not None else req.branchCode) or ""
+        req_branch_lower = req_branch.strip().lower()
+        year_str = str(req.year)
+
+        with _DATASET_LOCK:
+            dataset = copy.deepcopy(self.dataset)
+            colleges = dataset.setdefault("colleges", [])
+            target_college: Optional[Dict[str, Any]] = None
+            for col in colleges:
+                if str(col.get("id") or "").lower() == college_id.lower():
+                    target_college = col
+                    break
+            if target_college is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"College not found: {college_id}",
+                )
+
+            target_branch: Optional[Dict[str, Any]] = None
+            for br in target_college.get("branches", []):
+                bcode = str(br.get("branchCode") or "").strip().lower()
+                bname = str(br.get("branchName") or "").strip().lower()
+                if req_branch_lower in (bcode, bname):
+                    target_branch = br
+                    break
+
+            if target_branch is None:
+                allowed = [br.get("branchCode") for br in target_college.get("branches", [])]
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=(
+                        f"Unknown branch '{req_branch}' for college '{college_id}'. "
+                        f"Allowed canonical branches: {allowed}"
+                    ),
+                )
+
+            before_cms = college_to_cms_dict(target_college)
+
+            year_cutoffs = dict((target_branch.get("cutoffs") or {}).get(year_str) or {})
+            quota_cutoffs = dict(target_branch.get("quota_cutoffs") or {})
+
+            if req.cutoffs is not None:
+                for cat, rank_val in req.cutoffs.items():
+                    storage_cat = _STORAGE_CATEGORY_MAP.get(cat, cat)
+                    year_cutoffs[storage_cat] = rank_val
+                    year_cutoffs[cat] = rank_val
+                    q_key = f"{year_str}|{cat}|{req.quota}"
+                    quota_cutoffs[q_key] = {
+                        "category": cat,
+                        "quota": req.quota,
+                        "closing_rank": rank_val,
+                        "year": int(req.year),
+                    }
+                if req.seats is not None:
+                    target_branch["seats"] = req.seats
+            else:
+                assert req.category is not None and req.closing_rank is not None
+                cat = req.category
+                rank_val = int(req.closing_rank)
+                storage_cat = _STORAGE_CATEGORY_MAP.get(cat, cat)
+                if req.quota == "AI" or storage_cat not in year_cutoffs:
+                    year_cutoffs[storage_cat] = rank_val
+                    year_cutoffs[cat] = rank_val
+                q_key = f"{year_str}|{cat}|{req.quota}"
+                quota_cutoffs[q_key] = {
+                    "category": cat,
+                    "quota": req.quota,
+                    "closing_rank": rank_val,
+                    "year": int(req.year),
+                }
+
+            target_branch.setdefault("cutoffs", {})[year_str] = year_cutoffs
+            target_branch["quota_cutoffs"] = quota_cutoffs
+            target_branch["updated_at"] = _iso_now()
+            target_college["updated_at"] = _iso_now()
+
+            self._persist_locked(dataset)
+            return before_cms, college_to_cms_dict(target_college)
+
+    def update_college_cutoffs(
+        self,
+        college_id: str,
+        *,
+        branch_code: str,
+        year: str,
+        cutoffs: Dict[str, int],
+        seats: Optional[int] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Backward-compatible wrapper preserving dict return on college updates."""
+        _, after = self.cms_upsert_college_cutoff(
+            college_id,
+            {"branchCode": branch_code, "year": year, "cutoffs": cutoffs, "seats": seats},
+        )
+        return after
+
+    def _generate_cms_question_id(
+        self, exam_id: str, year: int, topic_or_chapter: str
+    ) -> str:
+        slug = slugify_cms_segment(topic_or_chapter, default="q")[:16]
+        return f"q_{exam_id}_{year}_{slug}_{uuid.uuid4().hex[:8]}"
+
+    def cms_list_questions(
+        self,
+        *,
+        exam: Optional[str] = None,
+        subject: Optional[str] = None,
+        chapter: Optional[str] = None,
+        year: Optional[int] = None,
+        q_type: Optional[str] = None,
+        published: Optional[bool] = None,
+        search: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Dict[str, Any]:
+        """List PYQ questions (admin view, including unpublished & solutions) with filters."""
+        with _DATASET_LOCK:
+            rows = list(self.questions)
+
+        norm_exam_id: Optional[str] = None
+        if exam and exam.strip().lower() != "all":
+            try:
+                norm_exam_id = normalize_cms_exam(exam)[1]
+            except ValueError:
+                norm_exam_id = exam.strip().lower()
+
+        norm_subject_id: Optional[str] = None
+        if subject and subject.strip().lower() != "all":
+            try:
+                norm_subject_id = normalize_cms_subject(subject)[1]
+            except ValueError:
+                norm_subject_id = subject.strip().lower()
+
+        filtered: List[Dict[str, Any]] = []
+        for raw in rows:
+            if norm_exam_id and str(raw.get("examId") or "").lower() != norm_exam_id:
+                continue
+            if norm_subject_id and str(raw.get("subjectId") or "").lower() != norm_subject_id:
+                continue
+            if chapter and chapter.strip():
+                cl = chapter.strip().lower()
+                if (
+                    cl not in str(raw.get("chapter") or "").lower()
+                    and cl != str(raw.get("chapterId") or "").lower()
+                ):
+                    continue
+            if year is not None and int(raw.get("year") or 0) != int(year):
+                continue
+            if q_type and q_type.strip().lower() != "all":
+                if str(raw.get("type") or "").upper() != q_type.strip().upper():
+                    continue
+            if published is not None:
+                is_pub = raw.get("published") is not False
+                if is_pub != bool(published):
+                    continue
+            if search and search.strip():
+                sl = search.strip().lower()
+                haystack = " ".join(
+                    [
+                        str(raw.get("id") or ""),
+                        str(raw.get("statementHtml") or raw.get("statement_html") or ""),
+                        str(raw.get("chapter") or ""),
+                        str(raw.get("topic") or ""),
+                    ]
+                ).lower()
+                if sl not in haystack:
+                    continue
+            filtered.append(storage_to_cms_dict(raw))
+
+        total = len(filtered)
+        return {
+            "items": filtered[offset : offset + limit],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+    def cms_get_question(self, question_id: str) -> Dict[str, Any]:
+        """Return a single canonical CMS question dict or raise 404."""
+        with _DATASET_LOCK:
+            raw = self.questions_by_id.get(question_id)
+            if raw is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Question not found: {question_id}",
+                )
+            return storage_to_cms_dict(raw)
+
+    def cms_create_question(
+        self,
+        payload: Union[CMSQuestionCreate, Dict[str, Any]],
+        extra_fields: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Validate, atomically insert, persist, and hot-reload a new CMS question."""
+        model = (
+            payload
+            if isinstance(payload, CMSQuestionCreate)
+            else CMSQuestionCreate.model_validate(payload)
+        )
+        now_iso = _iso_now()
+        _, exam_id = normalize_cms_exam(model.exam)
+
+        with _DATASET_LOCK:
+            dataset = copy.deepcopy(self.dataset)
+            questions = dataset.setdefault("pyq_questions", [])
+            existing_ids = {q.get("id") for q in questions}
+
+            q_id = (
+                model.id.strip()
+                if model.id and model.id.strip()
+                else self._generate_cms_question_id(
+                    exam_id, model.year, model.topic or model.chapter
+                )
+            )
+            if q_id in existing_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Question id already exists: {q_id}",
+                )
+
+            record = CMSQuestionRecord(
+                id=q_id,
+                exam=model.exam,
+                year=model.year,
+                shift=model.shift,
+                subject=model.subject,
+                chapter=model.chapter,
+                topic=model.topic,
+                type=model.type,
+                statement_html=model.statement_html,
+                options=model.options,
+                correct_option=model.correct_option,
+                correct_numeric=model.correct_numeric,
+                solution_html=model.solution_html,
+                difficulty=model.difficulty,
+                source_ref=model.source_ref,
+                published=model.published,
+                created_at=now_iso,
+                updated_at=now_iso,
+            )
+            storage_row = cms_record_to_storage(record, existing=extra_fields)
+            storage_row["id"] = q_id
+            storage_row["hasVideoSolution"] = bool(storage_row.get("hasVideoSolution", True))
+            storage_row.setdefault("videoContentId", f"vdo_{q_id}")
+            questions.insert(0, storage_row)
+            self._persist_locked(dataset)
+            return storage_to_cms_dict(storage_row)
+
+    def cms_update_question(
+        self,
+        question_id: str,
+        payload: Union[CMSQuestionUpdate, Dict[str, Any]],
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """Partially update and re-validate a stored question atomically, returning `(before, after)`."""
+        patch_model = (
+            payload
+            if isinstance(payload, CMSQuestionUpdate)
+            else CMSQuestionUpdate.model_validate(payload)
+        )
+        patch = patch_model.model_dump(exclude_unset=True, exclude_none=False)
+        # Drop explicit None on fields that weren't explicitly cleared except source_ref
+        filtered_patch = {
+            k: v for k, v in patch.items() if v is not None or k in ("source_ref", "correct_option", "correct_numeric")
+        }
+
+        with _DATASET_LOCK:
+            dataset = copy.deepcopy(self.dataset)
+            questions = dataset.setdefault("pyq_questions", [])
+            target_idx: Optional[int] = None
+            for idx, raw in enumerate(questions):
+                if raw.get("id") == question_id:
+                    target_idx = idx
+                    break
+            if target_idx is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Question not found: {question_id}",
+                )
+
+            existing_raw = questions[target_idx]
+            before_cms = storage_to_cms_dict(existing_raw)
+            merged_input = {**before_cms, **filtered_patch}
+            # Validate merged state strictly through CMSQuestionCreate rules
+            validated = CMSQuestionCreate.model_validate(merged_input)
+            now_iso = _iso_now()
+            created_at = before_cms.get("created_at") or now_iso
+            after_record = CMSQuestionRecord(
+                id=question_id,
+                exam=validated.exam,
+                year=validated.year,
+                shift=validated.shift,
+                subject=validated.subject,
+                chapter=validated.chapter,
+                topic=validated.topic,
+                type=validated.type,
+                statement_html=validated.statement_html,
+                options=validated.options,
+                correct_option=validated.correct_option,
+                correct_numeric=validated.correct_numeric,
+                solution_html=validated.solution_html,
+                difficulty=validated.difficulty,
+                source_ref=validated.source_ref,
+                published=validated.published,
+                created_at=created_at,
+                updated_at=now_iso,
+            )
+            storage_row = cms_record_to_storage(after_record, existing=existing_raw)
+            questions[target_idx] = storage_row
+            self._persist_locked(dataset)
+            return before_cms, storage_to_cms_dict(storage_row)
+
+    def cms_delete_question(self, question_id: str) -> Dict[str, Any]:
+        """Hard-delete a question atomically and return its pre-deletion CMS snapshot."""
+        with _DATASET_LOCK:
+            dataset = copy.deepcopy(self.dataset)
+            questions = dataset.setdefault("pyq_questions", [])
+            removed: Optional[Dict[str, Any]] = None
+            kept: List[Dict[str, Any]] = []
+            for raw in questions:
+                if raw.get("id") == question_id and removed is None:
+                    removed = storage_to_cms_dict(raw)
+                else:
+                    kept.append(raw)
+            if removed is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Question not found: {question_id}",
+                )
+            dataset["pyq_questions"] = kept
+            self._persist_locked(dataset)
+            return removed
+
+    def cms_set_published(
+        self, question_id: str, published: bool
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """Toggle published visibility atomically and return `(before, after)`."""
+        with _DATASET_LOCK:
+            dataset = copy.deepcopy(self.dataset)
+            questions = dataset.setdefault("pyq_questions", [])
+            for idx, raw in enumerate(questions):
+                if raw.get("id") == question_id:
+                    before_cms = storage_to_cms_dict(raw)
+                    updated_raw = dict(raw)
+                    updated_raw["published"] = bool(published)
+                    updated_raw["updated_at"] = _iso_now()
+                    questions[idx] = updated_raw
+                    self._persist_locked(dataset)
+                    return before_cms, storage_to_cms_dict(updated_raw)
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Question not found: {question_id}",
+            )

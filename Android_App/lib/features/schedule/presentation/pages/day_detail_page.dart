@@ -1,16 +1,20 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/design_system/components/empty_state.dart';
+import '../../../../core/design_system/components/error_state.dart';
 import '../../../../core/design_system/components/glass_button.dart';
 import '../../../../core/design_system/components/glass_card.dart';
 import '../../../../core/design_system/components/status_pill.dart';
 import '../../../../core/design_system/glass_background.dart';
 import '../../../../core/design_system/tokens/colors.dart';
+import '../../../../core/design_system/tokens/shapes.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
 import '../../data/dto/schedule_dtos.dart';
 import '../providers/schedule_providers.dart';
 import '../widgets/day_completion_sheet.dart';
+import '../widgets/study_materials_panel.dart';
 
 /// Detailed view of a single study day with topics, subtopics, resources, goals,
 /// milestones, and child completion actions (Phase 11 text.md §5.3).
@@ -129,6 +133,122 @@ class _DayDetailPageState extends ConsumerState<DayDetailPage> {
     );
   }
 
+  void _openTaskSheet(DailyTopic topic, ScheduleDay day, Schedule schedule) {
+    final durationMinutes = (topic.estimatedHours * 60).round();
+    final subjectStyle = _subjectTint(topic.subject);
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.78,
+        minChildSize: 0.5,
+        maxChildSize: 0.95,
+        builder: (sheetCtx, scrollController) => SafeArea(
+          key: const Key('day_task_detail_sheet'),
+          child: ListView(
+            controller: scrollController,
+            padding: const EdgeInsets.all(EklavyaSpacing.space4),
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: EklavyaSpacing.space2,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: subjectStyle.bg,
+                      borderRadius:
+                          BorderRadius.circular(EklavyaShapes.radiusChip),
+                    ),
+                    child: Text(
+                      topic.subject,
+                      style: EklavyaTypography.caption.copyWith(
+                        color: subjectStyle.fg,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: EklavyaSpacing.space2),
+                  Text(
+                    '$durationMinutes min',
+                    style: EklavyaTypography.caption.copyWith(
+                      color: EklavyaColors.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: EklavyaSpacing.space2),
+              Text(topic.topic, style: EklavyaTypography.h1),
+              if (topic.goals.isNotEmpty) ...[
+                const SizedBox(height: EklavyaSpacing.space2),
+                Text(
+                  topic.goals.join(' • '),
+                  style: EklavyaTypography.body.copyWith(
+                    color: EklavyaColors.textSecondary,
+                  ),
+                ),
+              ],
+              const SizedBox(height: EklavyaSpacing.space4),
+              StudyMaterialsPanel(
+                examType: schedule.examType,
+                subject: topic.subject,
+                topic: topic.topic,
+                studentId: schedule.studentId,
+                isParent: widget.isParent,
+              ),
+              if (!widget.isParent) ...[
+                const SizedBox(height: EklavyaSpacing.space3),
+                GlassButton(
+                  label: 'Mark Day Complete',
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    _openCompletionSheet();
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  ({Color bg, Color fg}) _subjectTint(String subject) {
+    final s = subject.toLowerCase();
+    if (s.contains('phys')) {
+      return (
+        bg: EklavyaColors.primary.withAlpha(0x24),
+        fg: EklavyaColors.primaryStrong,
+      );
+    }
+    if (s.contains('chem')) {
+      return (
+        bg: EklavyaColors.emeraldBg,
+        fg: EklavyaColors.emeraldText,
+      );
+    }
+    if (s.contains('math')) {
+      return (
+        bg: EklavyaColors.amberBg,
+        fg: EklavyaColors.amberText,
+      );
+    }
+    if (s.contains('bio')) {
+      return (
+        bg: EklavyaColors.softPink,
+        fg: EklavyaColors.error,
+      );
+    }
+    return (
+      bg: EklavyaColors.glassSurfaceStrong,
+      fg: EklavyaColors.textPrimary,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final day = _day;
@@ -150,29 +270,16 @@ class _DayDetailPageState extends ConsumerState<DayDetailPage> {
           child: Center(
             child: Padding(
               padding: const EdgeInsets.all(EklavyaSpacing.space4),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(
-                    Icons.event_busy_outlined,
-                    size: 48,
-                    color: EklavyaColors.textSecondary,
-                  ),
-                  const SizedBox(height: EklavyaSpacing.space3),
-                  Text(
-                    _error ?? 'This schedule day could not be loaded.',
-                    textAlign: TextAlign.center,
-                    style: EklavyaTypography.body.copyWith(
-                      color: EklavyaColors.textSecondary,
+              child: _error != null
+                  ? ErrorState(
+                      title: 'Day details unavailable',
+                      message: _error!,
+                      onRetry: _loadFromBackend,
+                    )
+                  : EmptyState(
+                      title: 'No schedule day found',
+                      message: 'Day ${widget.dayNumber} is not available yet.',
                     ),
-                  ),
-                  const SizedBox(height: EklavyaSpacing.space3),
-                  GlassButton(
-                    label: 'Retry',
-                    onPressed: _loadFromBackend,
-                  ),
-                ],
-              ),
             ),
           ),
         ),
@@ -257,7 +364,7 @@ class _DayDetailPageState extends ConsumerState<DayDetailPage> {
                 )
               else
                 for (final topic in day.topics) ...[
-                  _buildTopicCard(topic),
+                  _buildTopicCard(topic, day, schedule),
                   const SizedBox(height: EklavyaSpacing.space3),
                 ],
 
@@ -326,34 +433,82 @@ class _DayDetailPageState extends ConsumerState<DayDetailPage> {
     );
   }
 
-  Widget _buildTopicCard(DailyTopic topic) {
-    return GlassCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Text(
-                  topic.topic,
-                  style: EklavyaTypography.h2,
+  Widget _buildTopicCard(DailyTopic topic, ScheduleDay day, Schedule schedule) {
+    final subjectStyle = _subjectTint(topic.subject);
+    final durationMinutes = (topic.estimatedHours * 60).round();
+    final isDayDone = day.completed || day.completionPercentage >= 100.0;
+
+    return InkWell(
+      key: Key('day_task_card_${topic.topic}'),
+      onTap: () => _openTaskSheet(topic, day, schedule),
+      borderRadius: BorderRadius.circular(EklavyaShapes.radiusL),
+      child: GlassCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: EklavyaSpacing.space2,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: subjectStyle.bg,
+                    borderRadius:
+                        BorderRadius.circular(EklavyaShapes.radiusChip),
+                  ),
+                  child: Text(
+                    topic.subject,
+                    style: EklavyaTypography.caption.copyWith(
+                      color: subjectStyle.fg,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
-              ),
-              StatusPill(
-                status: _mapPriority(topic.priority),
-                label: topic.priority.toUpperCase(),
-              ),
-            ],
-          ),
-          const SizedBox(height: EklavyaSpacing.space1),
-          Text(
-            'Subject: ${topic.subject} • Estimated Time: ${topic.estimatedHours.toStringAsFixed(1)} hrs',
-            style: EklavyaTypography.caption.copyWith(
-              color: EklavyaColors.textSecondary,
+                const SizedBox(width: EklavyaSpacing.space2),
+                Text(
+                  '$durationMinutes min',
+                  style: EklavyaTypography.caption.copyWith(
+                    color: EklavyaColors.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const Spacer(),
+                if (isDayDone) ...[
+                  const Icon(
+                    Icons.check_circle_rounded,
+                    size: 16,
+                    color: EklavyaColors.success,
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                StatusPill(
+                  status: isDayDone
+                      ? EklavyaStatus.completed
+                      : _mapPriority(topic.priority),
+                  label: topic.priority.toUpperCase(),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: EklavyaSpacing.space3),
+            const SizedBox(height: EklavyaSpacing.space1),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    topic.topic,
+                    style: EklavyaTypography.h2,
+                  ),
+                ),
+                const Icon(
+                  Icons.menu_book_outlined,
+                  size: 18,
+                  color: EklavyaColors.primaryStrong,
+                ),
+              ],
+            ),
+            const SizedBox(height: EklavyaSpacing.space2),
 
           // Subtopics
           if (topic.subtopics.isNotEmpty) ...[
@@ -420,6 +575,7 @@ class _DayDetailPageState extends ConsumerState<DayDetailPage> {
             ],
           ],
         ],
+      ),
       ),
     );
   }

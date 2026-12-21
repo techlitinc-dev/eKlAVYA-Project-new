@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, RefreshCw, AlertCircle, Sparkles } from 'lucide-react';
+import { X, RefreshCw, AlertCircle, Cpu } from 'lucide-react';
 import { Schedule } from '../../types/schedule';
 import { scheduleApi } from '../../services/scheduleApi';
 
@@ -51,7 +51,7 @@ export const RegenerateModal: React.FC<RegenerateModalProps> = ({
         <div className="flex items-center justify-between border-b border-slate-800 pb-4">
           <div>
             <h3 className="text-xl font-extrabold text-white flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-indigo-400" />
+              <Cpu className="w-5 h-5 text-indigo-400" />
               Adaptively Regenerate Plan
             </h3>
             <p className="text-xs text-slate-400 mt-1">

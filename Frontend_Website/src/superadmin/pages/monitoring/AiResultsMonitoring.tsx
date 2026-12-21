@@ -1,19 +1,35 @@
 import React, { useState } from 'react';
 import { getMonitoringAnalytics } from '../../api';
+import type { DurabilityClass, WorkflowStatsResponse } from '../../types';
 import { MonitoringShell } from './MonitoringShell';
 import { useMonitoringFeed } from './useMonitoringFeed';
 import { ANALYTICS_COLUMNS, ANALYTICS_FILTERS } from './spec';
 
-export const AiResultsMonitoring: React.FC = () => {
+export interface MonitoringPageProps {
+  initialData?: {
+    rows?: any[];
+    total?: number;
+    generatedAt?: string | null;
+    durability?: DurabilityClass | null;
+    workflowStats?: WorkflowStatsResponse | null;
+  } | null;
+}
+
+export const AiResultsMonitoring: React.FC<MonitoringPageProps> = ({ initialData = null }) => {
   const [filters, setFilters] = useState(ANALYTICS_FILTERS);
   const filterMap: Record<string, string> = Object.fromEntries(
-    filters.map((f) => [f.id, f.selectedValue])
+    filters.map((f) => [f.id, f.selectedValue || 'all'])
   );
-  const { rows, total, loading, error, refresh } = useMonitoringFeed(
-    getMonitoringAnalytics,
-    'reports',
-    filterMap
-  );
+  const {
+    rows,
+    total,
+    generatedAt,
+    durability,
+    workflowStats,
+    loading,
+    error,
+    refresh,
+  } = useMonitoringFeed(getMonitoringAnalytics, 'reports', filterMap, { initialData });
 
   return (
     <MonitoringShell
@@ -27,6 +43,9 @@ export const AiResultsMonitoring: React.FC = () => {
       onReset={() => setFilters(ANALYTICS_FILTERS)}
       rows={rows}
       total={total}
+      generatedAt={generatedAt}
+      durability={durability}
+      workflowStats={workflowStats}
       loading={loading}
       error={error}
       onRefresh={refresh}

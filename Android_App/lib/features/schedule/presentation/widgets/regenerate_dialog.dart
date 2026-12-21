@@ -26,7 +26,13 @@ class RegenerateDialog extends ConsumerStatefulWidget {
 }
 
 class _RegenerateDialogState extends ConsumerState<RegenerateDialog> {
+  static const List<({String code, String label})> _reasons = [
+    (code: 'MISSED_SESSION', label: 'Missed Session'),
+    (code: 'PRACTICE_TEST', label: 'Practice Test'),
+  ];
+
   late TextEditingController _dayController;
+  String _selectedReason = 'MISSED_SESSION';
   bool _isSubmitting = false;
   String? _errorMessage;
 
@@ -69,6 +75,7 @@ class _RegenerateDialogState extends ConsumerState<RegenerateDialog> {
     final result = await parentRepo.regenerateSchedule(
       widget.schedule.scheduleId,
       dayNum,
+      reason: _selectedReason,
     );
 
     if (!mounted) return;
@@ -136,6 +143,27 @@ class _RegenerateDialogState extends ConsumerState<RegenerateDialog> {
                 ),
                 onChanged: (_) => setState(() {}),
               ),
+            ),
+            const SizedBox(height: EklavyaSpacing.space3),
+            Text(
+              'Reason',
+              style: EklavyaTypography.caption.copyWith(
+                color: EklavyaColors.textSecondary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: EklavyaSpacing.space1),
+            Wrap(
+              spacing: EklavyaSpacing.space2,
+              children: [
+                for (final r in _reasons)
+                  ChoiceChip(
+                    key: ValueKey<String>('regenerate_reason_${r.code}'),
+                    label: Text(r.label),
+                    selected: _selectedReason == r.code,
+                    onSelected: (_) => setState(() => _selectedReason = r.code),
+                  ),
+              ],
             ),
             if (_errorMessage != null) ...[
               const SizedBox(height: EklavyaSpacing.space2),

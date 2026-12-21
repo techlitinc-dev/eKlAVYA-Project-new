@@ -447,3 +447,86 @@ def test_superadmin_logout_revokes_token_and_blocks_further_access(client: TestC
     fresh_headers = {"Authorization": f"Bearer {new_token}"}
     fresh_overview = client.get("/api/superadmin/overview", headers=fresh_headers)
     assert fresh_overview.status_code == 200
+
+
+def test_non_superadmin_and_disabled_accounts_rejected_at_superadmin_login(client: TestClient):
+    """Registered parent/student/disabled accounts must fail SuperAdmin login cleanly (401)."""
+    from utils.firebase_config import get_firestore_client
+    from utils.password_utils import hash_password
+
+    db = get_firestore_client()
+    db.collection("parents").document("parent_disabled_test").set(
+        {
+            "parent_id": "parent_disabled_test",
+            "email": "disabled.parent@example.com",
+            "role": "parent",
+            "disabled": True,
+            "password_hash": hash_password("ParentPass123!"),
+        }
+    )
+    db.collection("parents").document("parent_active_test").set(
+        {
+            "parent_id": "parent_active_test",
+            "email": "active.parent@example.com",
+            "role": "parent",
+            "disabled": False,
+            "password_hash": hash_password("ParentPass123!"),
+        }
+    )
+
+    for email, pw in (
+        ("disabled.parent@example.com", "ParentPass123!"),
+        ("disabled.parent@example.com", "SuperAdmin123!"),
+        ("active.parent@example.com", "ParentPass123!"),
+        ("active.parent@example.com", "SuperAdmin123!"),
+        ("unknown.user@example.com", "SuperAdmin123!"),
+    ):
+        resp = client.post("/api/superadmin/login", json={"email": email, "password": pw})
+        assert resp.status_code == 401
+        assert "token" not in resp.json()
+
+
+def test_custom_superadmin_email_and_bcrypt_hash_authentication(client: TestClient, monkeypatch):
+    """Custom SUPERADMIN_EMAIL + bcrypt SUPERADMIN_PASSWORD_HASH replaces default credentials cleanly."""
+    import bcrypt
+
+    custom_email = "custom.operator@eklavya.ai"
+    custom_password = "OperatorStrongPassword!2026"
+    custom_hash = bcrypt.hashpw(custom_password.encode("utf-8"), bcrypt.gensalt(rounds=12)).decode("utf-8")
+
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("SUPERADMIN_EMAIL", custom_email)
+    monkeypatch.setenv("SUPERADMIN_ALLOWED_EMAILS", "")
+    monkeypatch.delenv("SUPERADMIN_PASSWORD", raising=False)
+    monkeypatch.setenv("SUPERADMIN_PASSWORD_HASH", custom_hash)
+
+    # Old default account no longer works (no duplicate SuperAdmin identities)
+    old_resp = client.post(
+        "/api/superadmin/login",
+        json={"email": "admin@eklavya.ai", "password": "SuperAdmin123!"},
+    )
+    assert old_resp.status_code == 401
+
+    # Wrong password for new email rejected cleanly
+    bad_resp = client.post(
+        "/api/superadmin/login",
+        json={"email": custom_email, "password": "WrongPassword999!"},
+    )
+    assert bad_resp.status_code == 401
+
+    # Valid new credentials issue SuperAdmin JWT and grant /overview access
+    ok_resp = client.post(
+        "/api/superadmin/login",
+        json={"email": custom_email, "password": custom_password},
+    )
+    assert ok_resp.status_code == 200
+    data = ok_resp.json()
+    assert data["role"] == "superadmin"
+    assert data["email"] == custom_email
+    assert "token" in data
+
+    overview_resp = client.get(
+        "/api/superadmin/overview",
+        headers={"Authorization": f"Bearer {data['token']}"},
+    )
+    assert overview_resp.status_code == 200

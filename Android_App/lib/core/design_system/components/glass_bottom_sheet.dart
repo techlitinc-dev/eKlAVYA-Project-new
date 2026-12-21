@@ -6,13 +6,7 @@ import '../tokens/shapes.dart';
 import '../tokens/spacing.dart';
 import '../tokens/typography.dart';
 
-/// Modal bottom sheet styled with glassmorphism surface.
-///
-/// Features:
-/// - Drag handle
-/// - Large top radius (`radiusL = 24`) and blur (`blurLarge = 24`)
-/// - Optional title header with accessible semantics
-/// - Safe area inset handling
+/// Modal bottom sheet styled with strong glassmorphism surface and top radius `xl` (`32`).
 class GlassBottomSheet extends StatelessWidget {
   const GlassBottomSheet({
     super.key,
@@ -29,31 +23,34 @@ class GlassBottomSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     return SafeArea(
       child: GlassSurface(
+        isStrong: true,
         blur: EklavyaShapes.blurLarge,
-        radius: EklavyaShapes.radiusL,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(EklavyaShapes.xl),
+        ),
         elevation: EklavyaShapes.elevationHigh,
         padding: const EdgeInsets.symmetric(
-          horizontal: EklavyaSpacing.space6,
-          vertical: EklavyaSpacing.space4,
+          horizontal: EklavyaSpacing.s6,
+          vertical: EklavyaSpacing.s4,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (showDragHandle) ...[
+          children: <Widget>[
+            if (showDragHandle) ...<Widget>[
               Center(
                 child: Container(
                   width: 36,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: EklavyaColors.glassHighlight,
+                    color: EklavyaColors.primary.withValues(alpha: 0.45),
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
               ),
-              const SizedBox(height: EklavyaSpacing.space3),
+              const SizedBox(height: EklavyaSpacing.s3),
             ],
-            if (title != null) ...[
+            if (title != null) ...<Widget>[
               Semantics(
                 header: true,
                 child: Text(
@@ -63,10 +60,10 @@ class GlassBottomSheet extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: EklavyaSpacing.space4),
+              const SizedBox(height: EklavyaSpacing.s4),
             ],
             Flexible(child: child),
-            const SizedBox(height: EklavyaSpacing.space4),
+            const SizedBox(height: EklavyaSpacing.s4),
           ],
         ),
       ),
@@ -74,7 +71,7 @@ class GlassBottomSheet extends StatelessWidget {
   }
 }
 
-/// Helper to show a [GlassBottomSheet] with 45% black scrim and reduced-motion handling.
+/// Helper to show a [GlassBottomSheet] with `#30204F @ 26%` scrim and reduced-motion handling.
 Future<T?> showGlassBottomSheet<T>({
   required BuildContext context,
   required Widget child,
@@ -87,11 +84,11 @@ Future<T?> showGlassBottomSheet<T>({
   return showModalBottomSheet<T>(
     context: context,
     backgroundColor: Colors.transparent,
-    barrierColor: const Color(0x73000000), // 45% black scrim per text.md §4.5
+    barrierColor: EklavyaColors.scrim,
     isScrollControlled: isScrollControlled,
     elevation: 0,
     enableDrag: true,
-    showDragHandle: false, // Custom drag handle in GlassBottomSheet
+    showDragHandle: false,
     transitionAnimationController: reducedMotion
         ? AnimationController(
             vsync: Navigator.of(context),
@@ -105,4 +102,3 @@ Future<T?> showGlassBottomSheet<T>({
     ),
   );
 }
-

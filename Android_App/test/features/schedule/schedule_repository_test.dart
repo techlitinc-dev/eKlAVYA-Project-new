@@ -8,6 +8,7 @@ import 'package:eklavya_app/features/schedule/data/datasources/schedule_local_da
 import 'package:eklavya_app/features/schedule/data/datasources/schedule_remote_data_source.dart';
 import 'package:eklavya_app/features/schedule/data/dto/schedule_dtos.dart';
 import 'package:eklavya_app/features/schedule/data/repositories/schedule_repository_impl.dart';
+import 'package:eklavya_app/features/schedule/domain/models/schedule_models.dart';
 
 class FakeSessionManager implements SessionManager {
   String parentToken = 'parent_bearer_jwt_123';
@@ -171,6 +172,108 @@ class FakeScheduleRemoteDataSource implements ScheduleRemoteDataSource {
     lastPassedAuthToken = authToken;
     if (errorToThrow != null) throw errorToThrow!;
     return const [TodayTopicItem(topic: 'Electrostatics', subject: 'Physics', estimatedHours: 2.0)];
+  }
+
+  @override
+  Future<ScheduleGenerationStatus> getGenerationStatus(
+    String scheduleOrJobId, {
+    String? authToken,
+  }) async {
+    lastCalledEndpoint = 'getGenerationStatus';
+    lastPassedAuthToken = authToken;
+    if (errorToThrow != null) throw errorToThrow!;
+    return ScheduleGenerationStatus(status: 'completed', schedule: testSchedule);
+  }
+
+  @override
+  Future<TopicMaterialBundle> resolveStudyMaterials({
+    required String examType,
+    required String subject,
+    required String topic,
+    List<String> subtopics = const [],
+    String? studentId,
+    String? authToken,
+  }) async {
+    lastCalledEndpoint = 'resolveStudyMaterials';
+    lastPassedAuthToken = authToken;
+    if (errorToThrow != null) throw errorToThrow!;
+    return TopicMaterialBundle(
+      examType: examType,
+      subject: subject,
+      topic: topic,
+      resumeMaterialId: 'mat_1',
+      materials: const [
+        StudyMaterial(
+          materialId: 'mat_1',
+          kind: StudyMaterialKind.notes,
+          title: 'Quick Notes',
+          resolvedContent: '# Formula',
+          resumeFrom: 'mat_1',
+        ),
+      ],
+    );
+  }
+
+  @override
+  Future<void> trackStudyMaterialProgress({
+    required String studentId,
+    required String materialId,
+    required String action,
+    int timeSpentMin = 0,
+    String? authToken,
+  }) async {
+    lastCalledEndpoint = 'trackStudyMaterialProgress';
+    lastPassedAuthToken = authToken;
+    if (errorToThrow != null) throw errorToThrow!;
+  }
+
+  @override
+  Future<MaterialPracticeGrade> submitStudyMaterialPractice({
+    required String setId,
+    required Map<String, String> answers,
+    String? authToken,
+  }) async {
+    lastCalledEndpoint = 'submitStudyMaterialPractice';
+    lastPassedAuthToken = authToken;
+    if (errorToThrow != null) throw errorToThrow!;
+    return MaterialPracticeGrade(
+      setId: setId,
+      total: answers.length,
+      correct: answers.length,
+      scorePercent: 100.0,
+    );
+  }
+
+  @override
+  Future<List<DueRevisionItem>> getDueRevisions(
+    String studentId, {
+    String? authToken,
+  }) async {
+    lastCalledEndpoint = 'getDueRevisions';
+    lastPassedAuthToken = authToken;
+    if (errorToThrow != null) throw errorToThrow!;
+    return const [
+      DueRevisionItem(
+        topicId: 'top_1',
+        topicName: 'Gauss Law',
+        subject: 'Physics',
+        lastStudied: '2026-12-10',
+        dueDate: '2026-12-18',
+        priority: 'high',
+        estimatedTimeHours: 1.5,
+      ),
+    ];
+  }
+
+  @override
+  Future<void> markRevisionComplete({
+    required String studentId,
+    required String topicId,
+    String? authToken,
+  }) async {
+    lastCalledEndpoint = 'markRevisionComplete';
+    lastPassedAuthToken = authToken;
+    if (errorToThrow != null) throw errorToThrow!;
   }
 }
 

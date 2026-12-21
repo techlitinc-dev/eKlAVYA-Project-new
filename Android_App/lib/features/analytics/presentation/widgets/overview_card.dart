@@ -13,22 +13,31 @@ class OverviewCard extends StatelessWidget {
     super.key,
     required this.overview,
     this.generatedAt,
+    this.reportTypeLabel,
   });
 
   final AnalyticsOverview overview;
   final DateTime? generatedAt;
+  final String? reportTypeLabel;
 
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Headline ResultCard using Phase 03 component
-        ResultCard(
-          percentage: overview.percentage,
-          score: overview.totalScore.toDouble(),
-          totalMarks: overview.maxScore.toDouble(),
-          examType: overview.examType,
+        // Animated count-up score ring hero wrapping ResultCard
+        TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0.0, end: 1.0),
+          duration: const Duration(milliseconds: 550),
+          curve: Curves.easeOutCubic,
+          builder: (context, t, _) {
+            return ResultCard(
+              percentage: overview.percentage * t,
+              score: overview.totalScore * t,
+              totalMarks: overview.maxScore.toDouble(),
+              examType: overview.examType,
+            );
+          },
         ),
         const SizedBox(height: EklavyaSpacing.space4),
 
@@ -37,11 +46,36 @@ class OverviewCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Performance Breakdown',
-                style: EklavyaTypography.h2.copyWith(
-                  color: EklavyaColors.textPrimary,
-                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Performance Breakdown',
+                      style: EklavyaTypography.h2.copyWith(
+                        color: EklavyaColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  if (reportTypeLabel != null && reportTypeLabel!.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: EklavyaSpacing.space2,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: EklavyaColors.primary.withAlpha(0x24),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        reportTypeLabel!,
+                        style: EklavyaTypography.caption.copyWith(
+                          color: EklavyaColors.primaryStrong,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: EklavyaSpacing.space3),
 

@@ -196,6 +196,10 @@ app.add_middleware(
 from middleware.rate_limiter import RateLimitMiddleware
 app.add_middleware(RateLimitMiddleware)
 
+# Add maintenance mode enforcement middleware (Phase 08 — Task 8.1)
+from middleware.maintenance_middleware import MaintenanceModeMiddleware
+app.add_middleware(MaintenanceModeMiddleware)
+
 
 # Prevent browsers from heuristically caching API responses. Without
 # Cache-Control headers, browsers may replay stale GET responses (including
@@ -313,8 +317,11 @@ def _probe_dependencies() -> Dict[str, Dict[str, Any]]:
         "mode": "live" if ai_configured else "mock_or_unconfigured",
     }
 
+    from services.razorpay_client import is_placeholder_razorpay_credential
+
     rzp_key = os.getenv("RAZORPAY_KEY_ID") or ""
-    rzp_ok = bool(rzp_key and os.getenv("RAZORPAY_KEY_SECRET"))
+    rzp_secret = os.getenv("RAZORPAY_KEY_SECRET") or ""
+    rzp_ok = not is_placeholder_razorpay_credential(rzp_key) and not is_placeholder_razorpay_credential(rzp_secret)
     if settings.environment == "production":
         rzp_ok = rzp_ok and rzp_key.startswith("rzp_live_")
     checks["payment_provider"] = {"ok": rzp_ok, "configured": rzp_ok}

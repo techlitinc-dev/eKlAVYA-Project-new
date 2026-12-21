@@ -167,6 +167,11 @@ async def generate_similar_questions(
     response_model=RankPredictResponse,
     summary="AI All India Rank (AIR) & Category Percentile Predictor",
 )
+@router.post(
+    "/rank-predictor",
+    response_model=RankPredictResponse,
+    include_in_schema=False,
+)
 async def predict_rank(
     request: RankPredictRequest,
     principal=Depends(get_verified_principal),

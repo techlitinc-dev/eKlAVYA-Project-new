@@ -4,7 +4,8 @@ import '../tokens/shapes.dart';
 import '../tokens/spacing.dart';
 import '../tokens/typography.dart';
 
-/// Form text field with persistent label, glass surface styling, and bound error semantics.
+/// Form text field with persistent label, `glassSurfaceStrong` fill,
+/// `focusRing` highlight, and `dangerText` error live region.
 class GlassTextField extends StatefulWidget {
   const GlassTextField({
     super.key,
@@ -68,7 +69,9 @@ class _GlassTextFieldState extends State<GlassTextField> {
   void initState() {
     super.initState();
     _focusNode.addListener(() {
-      setState(() => _isFocused = _focusNode.hasFocus);
+      if (mounted) {
+        setState(() => _isFocused = _focusNode.hasFocus);
+      }
     });
   }
 
@@ -83,32 +86,28 @@ class _GlassTextFieldState extends State<GlassTextField> {
   Widget build(BuildContext context) {
     final hasError = widget.errorText != null && widget.errorText!.isNotEmpty;
 
-    Color borderColor;
-    if (hasError) {
-      borderColor = EklavyaColors.error;
-    } else if (_isFocused) {
-      borderColor = EklavyaColors.primaryVariant;
-    } else {
-      borderColor = EklavyaColors.glassBorder;
-    }
+    final Color borderColor = hasError
+        ? EklavyaColors.error
+        : (_isFocused ? EklavyaColors.primaryStrong : EklavyaColors.glassBorder);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
-      children: [
-        // Persistent label
+      children: <Widget>[
         Text(
           widget.label,
           style: EklavyaTypography.caption.copyWith(
-            color: widget.isEnabled ? EklavyaColors.textSecondary : EklavyaColors.textDisabled,
+            color: widget.isEnabled
+                ? EklavyaColors.textPrimary
+                : EklavyaColors.textDisabled,
             fontWeight: FontWeight.w600,
           ),
         ),
-        const SizedBox(height: EklavyaSpacing.space1),
-
-        // Text input surface
+        const SizedBox(height: EklavyaSpacing.s1),
         Container(
-          constraints: const BoxConstraints(minHeight: EklavyaSpacing.minTouchTarget),
+          constraints: const BoxConstraints(
+            minHeight: EklavyaSpacing.minTouchTarget,
+          ),
           decoration: BoxDecoration(
             color: EklavyaColors.glassSurfaceStrong,
             borderRadius: EklavyaShapes.borderRadiusM,
@@ -117,21 +116,21 @@ class _GlassTextFieldState extends State<GlassTextField> {
               width: _isFocused ? 2.0 : 1.0,
             ),
             boxShadow: _isFocused
-                ? const [
+                ? const <BoxShadow>[
                     BoxShadow(
                       color: EklavyaColors.focusRing,
-                      blurRadius: 4.0,
+                      blurRadius: 6.0,
                       spreadRadius: 1.0,
                     ),
                   ]
                 : null,
           ),
-          padding: const EdgeInsets.symmetric(horizontal: EklavyaSpacing.space3),
+          padding: const EdgeInsets.symmetric(horizontal: EklavyaSpacing.s3),
           child: Row(
-            children: [
-              if (_resolveIcon(widget.prefixIcon) != null) ...[
+            children: <Widget>[
+              if (_resolveIcon(widget.prefixIcon) != null) ...<Widget>[
                 _resolveIcon(widget.prefixIcon)!,
-                const SizedBox(width: EklavyaSpacing.space2),
+                const SizedBox(width: EklavyaSpacing.s2),
               ],
               Expanded(
                 child: TextField(
@@ -142,49 +141,56 @@ class _GlassTextFieldState extends State<GlassTextField> {
                   keyboardType: widget.keyboardType,
                   textInputAction: widget.textInputAction,
                   maxLength: widget.maxLength,
-                  buildCounter: (context, {required currentLength, required isFocused, maxLength}) => null,
+                  buildCounter: (
+                    BuildContext context, {
+                    required int currentLength,
+                    required bool isFocused,
+                    required int? maxLength,
+                  }) =>
+                      null,
                   style: EklavyaTypography.body.copyWith(
-                    color: widget.isEnabled ? EklavyaColors.textPrimary : EklavyaColors.textDisabled,
+                    color: widget.isEnabled
+                        ? EklavyaColors.textPrimary
+                        : EklavyaColors.textDisabled,
                   ),
-                  cursorColor: EklavyaColors.primaryVariant,
+                  cursorColor: EklavyaColors.primaryStrong,
                   decoration: InputDecoration(
                     border: InputBorder.none,
                     isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(vertical: EklavyaSpacing.space3),
+                    contentPadding: const EdgeInsets.symmetric(
+                      vertical: EklavyaSpacing.s3,
+                    ),
                     hintText: widget.effectiveHint,
                     hintStyle: EklavyaTypography.body.copyWith(
-                      color: EklavyaColors.textDisabled,
+                      color: EklavyaColors.textMuted,
                     ),
                   ),
                   onChanged: widget.onChanged,
                   onSubmitted: widget.onSubmitted,
                 ),
               ),
-              if (_resolveIcon(widget.suffixIcon) != null) ...[
-                const SizedBox(width: EklavyaSpacing.space2),
+              if (_resolveIcon(widget.suffixIcon) != null) ...<Widget>[
+                const SizedBox(width: EklavyaSpacing.s2),
                 _resolveIcon(widget.suffixIcon)!,
               ],
             ],
           ),
         ),
-
-        // Bound error message with live region alert semantics
-        if (hasError) ...[
-          const SizedBox(height: EklavyaSpacing.space1),
+        if (hasError) ...<Widget>[
+          const SizedBox(height: EklavyaSpacing.s1),
           Semantics(
             liveRegion: true,
             label: 'Error: ${widget.errorText}',
             child: Text(
               widget.errorText!,
               style: EklavyaTypography.caption.copyWith(
-                color: EklavyaColors.error,
+                color: EklavyaColors.dangerText,
               ),
             ),
           ),
         ],
-
-        if (widget.counterText != null) ...[
-          const SizedBox(height: EklavyaSpacing.space1),
+        if (widget.counterText != null) ...<Widget>[
+          const SizedBox(height: EklavyaSpacing.s1),
           Align(
             alignment: Alignment.centerRight,
             child: Text(

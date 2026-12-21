@@ -6,7 +6,7 @@ import {
   BookOpen,
   ClipboardCheck,
   ShieldCheck,
-  Sparkles,
+  Cpu,
   ArrowRight,
   CheckCircle2,
   UserCheck,
@@ -25,7 +25,13 @@ import {
 } from 'lucide-react';
 import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import { isValidEmail, normalizeEmail, EMAIL_ERROR_MESSAGE } from '../lib/validation';
+import {
+  isValidEmail,
+  normalizeEmail,
+  EMAIL_ERROR_MESSAGE,
+  getPasswordStrength,
+  STRONG_PASSWORD_MESSAGE,
+} from '../lib/validation';
 import { PublicShell } from '../components/PublicShell';
 import { AuthSplitLayout } from '../components/auth/AuthSplitLayout';
 
@@ -33,6 +39,7 @@ export const LandingPage: React.FC = () => {
   const { switchDemoRole } = useAuth();
   const navigate = useNavigate();
   const [kpis, setKpis] = useState<any>(null);
+  const [demoEnabled, setDemoEnabled] = useState(false);
   const [loadingRole, setLoadingRole] = useState<string | null>(null);
 
   useEffect(() => {
@@ -40,11 +47,14 @@ export const LandingPage: React.FC = () => {
     // Authenticated SuperAdmin sessions can still use /overview via the CMS.
     api
       .get('/api/superadmin/public-stats')
-      .then((res) => setKpis(res.data.kpis))
+      .then((res) => {
+        setKpis(res.data.kpis);
+        setDemoEnabled(Boolean(res.data?.demo_enabled));
+      })
       .catch(() => {});
   }, []);
 
-  const launchRole = async (role: 'student' | 'parent' | 'superadmin', target: string) => {
+  const launchRole = async (role: 'student' | 'parent', target: string) => {
     setLoadingRole(role);
     try {
       await switchDemoRole(role).catch((err) => {
@@ -106,9 +116,9 @@ export const LandingPage: React.FC = () => {
             </Link>
           </div>
 
-          {/* Demo shortcuts exist only in development builds — Vite drops
-              this block (and every demo reference) from production bundles. */}
-          {Boolean((import.meta as any).env?.DEV) && (
+          {/* Demo shortcuts exist only in development builds when backend demo seeding
+              is enabled — Vite drops this block from production bundles. */}
+          {Boolean((import.meta as any).env?.DEV) && demoEnabled && (
             <div className="pt-2 flex flex-wrap items-center gap-2 text-xs">
               <span className="text-slate-500 font-semibold uppercase tracking-wider text-[10px]">
                 Dev demo access:
@@ -126,13 +136,6 @@ export const LandingPage: React.FC = () => {
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold disabled:opacity-50 cursor-pointer"
               >
                 {loadingRole === 'parent' ? 'Loading…' : 'Demo Parent'}
-              </button>
-              <button
-                onClick={() => launchRole('superadmin', '/superadmin/dashboard')}
-                disabled={!!loadingRole}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-semibold disabled:opacity-50 cursor-pointer"
-              >
-                {loadingRole === 'superadmin' ? 'Loading…' : 'Demo SuperAdmin'}
               </button>
             </div>
           )}
@@ -354,6 +357,48 @@ function extractApiError(err: any, fallback: string): string {  const data = err
   return data?.error?.message || data?.detail || data?.message || fallback;
 }
 
+const PasswordStrengthPopup: React.FC<{ password: string; visible: boolean; label?: string }> = ({
+  password,
+  visible,
+  label = 'Set strong password',
+}) => {
+  if (!visible) return null;
+  const s = getPasswordStrength(password);
+  const badgeStyle = s.isStrong
+    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+    : s.label === 'Fair'
+    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+    : 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+  const rules = [
+    { ok: s.minLength, text: 'At least 8 characters' },
+    { ok: s.uppercase, text: 'At least 1 uppercase letter (A–Z)' },
+    { ok: s.lowercase, text: 'At least 1 lowercase letter (a–z)' },
+    { ok: s.number, text: 'At least 1 number (0–9)' },
+    { ok: s.special, text: 'At least 1 special character (!@#$%)' },
+  ];
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="mt-2 p-3 rounded-xl bg-slate-900/95 border border-sky-500/40 shadow-xl text-[11px] space-y-1.5 z-20"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-bold text-sky-300">{label}</span>
+        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeStyle}`}>
+          {s.label}
+        </span>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+        {rules.map((r) => (
+          <div key={r.text} className={r.ok ? 'text-emerald-400' : 'text-slate-400'}>
+            {r.ok ? '✓' : '•'} {r.text}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register' | 'onboarding' }> = ({  initialTab = 'login',
 }) => {
   const { session, loginWithSession } = useAuth();
@@ -570,7 +615,10 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
   }, [mode, parentId]);
   const [language, setLanguage] = useState('en');
   const [childName, setChildName] = useState('');
-  const [childUsername, setChildUsername] = useState('');
+  const [childEmail, setChildEmail] = useState('');
+  const [childEmailTouched, setChildEmailTouched] = useState(false);
+  const [parentPasswordFocused, setParentPasswordFocused] = useState(false);
+  const [childPasswordFocused, setChildPasswordFocused] = useState(false);
   const [childGrade, setChildGrade] = useState(12);
   const [examType, setExamType] = useState('JEE_MAIN');  const [onboardingExamDate, setOnboardingExamDate] = useState(() => {
     const d = new Date(Date.now() + 35 * 86400000);
@@ -730,11 +778,11 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
         let resolvedChildId: string | undefined;
         try {
           const childRes = await api.get(
-            `/api/onboarding/child?parent_id=${encodeURIComponent(res.data.parent_id)}`,
+            `/api/parent/children?parent_id=${encodeURIComponent(res.data.parent_id)}`,
             { headers: { Authorization: `Bearer ${res.data.token}` } }
           );
-          if (childRes.data?.child_id) {
-            resolvedChildId = childRes.data.child_id;
+          if (Array.isArray(childRes.data) && childRes.data[0]?.child_id) {
+            resolvedChildId = childRes.data[0].child_id;
           }
         } catch {}
         loginWithSession({
@@ -764,8 +812,9 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
           setSubmitting(false);
           return;
         }
-        if (password.length < 8) {
-          setErrorMsg('Password must be at least 8 characters long.');
+        if (!getPasswordStrength(password).isStrong) {
+          setParentPasswordFocused(true);
+          setErrorMsg(STRONG_PASSWORD_MESSAGE);
           setSubmitting(false);
           return;
         }
@@ -775,13 +824,15 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
             setSubmitting(false);
             return;
           }
-          if (childUsername.trim().length < 3 || childUsername.trim().length > 30) {
-            setErrorMsg('Student username must be 3–30 characters.');
+          if (!isValidEmail(childEmail)) {
+            setChildEmailTouched(true);
+            setErrorMsg('Please enter a valid student email ID.');
             setSubmitting(false);
             return;
           }
-          if (childPassword.length < 8 || childPassword.length > 50) {
-            setErrorMsg('Student password must be 8–50 characters.');
+          if (!getPasswordStrength(childPassword).isStrong || childPassword.length > 50) {
+            setChildPasswordFocused(true);
+            setErrorMsg('Student password: ' + STRONG_PASSWORD_MESSAGE);
             setSubmitting(false);
             return;
           }
@@ -841,7 +892,7 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
               age: Number(childAge),
               grade: Number(childGrade),
               current_level: childLevel,
-              username: childUsername.trim(),
+              username: normalizeEmail(childEmail),
               password: childPassword,
             });
             if (childRes.data?.child_id) {
@@ -974,14 +1025,16 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
           setErrorMsg("Please enter the child's full name (at least 2 characters).");
           return;
         }
-        if (childUsername.trim().length < 3 || childUsername.trim().length > 30) {
-          setErrorMsg('Student username must be 3–30 characters (letters, numbers, _ allowed).');
+        if (!isValidEmail(childEmail)) {
+          setChildEmailTouched(true);
+          setErrorMsg('Please enter a valid student email ID.');
           return;
         }
         // GAP-030: the wizard child credential is parent-entered — never a
         // reusable hardcoded default.
-        if (childPassword.length < 8) {
-          setErrorMsg('Set a student password of at least 8 characters.');
+        if (!getPasswordStrength(childPassword).isStrong) {
+          setChildPasswordFocused(true);
+          setErrorMsg('Student password: ' + STRONG_PASSWORD_MESSAGE);
           return;
         }
         let createdChildId = '';
@@ -991,7 +1044,7 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
             age: 17,
             grade: childGrade,
             current_level: 'intermediate',
-            username: childUsername,
+            username: normalizeEmail(childEmail),
             password: childPassword,
           });
           createdChildId = res.data?.child_id || '';
@@ -1008,9 +1061,16 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
         setChildId(createdChildId);
         setStep(3);
       } else if (step === 3) {
+        const minDate = new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0];
+        if (!onboardingExamDate || onboardingExamDate < minDate) {
+          setErrorMsg(`Exam date must be at least 30 days ahead (minimum: ${minDate}).`);
+          setSubmitting(false);
+          return;
+        }
         const totalW = Object.values(onboardingWeights).reduce((a, b) => a + b, 0);
         if (totalW !== 100) {
           setErrorMsg(`Subject weights must sum to 100% (currently ${totalW}%). Please adjust sliders before continuing.`);
+          setSubmitting(false);
           return;
         }
 
@@ -1063,19 +1123,20 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
     emailTouched &&
     loginEmailInvalid &&
     (mode === 'student_login' || mode === 'parent_login' || mode === 'parent_register');
+  const childEmailInvalid = !isValidEmail(childEmail);
+  const showChildEmailError = childEmailTouched && childEmailInvalid;
   const registerPhoneInvalid = !isValidIndianMobile(phone);
   const showPhoneError = phoneTouched && registerPhoneInvalid;
   const registerFormInvalid =
     mode === 'parent_register' &&
     (name.trim().length < 2 ||
       loginEmailInvalid ||
-      password.length < 8 ||
+      !getPasswordStrength(password).isStrong ||
       registerPhoneInvalid ||
       (includeChild &&
         (childName.trim().length < 2 ||
-          childUsername.trim().length < 3 ||
-          childUsername.trim().length > 30 ||
-          childPassword.length < 8 ||
+          childEmailInvalid ||
+          !getPasswordStrength(childPassword).isStrong ||
           childPassword.length > 50 ||
           childAge < 14 ||
           childAge > 19)));
@@ -1223,7 +1284,7 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
             {devCode && (
               <div className="p-3 rounded-xl bg-indigo-950/40 border border-indigo-500/40 text-xs text-indigo-300 space-y-1">
                 <div className="font-bold flex items-center gap-1.5 text-indigo-200">
-                  <Sparkles className="w-3.5 h-3.5" />
+                  <Cpu className="w-3.5 h-3.5" />
                   DEV ONLY — Verification Code Returned by Server:
                 </div>
                 <div className="font-mono text-base font-black tracking-widest text-white">
@@ -1403,13 +1464,21 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Student Login Username
+                        Student Email ID
                       </label>
                       <input
-                        value={childUsername}
-                        onChange={(e) => setChildUsername(e.target.value)}
-                        className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                        type="email"
+                        value={childEmail}
+                        onChange={(e) => setChildEmail(e.target.value)}
+                        onBlur={() => setChildEmailTouched(true)}
+                        placeholder="e.g. student@example.com"
+                        className={`w-full px-4 py-2.5 rounded-xl bg-slate-950 border text-sm text-white ${
+                          showChildEmailError ? 'border-rose-500' : 'border-slate-800'
+                        }`}
                       />
+                      {showChildEmailError && (
+                        <p className="text-[11px] text-rose-400 mt-1">{EMAIL_ERROR_MESSAGE}</p>
+                      )}
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">
@@ -1435,9 +1504,16 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
                     <input
                       type="password"
                       value={childPassword}
+                      onFocus={() => setChildPasswordFocused(true)}
+                      onBlur={() => setChildPasswordFocused(false)}
                       onChange={(e) => setChildPassword(e.target.value)}
-                      placeholder="Choose a password for the student login"
+                      placeholder="Choose a strong password for the student login"
                       className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    />
+                    <PasswordStrengthPopup
+                      password={childPassword}
+                      visible={childPasswordFocused || (childPassword.length > 0 && !getPasswordStrength(childPassword).isStrong)}
+                      label="Set strong student password"
                     />
                   </div>
                 </div>
@@ -1740,6 +1816,10 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
+                  onFocus={() => {
+                    if (mode === 'parent_register') setParentPasswordFocused(true);
+                  }}
+                  onBlur={() => setParentPasswordFocused(false)}
                   onChange={(e) => setPassword(e.target.value)}
                   required
                   className="w-full px-4 py-2.5 pr-10 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-sky-500"
@@ -1753,9 +1833,19 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
                 </button>
               </div>
               {mode === 'parent_register' && (
-                <p className="text-[10px] text-slate-500 mt-1">
-                  Minimum 8 characters. {includeChild && 'Student password must also be 8–50 characters.'}
-                </p>
+                <>
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    Set a strong password (8+ chars, uppercase, lowercase, number &amp; special character).
+                  </p>
+                  <PasswordStrengthPopup
+                    password={password}
+                    visible={
+                      parentPasswordFocused ||
+                      (password.length > 0 && !getPasswordStrength(password).isStrong)
+                    }
+                    label="Set strong parent password"
+                  />
+                </>
               )}
             </div>
 
@@ -1881,16 +1971,27 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                          Student Username *
+                          Student Email ID *
                         </label>
                         <input
-                          type="text"
-                          value={childUsername}
-                          onChange={(e) => setChildUsername(e.target.value)}
+                          type="email"
+                          value={childEmail}
+                          onChange={(e) => setChildEmail(e.target.value)}
+                          onBlur={() => setChildEmailTouched(true)}
                           required={includeChild}
-                          placeholder="e.g. aarav_jee2026"
-                          className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white"
+                          placeholder="e.g. student@example.com"
+                          className={`w-full px-3.5 py-2 rounded-xl bg-slate-900 border text-xs text-white focus:outline-none ${
+                            showChildEmailError
+                              ? 'border-rose-500 focus:border-rose-500'
+                              : 'border-slate-800 focus:border-sky-500'
+                          }`}
                         />
+                        {showChildEmailError && (
+                          <p className="text-[11px] text-rose-400 mt-1">{EMAIL_ERROR_MESSAGE}</p>
+                        )}
+                        {childEmailTouched && !childEmailInvalid && (
+                          <p className="text-[11px] text-emerald-400 mt-1">✓ Valid student email ID</p>
+                        )}
                       </div>
 
                       <div>
@@ -1900,10 +2001,20 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
                         <input
                           type="password"
                           value={childPassword}
+                          onFocus={() => setChildPasswordFocused(true)}
+                          onBlur={() => setChildPasswordFocused(false)}
                           onChange={(e) => setChildPassword(e.target.value)}
                           required={includeChild}
-                          placeholder="Min. 8 characters"
-                          className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white"
+                          placeholder="Set strong password (min. 8 chars)"
+                          className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white focus:outline-none focus:border-sky-500"
+                        />
+                        <PasswordStrengthPopup
+                          password={childPassword}
+                          visible={
+                            childPasswordFocused ||
+                            (childPassword.length > 0 && !getPasswordStrength(childPassword).isStrong)
+                          }
+                          label="Set strong student password"
                         />
                       </div>
                     </div>

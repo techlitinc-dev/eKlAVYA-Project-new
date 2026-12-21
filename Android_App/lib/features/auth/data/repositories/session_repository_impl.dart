@@ -87,6 +87,8 @@ class SessionRepositoryImpl implements SessionRepository {
       refreshToken: response.refreshToken,
       actorId: response.effectiveActorId!,
       displayName: response.effectiveDisplayName,
+      email: response.email,
+      linkedParentId: role == Role.child ? response.parentId : null,
       isStudent: role == Role.child,
       obtainedAtEpochMs: DateTime.now().millisecondsSinceEpoch,
       expiresInSeconds: response.expiresIn ?? 86400,

@@ -25,7 +25,8 @@
     },
     "currency": "INR",
     "is_active": true,
-    "description": "Get started with basic features to explore the platform"
+    "description": "Get started with basic features to explore the platform",
+    "discount_percentage": 10
   },
   {
     "plan_id": "premium_monthly",
@@ -58,7 +59,8 @@
     },
     "currency": "INR",
     "is_active": true,
-    "description": "Complete access to all premium features - \u20b9999 per month"
+    "description": "Complete access to all premium features - \u20b9999 per month",
+    "discount_percentage": 0
   },
   {
     "plan_id": "premium_yearly",

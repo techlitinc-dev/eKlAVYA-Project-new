@@ -4,6 +4,18 @@ export const API_BASE_URL =
   (import.meta as any).env?.VITE_API_BASE_URL ||
   (typeof window !== 'undefined' ? '' : 'http://localhost:8000');
 
+const AUTH_NO_REFRESH_PATHS = [
+  '/api/superadmin/login',
+  '/api/auth/login',
+  '/api/auth/register',
+  '/token/refresh',
+];
+
+function isAuthNoRefreshEndpoint(url?: string): boolean {
+  const path = String(url || '');
+  return AUTH_NO_REFRESH_PATHS.some((p) => path.includes(p));
+}
+
 export const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {
@@ -12,6 +24,9 @@ export const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
+  if (isAuthNoRefreshEndpoint(config.url)) {
+    return config;
+  }
   const token = getActiveToken();
   // Respect an explicitly-provided Authorization header (e.g. login flows
   // that authenticate a follow-up request with the just-issued token before
@@ -154,7 +169,7 @@ api.interceptors.response.use(
       status === 401 &&
       original &&
       !original._retried &&
-      !String(original.url || '').includes('/token/refresh')
+      !isAuthNoRefreshEndpoint(original.url)
     ) {
       original._retried = true;
       const refreshed = await refreshAccessToken();
@@ -180,6 +195,16 @@ export function extractErrorMessage(status: number, errText: string): string {
   if (!errText) return `${prefix}: Request failed`;
   try {
     const parsed = JSON.parse(errText);
+    const fieldErrors = parsed?.error?.details?.errors;
+    if (Array.isArray(fieldErrors) && fieldErrors.length > 0) {
+      const joined = fieldErrors
+        .map((d: any) => {
+          const field = Array.isArray(d?.loc) ? d.loc[d.loc.length - 1] : 'field';
+          return `${field}: ${d?.msg || 'invalid value'}`;
+        })
+        .join(', ');
+      return `${prefix}: ${joined}`;
+    }
     const envelopeMsg = parsed?.error?.message;
     if (typeof envelopeMsg === 'string' && envelopeMsg.trim()) return `${prefix}: ${envelopeMsg}`;
     const detail = parsed?.detail;
@@ -207,7 +232,7 @@ export async function apiFetch<T = any>(
   options: RequestInit = {}
 ): Promise<T> {
   const buildHeaders = (): Record<string, string> => {
-    const token = getActiveToken();
+    const token = isAuthNoRefreshEndpoint(endpoint) ? null : getActiveToken();
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...((options.headers as Record<string, string>) || {}),
@@ -229,7 +254,7 @@ export async function apiFetch<T = any>(
   const send = () => fetch(url, { ...options, headers: buildHeaders(), signal: controller.signal });
   try {
     let res = await send();
-    if (res.status === 401 && !endpoint.includes('/token/refresh') && !controller.signal.aborted) {
+    if (res.status === 401 && !isAuthNoRefreshEndpoint(endpoint) && !controller.signal.aborted) {
       const refreshed = await refreshAccessToken();
       if (refreshed) {
         res = await send();

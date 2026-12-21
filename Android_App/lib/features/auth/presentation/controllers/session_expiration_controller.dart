@@ -27,7 +27,9 @@ class SessionExpirationController extends Notifier<SessionExpirationState> {
   SessionExpirationState build() {
     _subscription?.cancel();
     _subscription = SessionEventBus.eventsForRole(targetRole).listen((event) {
-      if (event is SessionExpired || event is LoggedOut) {
+      if (event is SessionExpired ||
+          event is LoggedOut ||
+          event is SessionStorageError) {
         state = SessionExpirationState(isExpired: true, expiredRole: event.role);
       }
     });

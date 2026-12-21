@@ -12,7 +12,7 @@ import {
   Award,
   Calendar,
   BookOpen,
-  Sparkles,
+  Cpu,
   RefreshCw,
   Lock,
   Play,
@@ -44,7 +44,8 @@ export const StudentDashboard: React.FC = () => {
   const [entitlements, setEntitlements] = useState<any>(null);
   // Student-role APIs 403 for any other role — never fire them without a
   // student session (e.g. a parent session landing on /student/dashboard).
-  const isStudentSession = session?.role === 'student';
+  const isStudentSession = session?.role === 'student' && Boolean(session?.token);
+  const studentToken = session?.role === 'student' ? session?.token || null : null;
   const [startingTestId, setStartingTestId] = useState<string | null>(null);
   const [startTestError, setStartTestError] = useState<string | null>(null);
   const [startTestSuccess, setStartTestSuccess] = useState<string | null>(null);
@@ -74,12 +75,16 @@ export const StudentDashboard: React.FC = () => {
   const [goalTarget, setGoalTarget] = useState<number>(25);
   const [goalSavedMsg, setGoalSavedMsg] = useState<string>('');
 
-  const loadDashboard = async () => {
-    if (!studentId) {
-      // Incoherent student session — never issue requests with a null/demo ID.
+  const loadDashboard = async (signal?: AbortSignal) => {
+    if (!studentId || !isStudentSession || !studentToken) {
+      // Incoherent or non-student session — never issue student-role requests.
       setLoading(false);
       return;
     }
+    const authInit: RequestInit = {
+      headers: { Authorization: `Bearer ${studentToken}` },
+      signal,
+    };
     setLoading(true);
     try {
       const now = new Date();
@@ -88,23 +93,25 @@ export const StudentDashboard: React.FC = () => {
       const failed: string[] = [];
       const track = <T,>(label: string, pr: Promise<T>): Promise<T | null> =>
         pr.catch(() => {
-          failed.push(label);
+          if (!signal?.aborted) failed.push(label);
           return null;
         });
       // Entitlements first: Premium-only endpoints are called only when the
       // plan actually includes them (no blind 403s).
-      const entRes = await track('Entitlements', apiFetch(`/api/hermes/entitlements`));
+      const entRes = await track('Entitlements', apiFetch(`/api/hermes/entitlements`, authInit));
+      if (signal?.aborted) return;
       if (entRes) setEntitlements(entRes);
       const canPredict = Boolean(entRes?.hermes_score_prediction);
       const [todayRes, predRes, doseRes, heatRes, leadRes, diagRes, parentRes] = await Promise.all([
-        track('Today plan', apiFetch(`/api/hermes/today`)),
-        canPredict ? track('Score prediction', apiFetch(`/api/hermes/score-prediction`)) : Promise.resolve(null),
-        track('Daily Dose', apiFetch(`/api/targets/daily-dose?examId=${encodeURIComponent(examType.toLowerCase())}`)),
-        track('Heatmap', apiFetch(`/api/targets/heatmap?month=${monthParam}`)),
-        track('League', apiFetch(`/api/leaderboard/achievements?examType=${encodeURIComponent(examType)}&timeframe=weekly`)),
-        track('Assigned tests', apiFetch(`/api/diagnostic-test/assigned?student_id=${encodeURIComponent(studentId)}`)),
-        track('Parent info', apiFetch(`/api/parent/of-child/${encodeURIComponent(studentId)}`)),
+        track('Today plan', apiFetch(`/api/hermes/today`, authInit)),
+        canPredict ? track('Score prediction', apiFetch(`/api/hermes/score-prediction`, authInit)) : Promise.resolve(null),
+        track('Daily Dose', apiFetch(`/api/targets/daily-dose?examId=${encodeURIComponent(examType.toLowerCase())}`, authInit)),
+        track('Heatmap', apiFetch(`/api/targets/heatmap?month=${monthParam}`, authInit)),
+        track('League', apiFetch(`/api/leaderboard/achievements?examType=${encodeURIComponent(examType)}&timeframe=weekly`, authInit)),
+        track('Assigned tests', apiFetch(`/api/diagnostic-test/assigned?student_id=${encodeURIComponent(studentId)}`, authInit)),
+        track('Parent info', apiFetch(`/api/parent/of-child/${encodeURIComponent(studentId)}`, authInit)),
       ]);
+      if (signal?.aborted) return;
       setSliceErrors(failed);
 
       // Preserve prior slice data on transient failures (stale over blank).
@@ -119,7 +126,7 @@ export const StudentDashboard: React.FC = () => {
       let loadedTests = diagRes?.tests && Array.isArray(diagRes.tests) ? diagRes.tests : [];
       if (loadedTests.length === 0) {
         try {
-          const s6Res = await apiFetch(`/api/diagnostic-test/student/${encodeURIComponent(studentId)}`);
+          const s6Res = await apiFetch(`/api/diagnostic-test/student/${encodeURIComponent(studentId)}`, authInit);
           if (Array.isArray(s6Res) && s6Res.length > 0) {
             loadedTests = s6Res.map((t: any) => ({
               test_id: t.test_id,
@@ -136,20 +143,21 @@ export const StudentDashboard: React.FC = () => {
           }
         } catch {}
       }
-      setAssignedTests(loadedTests);
+      if (!signal?.aborted) setAssignedTests(loadedTests);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   const handleStartAssignedTest = async (testId: string) => {
-    if (!studentId) return;
+    if (!studentId || !isStudentSession || !studentToken) return;
     setStartTestError(null);
     setStartTestSuccess(null);
     setStartingTestId(testId);
     try {
       const res = await apiFetch(`/api/diagnostic-test/${encodeURIComponent(testId)}/start`, {
         method: 'POST',
+        headers: { Authorization: `Bearer ${studentToken}` },
         body: JSON.stringify({ student_id: studentId }),
       });
       setStartTestSuccess(`Diagnostic Test ${testId} started! Entering examination session...`);
@@ -164,17 +172,20 @@ export const StudentDashboard: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!isStudentSession) {
+    if (!isStudentSession || !studentToken) {
       setLoading(false);
       return;
     }
-    loadDashboard();
-  }, [studentId, examType, isStudentSession]);
+    const controller = new AbortController();
+    void loadDashboard(controller.signal);
+    return () => controller.abort();
+  }, [studentId, examType, isStudentSession, studentToken]);
 
   const handleCompleteDailyDose = async () => {
-    if (!dailyDose?.questions || doseSubmitting) return;
+    if (!dailyDose?.questions || doseSubmitting || !isStudentSession || !studentToken) return;
     setDoseSubmitting(true);
     setDoseSubmitted(true);
+    const authHeaders = { Authorization: `Bearer ${studentToken}` };
     try {
       const submittedAt = Date.now();
       const responses = dailyDose.questions.map((q: any) => {
@@ -190,6 +201,7 @@ export const StudentDashboard: React.FC = () => {
       });
       const res = await apiFetch(`/api/targets/daily-dose/submit`, {
         method: 'POST',
+        headers: authHeaders,
         body: JSON.stringify({ responses }),
       });
       setDoseResult(res?.data || null);
@@ -197,8 +209,8 @@ export const StudentDashboard: React.FC = () => {
       const now = new Date();
       const monthParam = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
       const [heatRes, todayRes] = await Promise.all([
-        apiFetch(`/api/targets/heatmap?month=${monthParam}`).catch(() => null),
-        apiFetch(`/api/hermes/today`).catch(() => null),
+        apiFetch(`/api/targets/heatmap?month=${monthParam}`, { headers: authHeaders }).catch(() => null),
+        apiFetch(`/api/hermes/today`, { headers: authHeaders }).catch(() => null),
       ]);
       setHeatmap(heatRes);
       if (todayRes) setTodayData(todayRes);
@@ -211,7 +223,7 @@ export const StudentDashboard: React.FC = () => {
 
   const handleSaveGoal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!studentId) return;
+    if (!studentId || !isStudentSession || !studentToken) return;
     // GAP-014: the backend contract is UpdateDailyGoalRequest
     // { dailyTargetQuestions: int 5–200 }; identity comes from the token.
     const target = Number(goalTarget);
@@ -219,17 +231,19 @@ export const StudentDashboard: React.FC = () => {
       setGoalSavedMsg('Error: daily target must be a whole number between 5 and 200.');
       return;
     }
+    const authHeaders = { Authorization: `Bearer ${studentToken}` };
     try {
       await apiFetch(`/api/targets/update`, {
         method: 'POST',
+        headers: authHeaders,
         body: JSON.stringify({ dailyTargetQuestions: target }),
       });
       // Refresh server state so the UI reflects the persisted value.
       const now = new Date();
       const monthParam = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
       const [heatRes, todayRes] = await Promise.all([
-        apiFetch(`/api/targets/heatmap?month=${monthParam}`).catch(() => null),
-        apiFetch(`/api/hermes/today`).catch(() => null),
+        apiFetch(`/api/targets/heatmap?month=${monthParam}`, { headers: authHeaders }).catch(() => null),
+        apiFetch(`/api/hermes/today`, { headers: authHeaders }).catch(() => null),
       ]);
       if (heatRes) setHeatmap(heatRes);
       if (todayRes) setTodayData(todayRes);
@@ -296,7 +310,7 @@ export const StudentDashboard: React.FC = () => {
           </span>
           <button
             type="button"
-            onClick={loadDashboard}
+            onClick={() => void loadDashboard()}
             className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-100 text-xs font-bold min-h-[44px]"
           >
             Retry failed panels
@@ -336,10 +350,10 @@ export const StudentDashboard: React.FC = () => {
           <div className="relative z-10">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 text-xs font-semibold">
-                <Sparkles className="w-3.5 h-3.5" /> Hermes Adaptive Study Engine
+                <Cpu className="w-3.5 h-3.5" /> Hermes Adaptive Study Engine
               </span>
               <button
-                onClick={loadDashboard}
+                onClick={() => void loadDashboard()}
                 className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white transition-colors"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh

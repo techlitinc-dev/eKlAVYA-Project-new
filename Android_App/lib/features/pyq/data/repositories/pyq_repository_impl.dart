@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+
 import '../../../../core/network/api_error.dart';
 import '../../../../core/network/api_error_mapper.dart';
 import '../../../../core/network/api_result.dart';
@@ -6,7 +7,7 @@ import '../../data/datasources/pyq_remote_data_source.dart';
 import '../../data/dtos/pyq_dtos.dart';
 import '../../domain/repositories/pyq_repository.dart';
 
-class PyqRepositoryImpl implements PyqRepository {
+class PyqRepositoryImpl implements PyqBankRepository {
   PyqRepositoryImpl({required PyqRemoteDataSource remoteDataSource})
       : _remote = remoteDataSource;
 
@@ -22,9 +23,35 @@ class PyqRepositoryImpl implements PyqRepository {
     }
   }
 
+  PyqBankRemoteDataSource get _bankRemote {
+    final remote = _remote;
+    if (remote is PyqBankRemoteDataSource) {
+      return remote;
+    }
+    throw UnsupportedError(
+      'Configured PyqRemoteDataSource does not implement PyqBankRemoteDataSource',
+    );
+  }
+
   @override
   Future<ApiResult<PyqListResponseDto>> getQuestions(PyqQuery query) =>
       _guard(() => _remote.getQuestions(query));
+
+  @override
+  Future<ApiResult<PyqFilterMetadataDto>> getFilterMetadata({
+    String? examId,
+    String? subjectId,
+  }) =>
+      _guard(
+        () => _bankRemote.getFilterMetadata(
+          examId: examId,
+          subjectId: subjectId,
+        ),
+      );
+
+  @override
+  Future<ApiResult<PyqStatsDto>> getStats() =>
+      _guard(() => _bankRemote.getStats());
 
   @override
   Future<ApiResult<PracticeResultDto>> submitPracticeAttempt({
@@ -55,6 +82,41 @@ class PyqRepositoryImpl implements PyqRepository {
             difficulty: difficulty,
             count: count,
           ));
+
+  @override
+  Future<ApiResult<SimilarQuestionsResultDto>>
+      generateSimilarQuestionsWithStatement({
+    required String questionId,
+    required String questionText,
+    required String subject,
+    required String chapter,
+    required String difficulty,
+    int count = 3,
+  }) =>
+      _guard(() => _bankRemote.generateSimilarQuestionsWithStatement(
+            questionId: questionId,
+            questionText: questionText,
+            subject: subject,
+            chapter: chapter,
+            difficulty: difficulty,
+            count: count,
+          ));
+
+  @override
+  Future<ApiResult<String>> reportQuestion({
+    required String questionId,
+    required String reason,
+    String? note,
+  }) =>
+      _guard(() => _bankRemote.reportQuestion(
+            questionId: questionId,
+            reason: reason,
+            note: note,
+          ));
+
+  @override
+  Future<ApiResult<NcertModuleListDto>> getNcertModules(String subjectId) =>
+      _guard(() => _bankRemote.getNcertModules(subjectId));
 
   @override
   Future<ApiResult<List<NotebookSummaryDto>>> getNotebooks() =>

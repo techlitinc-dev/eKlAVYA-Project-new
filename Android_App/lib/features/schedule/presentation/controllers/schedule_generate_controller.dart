@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:math';
+
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../../../core/network/api_result.dart';
@@ -8,6 +10,16 @@ import '../../../analytics/presentation/providers/analytics_providers.dart';
 import '../../data/dto/schedule_dtos.dart';
 import '../../domain/repositories/schedule_repository.dart';
 import '../providers/schedule_providers.dart';
+
+/// Live step progression displayed while AI generates/polls the study plan (Task 8.4).
+enum ScheduleGenerationStep {
+  analyzingDiagnostics('Analyzing diagnostics'),
+  planningDays('Planning days'),
+  finalizing('Finalizing schedule');
+
+  const ScheduleGenerationStep(this.label);
+  final String label;
+}
 
 class ScheduleGenerateState {
   const ScheduleGenerateState({
@@ -22,9 +34,12 @@ class ScheduleGenerateState {
     this.existingSchedule,
     this.showExistingScheduleDialog = false,
     this.isGenerating = false,
+    this.generationStep = ScheduleGenerationStep.analyzingDiagnostics,
+    this.pollAttempt = 0,
     this.generatedSchedule,
     this.generationError,
     this.isBackendUnavailable = false,
+    this.isAiUnavailable = false,
     this.fieldErrors = const {},
     this.isDerivationNoted = false,
   });
@@ -40,9 +55,12 @@ class ScheduleGenerateState {
   final Schedule? existingSchedule;
   final bool showExistingScheduleDialog;
   final bool isGenerating;
+  final ScheduleGenerationStep generationStep;
+  final int pollAttempt;
   final Schedule? generatedSchedule;
   final String? generationError;
   final bool isBackendUnavailable;
+  final bool isAiUnavailable;
   final Map<String, String> fieldErrors;
   final bool isDerivationNoted;
 
@@ -58,9 +76,12 @@ class ScheduleGenerateState {
     Schedule? existingSchedule,
     bool? showExistingScheduleDialog,
     bool? isGenerating,
+    ScheduleGenerationStep? generationStep,
+    int? pollAttempt,
     Schedule? generatedSchedule,
     String? generationError,
     bool? isBackendUnavailable,
+    bool? isAiUnavailable,
     Map<String, String>? fieldErrors,
     bool? isDerivationNoted,
   }) {
@@ -77,9 +98,12 @@ class ScheduleGenerateState {
       showExistingScheduleDialog:
           showExistingScheduleDialog ?? this.showExistingScheduleDialog,
       isGenerating: isGenerating ?? this.isGenerating,
+      generationStep: generationStep ?? this.generationStep,
+      pollAttempt: pollAttempt ?? this.pollAttempt,
       generatedSchedule: generatedSchedule ?? this.generatedSchedule,
       generationError: generationError,
       isBackendUnavailable: isBackendUnavailable ?? this.isBackendUnavailable,
+      isAiUnavailable: isAiUnavailable ?? this.isAiUnavailable,
       fieldErrors: fieldErrors ?? this.fieldErrors,
       isDerivationNoted: isDerivationNoted ?? this.isDerivationNoted,
     );
@@ -91,20 +115,77 @@ class ScheduleGenerateController extends StateNotifier<ScheduleGenerateState> {
     required this.parentScheduleRepository,
     required this.analyticsRepository,
     required String childId,
-  }) : super(ScheduleGenerateState(childId: childId)) {
+    List<int>? pollIntervals,
+    Duration? overallTimeout,
+    Future<void> Function(Duration duration)? delayFn,
+    DateTime Function()? clock,
+  })  : _pollIntervals = pollIntervals ?? const <int>[2, 4, 8, 16, 30],
+        _overallTimeout = overallTimeout ?? const Duration(minutes: 5),
+        _delayFn = delayFn,
+        _clock = clock ?? DateTime.now,
+        super(ScheduleGenerateState(childId: childId)) {
     loadPrefetchData();
   }
 
   final ParentScheduleRepository parentScheduleRepository;
   final AnalyticsRepository analyticsRepository;
+  final List<int> _pollIntervals;
+  final Duration _overallTimeout;
+  final Future<void> Function(Duration duration)? _delayFn;
+  final DateTime Function() _clock;
+
+  Timer? _pollTimer;
+  Completer<void>? _pollCompleter;
+  bool _isDisposedOrCancelled = false;
+
+  Future<void> _sleep(Duration duration) async {
+    final delay = _delayFn;
+    if (delay != null) {
+      await delay(duration);
+      return;
+    }
+    if (_isDisposedOrCancelled || !mounted) return;
+    final completer = Completer<void>();
+    _pollCompleter = completer;
+    _pollTimer?.cancel();
+    _pollTimer = Timer(duration, () {
+      if (!completer.isCompleted) completer.complete();
+    });
+    await completer.future;
+  }
+
+  void _stopPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    final completer = _pollCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+    _pollCompleter = null;
+  }
+
+  @override
+  void dispose() {
+    _isDisposedOrCancelled = true;
+    _stopPolling();
+    super.dispose();
+  }
 
   Future<void> loadPrefetchData() async {
+    if (state.childId.isEmpty) {
+      state = state.copyWith(
+        isLoadingPrefetch: false,
+        prefetchError: 'Select a child to generate a study plan.',
+      );
+      return;
+    }
     state = state.copyWith(isLoadingPrefetch: true, prefetchError: null);
 
     final analyticsResult = await analyticsRepository.getStudentHistory(
       state.childId,
       limit: 10,
     );
+    if (!mounted) return;
 
     switch (analyticsResult) {
       case ApiSuccess(data: final list):
@@ -165,6 +246,12 @@ class ScheduleGenerateController extends StateNotifier<ScheduleGenerateState> {
     return '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   }
 
+  ScheduleGenerationStep _stepForAttempt(int attempt) {
+    if (attempt <= 0) return ScheduleGenerationStep.analyzingDiagnostics;
+    if (attempt == 1) return ScheduleGenerationStep.planningDays;
+    return ScheduleGenerationStep.finalizing;
+  }
+
   Future<void> submitForm({bool bypassExistingCheck = false}) async {
     // Single in-flight request guard per text.md §2.1
     if (state.isGenerating || state.isCheckingExisting) return;
@@ -198,6 +285,7 @@ class ScheduleGenerateController extends StateNotifier<ScheduleGenerateState> {
       state = state.copyWith(isCheckingExisting: true);
       final existingResult =
           await parentScheduleRepository.getActiveSchedule(state.childId);
+      if (!mounted) return;
       state = state.copyWith(isCheckingExisting: false);
 
       if (existingResult is ApiSuccess<Schedule?> && existingResult.data != null) {
@@ -212,8 +300,11 @@ class ScheduleGenerateController extends StateNotifier<ScheduleGenerateState> {
     // Transition to GENERATING state
     state = state.copyWith(
       isGenerating: true,
+      generationStep: ScheduleGenerationStep.analyzingDiagnostics,
+      pollAttempt: 0,
       generationError: null,
       isBackendUnavailable: false,
+      isAiUnavailable: false,
       showExistingScheduleDialog: false,
       fieldErrors: {},
     );
@@ -235,16 +326,33 @@ class ScheduleGenerateController extends StateNotifier<ScheduleGenerateState> {
     );
 
     final result = await parentScheduleRepository.generateSchedule(request);
+    if (!mounted) return;
 
     switch (result) {
       case ApiSuccess(data: final schedule):
+        final statusLower = schedule.status.toLowerCase().trim();
+        if (statusLower == 'pending' || statusLower == 'processing') {
+          state = state.copyWith(
+            generationStep: ScheduleGenerationStep.planningDays,
+          );
+          await _pollForCompletion(schedule.scheduleId);
+          return;
+        }
         state = state.copyWith(
           isGenerating: false,
+          generationStep: ScheduleGenerationStep.finalizing,
           generatedSchedule: schedule,
         );
       case ApiFailure(error: final err):
-        // Gap #6: 404 indicates missing analytics/student collection data on backend
-        if (err.httpStatus == 404) {
+        if (err.httpStatus == 503) {
+          // GAP-038 honesty: AI planner unconfigured/unavailable — never fake a schedule.
+          state = state.copyWith(
+            isGenerating: false,
+            isAiUnavailable: true,
+            isBackendUnavailable: true,
+            generationError: 'AI planner unavailable, try later',
+          );
+        } else if (err.httpStatus == 404) {
           state = state.copyWith(
             isGenerating: false,
             isBackendUnavailable: true,
@@ -258,12 +366,79 @@ class ScheduleGenerateController extends StateNotifier<ScheduleGenerateState> {
                 : {'general': err.message},
           );
         } else {
-          // 500 / timeout 60s
           state = state.copyWith(
             isGenerating: false,
             generationError: err.message,
           );
         }
+    }
+  }
+
+  Future<void> _pollForCompletion(String scheduleOrJobId) async {
+    final startTime = _clock();
+    var intervalIndex = 0;
+    var attempt = 0;
+
+    while (!_isDisposedOrCancelled && mounted) {
+      if (_clock().difference(startTime) >= _overallTimeout) {
+        _stopPolling();
+        state = state.copyWith(
+          isGenerating: false,
+          generationError: 'Schedule generation timed out. Please try again.',
+        );
+        return;
+      }
+
+      final seconds = intervalIndex < _pollIntervals.length
+          ? _pollIntervals[intervalIndex]
+          : _pollIntervals.last;
+      intervalIndex++;
+
+      await _sleep(Duration(seconds: seconds));
+      if (_isDisposedOrCancelled || !mounted) return;
+
+      attempt++;
+      state = state.copyWith(
+        pollAttempt: attempt,
+        generationStep: _stepForAttempt(attempt),
+      );
+
+      final statusRes =
+          await parentScheduleRepository.getGenerationStatus(scheduleOrJobId);
+      if (_isDisposedOrCancelled || !mounted) return;
+
+      switch (statusRes) {
+        case ApiSuccess(data: final pollStatus):
+          if (pollStatus.isComplete && pollStatus.schedule != null) {
+            _stopPolling();
+            state = state.copyWith(
+              isGenerating: false,
+              generationStep: ScheduleGenerationStep.finalizing,
+              generatedSchedule: pollStatus.schedule,
+            );
+            return;
+          }
+          if (pollStatus.isFailed) {
+            _stopPolling();
+            state = state.copyWith(
+              isGenerating: false,
+              generationError:
+                  pollStatus.errorMessage ?? 'AI planner unavailable, try later',
+            );
+            return;
+          }
+        case ApiFailure(error: final err):
+          if (err.httpStatus == 503) {
+            _stopPolling();
+            state = state.copyWith(
+              isGenerating: false,
+              isAiUnavailable: true,
+              isBackendUnavailable: true,
+              generationError: 'AI planner unavailable, try later',
+            );
+            return;
+          }
+      }
     }
   }
 }

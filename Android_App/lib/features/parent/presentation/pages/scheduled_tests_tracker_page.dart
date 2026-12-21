@@ -12,18 +12,28 @@ import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
 import '../../../../router/routes.dart';
+import '../../../schedule/presentation/widgets/parent_child_switcher.dart';
 import '../controllers/parent_dashboard_controller.dart';
 import '../controllers/scheduled_tests_tracker_controller.dart';
 import '../widgets/test_status_detail_sheet.dart';
 
 /// Screen for tracking scheduled diagnostic tests for a child per Phase 08 text.md §9.2.
-class ScheduledTestsTrackerPage extends ConsumerWidget {
+class ScheduledTestsTrackerPage extends ConsumerStatefulWidget {
   const ScheduledTestsTrackerPage({
     super.key,
     this.childId,
   });
 
   final String? childId;
+
+  @override
+  ConsumerState<ScheduledTestsTrackerPage> createState() =>
+      _ScheduledTestsTrackerPageState();
+}
+
+class _ScheduledTestsTrackerPageState
+    extends ConsumerState<ScheduledTestsTrackerPage> {
+  String? _overrideChildId;
 
   StatusPillType _resolvePillType(String status) {
     return switch (status.toLowerCase().trim()) {
@@ -48,11 +58,12 @@ class ScheduledTestsTrackerPage extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // Resolve child ID from route parameter or parent dashboard state
-    final effectiveChildId = childId != null && childId!.isNotEmpty
-        ? childId
+  Widget build(BuildContext context) {
+    // Resolve child ID from switcher override, route parameter, or parent dashboard state.
+    final fallbackChildId = widget.childId != null && widget.childId!.isNotEmpty
+        ? widget.childId
         : ref.watch(parentDashboardControllerProvider).childId;
+    final effectiveChildId = _overrideChildId ?? fallbackChildId;
 
     final state = ref.watch(scheduledTestsTrackerControllerProvider(effectiveChildId));
     final controller =
@@ -123,95 +134,122 @@ class ScheduledTestsTrackerPage extends ConsumerWidget {
                       : RefreshIndicator(
                           onRefresh: controller.loadTests,
                           color: EklavyaColors.secondary,
-                          child: ListView.builder(
+                          child: ListView(
                             padding: const EdgeInsets.all(EklavyaSpacing.space4),
-                            itemCount: state.tests.length,
-                            itemBuilder: (context, index) {
-                              final test = state.tests[index];
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: EklavyaSpacing.space2),
-                                child: Semantics(
-                                  button: true,
-                                  label:
-                                      '${test.examType} test, status ${_formatStatusLabel(test.status)}',
-                                  child: GestureDetector(
-                                    onTap: () {
-                                      showModalBottomSheet(
-                                        context: context,
-                                        backgroundColor: Colors.transparent,
-                                        isScrollControlled: true,
-                                        builder: (_) => TestStatusDetailSheet(test: test),
-                                      );
-                                    },
-                                    child: GlassCard(
-                                      padding: const EdgeInsets.all(EklavyaSpacing.space3),
-                                      child: Row(
-                                        children: [
-                                          Container(
-                                            padding: const EdgeInsets.all(EklavyaSpacing.space2),
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              color: EklavyaColors.glassSurfaceStrong,
-                                              border: Border.all(
-                                                color: EklavyaColors.secondary.withValues(alpha: 0.3),
+                            children: [
+                              ParentChildSwitcher(
+                                selectedChildId: effectiveChildId ?? '',
+                                onSelectChild: (nextId) =>
+                                    setState(() => _overrideChildId = nextId),
+                              ),
+                              for (final test in state.tests) ...[
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                      bottom: EklavyaSpacing.space2),
+                                  child: Semantics(
+                                    button: true,
+                                    label:
+                                        '${test.examType} test, status ${_formatStatusLabel(test.status)}',
+                                    child: GestureDetector(
+                                      onTap: () {
+                                        showModalBottomSheet(
+                                          context: context,
+                                          backgroundColor: Colors.transparent,
+                                          isScrollControlled: true,
+                                          builder: (_) =>
+                                              TestStatusDetailSheet(test: test),
+                                        );
+                                      },
+                                      child: GlassCard(
+                                        padding: const EdgeInsets.all(
+                                            EklavyaSpacing.space3),
+                                        child: Row(
+                                          children: [
+                                            Container(
+                                              padding: const EdgeInsets.all(
+                                                  EklavyaSpacing.space2),
+                                              decoration: BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                color: EklavyaColors
+                                                    .glassSurfaceStrong,
+                                                border: Border.all(
+                                                  color: EklavyaColors.secondary
+                                                      .withValues(alpha: 0.3),
+                                                ),
+                                              ),
+                                              child: const Icon(
+                                                Icons.quiz_outlined,
+                                                size: 20,
+                                                color: EklavyaColors.secondary,
                                               ),
                                             ),
-                                            child: const Icon(
-                                              Icons.quiz_outlined,
-                                              size: 20,
-                                              color: EklavyaColors.secondary,
-                                            ),
-                                          ),
-                                          const SizedBox(width: EklavyaSpacing.space3),
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
-                                                  '${test.examType} Diagnostic Test',
-                                                  style: EklavyaTypography.body.copyWith(
-                                                    fontWeight: FontWeight.bold,
-                                                    color: EklavyaColors.textPrimary,
-                                                  ),
-                                                ),
-                                                const SizedBox(height: 4),
-                                                Text(
-                                                  'ID: ${test.testId}',
-                                                  style: EklavyaTypography.bodySmall.copyWith(
-                                                    fontFamily: 'monospace',
-                                                    color: EklavyaColors.textSecondary,
-                                                  ),
-                                                ),
-                                                if (test.generationDate != null) ...[
-                                                  const SizedBox(height: 2),
+                                            const SizedBox(
+                                                width: EklavyaSpacing.space3),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
                                                   Text(
-                                                    'Scheduled: ${test.generationDate}',
-                                                    style: EklavyaTypography.bodySmall.copyWith(
-                                                      color: EklavyaColors.textSecondary,
+                                                    '${test.examType} Diagnostic Test',
+                                                    style: EklavyaTypography.body
+                                                        .copyWith(
+                                                      fontWeight: FontWeight.bold,
+                                                      color: EklavyaColors
+                                                          .textPrimary,
                                                     ),
                                                   ),
+                                                  const SizedBox(height: 4),
+                                                  Text(
+                                                    'ID: ${test.testId}',
+                                                    style: EklavyaTypography
+                                                        .bodySmall
+                                                        .copyWith(
+                                                      fontFamily: 'monospace',
+                                                      color: EklavyaColors
+                                                          .textSecondary,
+                                                    ),
+                                                  ),
+                                                  if (test.generationDate !=
+                                                      null) ...[
+                                                    const SizedBox(height: 2),
+                                                    Text(
+                                                      'Scheduled: ${test.generationDate}',
+                                                      style: EklavyaTypography
+                                                          .bodySmall
+                                                          .copyWith(
+                                                        color: EklavyaColors
+                                                            .textSecondary,
+                                                      ),
+                                                    ),
+                                                  ],
                                                 ],
-                                              ],
+                                              ),
                                             ),
-                                          ),
-                                          const SizedBox(width: EklavyaSpacing.space2),
-                                          StatusPill(
-                                            label: _formatStatusLabel(test.status),
-                                            type: _resolvePillType(test.status),
-                                          ),
-                                          const SizedBox(width: EklavyaSpacing.space1),
-                                          const Icon(
-                                            Icons.chevron_right_rounded,
-                                            color: EklavyaColors.textSecondary,
-                                            size: 20,
-                                          ),
-                                        ],
+                                            const SizedBox(
+                                                width: EklavyaSpacing.space2),
+                                            StatusPill(
+                                              label: _formatStatusLabel(
+                                                  test.status),
+                                              type: _resolvePillType(
+                                                  test.status),
+                                            ),
+                                            const SizedBox(
+                                                width: EklavyaSpacing.space1),
+                                            const Icon(
+                                              Icons.chevron_right_rounded,
+                                              color:
+                                                  EklavyaColors.textSecondary,
+                                              size: 20,
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              );
-                            },
+                              ],
+                            ],
                           ),
                         ),
         ),

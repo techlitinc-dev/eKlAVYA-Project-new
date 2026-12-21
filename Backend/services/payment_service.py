@@ -46,6 +46,7 @@ from google.cloud import firestore
 
 from services.razorpay_client import (
     RazorpayClient,
+    RazorpayConfigurationError,
     RazorpayOrderError,
     RazorpayPaymentError
 )
@@ -83,6 +84,11 @@ class ParentNotFoundError(PaymentServiceError):
 
 class PaymentVerificationError(PaymentServiceError):
     """Exception raised when payment verification fails."""
+    pass
+
+
+class PaymentGatewayUnavailableError(PaymentServiceError):
+    """Exception raised when the payment gateway is unconfigured or unavailable."""
     pass
 
 
@@ -257,8 +263,15 @@ class PaymentService:
             raise
         except PlanNotFoundError:
             raise
+        except RazorpayConfigurationError as e:
+            logger.warning(f"Payment gateway unavailable/unconfigured: {e}")
+            raise PaymentGatewayUnavailableError(str(e))
         except RazorpayOrderError as e:
             error_msg = f"Razorpay order creation failed: {e}"
+            lower_msg = str(e).lower()
+            if "authentication" in lower_msg or "unavailable" in lower_msg:
+                logger.warning(error_msg)
+                raise PaymentGatewayUnavailableError(error_msg)
             logger.error(error_msg)
             raise PaymentServiceError(error_msg)
         except ValueError:
@@ -368,10 +381,24 @@ class PaymentService:
             if str(payment.get("currency", "")).upper() != str(order.get("currency", "")).upper():
                 raise PaymentServiceError("Payment currency does not match the order")
 
-            plan = self.subscription_service.get_plan_by_id(plan_id)
-            expected_amount = plan.get_discounted_price() if plan.discount_percentage else plan.price
-            if int(order.get("amount", -1)) != int(expected_amount):
-                raise PaymentServiceError("Order amount does not match the plan price")
+            # Validate order amount against the stored pending order record when available
+            # so plan price edits or deactivation (active=false) after checkout creation
+            # never break verification of in-flight Razorpay orders.
+            db = get_firestore_client()
+            pending_txns = list(
+                db.collection(TRANSACTIONS_COLLECTION)
+                .where("order_id", "==", order_id)
+                .limit(1)
+                .stream()
+            )
+            if pending_txns:
+                stored_txn = pending_txns[0].to_dict() or {}
+                expected_amount = int(stored_txn.get("amount", -1))
+            else:
+                plan = self.subscription_service.get_plan_by_id(plan_id)
+                expected_amount = plan.get_discounted_price() if plan.discount_percentage else plan.price
+            if int(order.get("amount", -1)) != expected_amount:
+                raise PaymentServiceError("Order amount does not match the expected order price")
 
             logger.info(
                 f"Order details retrieved: parent_id={parent_id}, plan_id={plan_id}"
@@ -569,6 +596,20 @@ class PaymentService:
             logger.error(error_msg)
             logger.exception("Full traceback:")
             raise PaymentServiceError(error_msg)
+
+    def list_all_transactions(
+        self,
+        db: Optional[Any] = None,
+    ) -> List[Dict[str, Any]]:
+        """Read all stored transaction documents ordered by created_at descending."""
+        client = db or get_firestore_client()
+        rows: List[Dict[str, Any]] = []
+        for doc in client.collection(TRANSACTIONS_COLLECTION).stream():
+            data = dict(doc.to_dict() or {})
+            data.setdefault("transaction_id", doc.id)
+            rows.append(data)
+        rows.sort(key=lambda t: str(t.get("created_at") or ""), reverse=True)
+        return rows
     
     def handle_payment_failure(
         self,

@@ -7,8 +7,9 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('App launches and displays scaffold without errors', (tester) async {
-    app.main();
-    await tester.pumpAndSettle();
+    await app.main();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.byType(EklavyaApp), findsOneWidget);
   });
 }

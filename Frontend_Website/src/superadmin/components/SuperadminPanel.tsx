@@ -1,5 +1,5 @@
-import React from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Users,
@@ -12,115 +12,252 @@ import {
   Brain,
   CalendarDays,
   Crown,
+  LogOut,
+  Menu,
+  X,
+  ShieldCheck,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { FEATURE_NAMES } from '../../lib/featureNames';
+import { logoutSuperAdmin } from '../api';
 import { SuperadminSecurityNotice } from './SuperadminSecurityNotice';
 
-interface NavItem {
+export interface SuperadminNavItem {
   to: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
+  badge?: string;
 }
 
-const GOVERNANCE_NAV_ITEMS: NavItem[] = [
-  { to: '/superadmin/dashboard', label: FEATURE_NAMES.adminDashboard, icon: LayoutDashboard },
-  { to: '/superadmin/users', label: FEATURE_NAMES.adminUsers, icon: Users },
-  { to: '/superadmin/subscriptions', label: 'Subscriptions & Plans', icon: Crown },
-  { to: '/superadmin/questions', label: FEATURE_NAMES.adminQuestions, icon: BookOpen },
-  { to: '/superadmin/content', label: FEATURE_NAMES.adminContent, icon: Layers },
-  { to: '/superadmin/assessments', label: FEATURE_NAMES.adminAssessments, icon: ClipboardCheck },
-  { to: '/superadmin/ai-settings', label: FEATURE_NAMES.adminAiSettings, icon: Cpu },
-];
+export interface SuperadminNavGroup {
+  id: string;
+  title: string;
+  items: SuperadminNavItem[];
+}
 
-const MONITORING_NAV_ITEMS: NavItem[] = [
-  { to: '/superadmin/monitoring/tests', label: FEATURE_NAMES.adminTestsMonitoring, icon: FileBarChart },
-  { to: '/superadmin/monitoring/submissions', label: FEATURE_NAMES.adminSubmissionsMonitoring, icon: Inbox },
-  { to: '/superadmin/monitoring/ai-results', label: FEATURE_NAMES.adminAiResultsMonitoring, icon: Brain },
-  { to: '/superadmin/monitoring/schedules', label: FEATURE_NAMES.adminSchedulesMonitoring, icon: CalendarDays },
+export const SUPERADMIN_NAV_GROUPS: SuperadminNavGroup[] = [
+  {
+    id: 'overview',
+    title: 'Overview',
+    items: [
+      { to: '/superadmin/dashboard', label: FEATURE_NAMES.adminDashboard, icon: LayoutDashboard },
+    ],
+  },
+  {
+    id: 'governance',
+    title: 'Governance',
+    items: [
+      { to: '/superadmin/users', label: FEATURE_NAMES.adminUsers, icon: Users },
+      { to: '/superadmin/subscriptions', label: 'Subscriptions & Plans', icon: Crown },
+    ],
+  },
+  {
+    id: 'content',
+    title: 'Content',
+    items: [
+      { to: '/superadmin/questions', label: FEATURE_NAMES.adminQuestions, icon: BookOpen },
+      { to: '/superadmin/content', label: FEATURE_NAMES.adminContent, icon: Layers },
+    ],
+  },
+  {
+    id: 'operations',
+    title: 'Operations',
+    items: [
+      { to: '/superadmin/assessments', label: FEATURE_NAMES.adminAssessments, icon: ClipboardCheck },
+      {
+        to: '/superadmin/monitoring/tests',
+        label: 'Monitoring: Tests',
+        icon: FileBarChart,
+        badge: 'Live',
+      },
+      {
+        to: '/superadmin/monitoring/submissions',
+        label: 'Monitoring: Submissions',
+        icon: Inbox,
+        badge: 'Live',
+      },
+      {
+        to: '/superadmin/monitoring/analytics',
+        label: 'Monitoring: AI Results',
+        icon: Brain,
+        badge: 'Live',
+      },
+      {
+        to: '/superadmin/monitoring/schedules',
+        label: 'Monitoring: Schedules',
+        icon: CalendarDays,
+        badge: 'Live',
+      },
+    ],
+  },
+  {
+    id: 'system',
+    title: 'System',
+    items: [
+      { to: '/superadmin/ai-settings', label: FEATURE_NAMES.adminAiSettings, icon: Cpu },
+    ],
+  },
 ];
 
 export const SuperadminPanel: React.FC = () => {
-  const location = useLocation();
+  const { user, superadminSession, logout } = useAuth();
+  const navigate = useNavigate();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const activeAdmin = user?.role === 'superadmin' ? user : superadminSession;
+  const adminEmail = activeAdmin?.email || 'admin@eklavya.ai';
+  const envLabel = String((import.meta as any).env?.MODE || 'development').toUpperCase();
+  const isProd = envLabel === 'PRODUCTION';
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && drawerOpen) {
+        setDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawerOpen]);
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logoutSuperAdmin();
+    } catch {
+      // Session still clears locally even if backend token already expired/revoked
+    } finally {
+      logout('superadmin');
+      setLoggingOut(false);
+      navigate('/superadmin/login', { replace: true });
+    }
+  };
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 pb-12">
-      {/* 1. Mandatory Non-Dismissible Security Warning Banner */}
-      <SuperadminSecurityNotice />
-
-      {/* 2. SuperAdmin Section Navigation Bar */}
-      <div className="p-3 rounded-2xl glass-panel space-y-3">
-        {/* Core Governance Tabs */}
-        <div>
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 mb-1.5">
-            Core Governance
-          </div>
-          <nav
-            aria-label="Core Governance Navigation"
-            className="flex flex-wrap items-center gap-1.5"
+    <div className="min-h-screen glass-page-bg text-[var(--color-text-primary)] flex flex-col">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-40 h-16 border-b border-[var(--color-glass-border)] bg-white/80 backdrop-blur-xl px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen((prev) => !prev)}
+            aria-expanded={drawerOpen}
+            aria-controls="superadmin-sidebar"
+            aria-label={drawerOpen ? 'Close navigation sidebar' : 'Open navigation sidebar'}
+            className="lg:hidden shrink-0 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl border border-[var(--color-glass-border)] bg-white/70 text-[var(--color-text-primary)] cursor-pointer"
           >
-            {GOVERNANCE_NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  className={({ isActive }) =>
-                    `inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
-                      isActive
-                        ? 'bg-[var(--color-primary)]/12 text-[var(--color-primary-strong)] border border-[var(--color-primary)]/35 shadow-glow-purple'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-[var(--color-pressed-overlay)] border border-transparent'
-                    }`
-                  }
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{item.label}</span>
-                </NavLink>
-              );
-            })}
-          </nav>
+            {drawerOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
+
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 shrink-0 rounded-xl bg-gradient-to-br from-[#8B5CF6] to-[#6D28D9] text-white flex items-center justify-center shadow-glow-purple">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-extrabold tracking-tight text-[var(--color-text-primary)] truncate">
+                eKlAVYA Control Plane
+              </div>
+              <div className="hidden sm:block text-[11px] font-medium text-[var(--color-text-secondary)] truncate">
+                SuperAdmin Portal
+              </div>
+            </div>
+          </div>
+
+          <span
+            data-testid="env-badge"
+            className={`hidden sm:inline-flex shrink-0 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
+              isProd
+                ? 'bg-rose-500/10 text-rose-700 border-rose-500/30'
+                : 'bg-[#8B5CF6]/12 text-[#6D28D9] border-[#8B5CF6]/30'
+            }`}
+          >
+            {envLabel}
+          </span>
         </div>
 
-        {/* Workflow Monitoring Tabs (GAP-025: connected to live endpoints) */}
-        <div className="pt-2 border-t border-[var(--color-glass-border)]">
-          <div className="flex items-center justify-between px-3 mb-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-              Workflow Monitoring (Live)
-            </span>
-          </div>
-          <nav
-            aria-label="Workflow Monitoring Navigation"
-            className="flex flex-wrap items-center gap-1.5"
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <span
+            data-testid="admin-email"
+            className="hidden md:inline-block text-xs font-semibold font-mono text-[var(--color-text-secondary)] px-3 py-1.5 rounded-xl bg-white/70 border border-[var(--color-glass-border)]"
           >
-            {MONITORING_NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  className={({ isActive }) =>
-                    `inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
-                      isActive
-                        ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40 shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent'
-                    }`
-                  }
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{item.label}</span>
-                  <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                    Live
-                  </span>
-                </NavLink>
-              );
-            })}
-          </nav>
+            {adminEmail}
+          </span>
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={loggingOut}
+            className="min-h-[44px] shrink-0 whitespace-nowrap inline-flex items-center gap-2 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold border border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 transition-all cursor-pointer disabled:opacity-50"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>{loggingOut ? 'Signing out…' : 'Logout'}</span>
+          </button>
         </div>
+      </header>
+
+      <div className="flex-1 flex max-w-[1600px] w-full mx-auto">
+        {/* Mobile Drawer Backdrop */}
+        {drawerOpen && (
+          <div
+            aria-hidden="true"
+            onClick={() => setDrawerOpen(false)}
+            className="fixed inset-0 top-16 z-20 bg-slate-950/30 backdrop-blur-xs lg:hidden"
+          />
+        )}
+
+        {/* Sidebar Navigation */}
+        <aside
+          id="superadmin-sidebar"
+          aria-label="SuperAdmin Sidebar Navigation"
+          className={`${
+            drawerOpen ? 'fixed inset-y-16 left-0 z-30 flex' : 'hidden lg:flex'
+          } w-72 shrink-0 flex-col border-r border-[var(--color-glass-border)] bg-white/85 lg:bg-white/70 backdrop-blur-xl p-4 overflow-y-auto lg:sticky lg:top-16 lg:h-[calc(100vh-4rem)]`}
+        >
+          <nav aria-label="SuperAdmin Navigation" className="space-y-5">
+            {SUPERADMIN_NAV_GROUPS.map((group) => (
+              <div key={group.id}>
+                <div className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-secondary)]">
+                  {group.title}
+                </div>
+                <div className="space-y-1">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <NavLink
+                        key={item.to}
+                        to={item.to}
+                        onClick={() => setDrawerOpen(false)}
+                        className={({ isActive }) =>
+                          `min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all ${
+                            isActive
+                              ? 'bg-[#8B5CF6]/15 text-[#5B21B6] border border-[#8B5CF6]/35 shadow-glow-purple font-bold'
+                              : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-white/60 border border-transparent'
+                          }`
+                        }
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Icon className="w-4 h-4 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {item.badge && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-700 border border-emerald-500/30">
+                            {item.badge}
+                          </span>
+                        )}
+                      </NavLink>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </nav>
+        </aside>
+
+        {/* Main Workspace */}
+        <main className="flex-1 min-w-0 p-4 lg:p-6 space-y-6">
+          <SuperadminSecurityNotice />
+          <Outlet />
+        </main>
       </div>
-
-      {/* 3. Section Content */}
-      <main className="w-full">
-        <Outlet />
-      </main>
     </div>
   );
 };

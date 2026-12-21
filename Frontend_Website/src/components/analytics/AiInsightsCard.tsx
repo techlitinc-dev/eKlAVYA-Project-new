@@ -2,7 +2,7 @@ import React from 'react';
 import { GlassCard } from '../glass/GlassCard';
 import { AnalyticsInsights, InsightItem } from '../../types/analytics';
 import {
-  Sparkles,
+  Cpu,
   Brain,
   Compass,
   CheckCircle2,
@@ -79,7 +79,7 @@ export const AiInsightsCard: React.FC<AiInsightsCardProps> = ({
       {/* Header */}
       <div className="flex items-center gap-3 border-b border-[var(--color-glass-border)] pb-4">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-primary)]/20 border border-[var(--color-primary)]/40 text-[var(--color-primary-variant)]">
-          <Sparkles className="h-5 w-5" aria-hidden="true" />
+          <Cpu className="h-5 w-5" aria-hidden="true" />
         </div>
         <div>
           <h2 className="text-xl font-bold text-[var(--color-text-primary)] tracking-tight">AI Evaluation & Insights</h2>

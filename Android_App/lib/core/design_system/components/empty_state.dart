@@ -1,13 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import '../tokens/colors.dart';
+import '../tokens/shapes.dart';
 import '../tokens/spacing.dart';
 import '../tokens/typography.dart';
 import 'glass_button.dart';
+import 'glass_card.dart';
 
-/// Empty state widget for genuine empty endpoint results.
-///
-/// Requires caller-provided [title] and [message].
-/// Never supplies fake fallback records.
+/// Empty state widget with soft-3d pearl icon tile and optional primary CTA.
 class EmptyState extends StatelessWidget {
   const EmptyState({
     super.key,
@@ -29,17 +28,22 @@ class EmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(EklavyaSpacing.space6),
+        padding: const EdgeInsets.all(EklavyaSpacing.s6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 48,
-              color: EklavyaColors.textSecondary,
+          children: <Widget>[
+            GlassCard(
+              variant: GlassCardVariant.soft3d,
+              borderRadius: EklavyaShapes.borderRadiusM,
+              padding: const EdgeInsets.all(EklavyaSpacing.s4),
+              child: Icon(
+                icon,
+                size: 32,
+                color: EklavyaColors.primaryStrong,
+              ),
             ),
-            const SizedBox(height: EklavyaSpacing.space4),
+            const SizedBox(height: EklavyaSpacing.s4),
             Text(
               title,
               style: EklavyaTypography.h2.copyWith(
@@ -47,7 +51,7 @@ class EmptyState extends StatelessWidget {
               ),
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: EklavyaSpacing.space2),
+            const SizedBox(height: EklavyaSpacing.s2),
             Text(
               message,
               style: EklavyaTypography.body.copyWith(
@@ -55,8 +59,8 @@ class EmptyState extends StatelessWidget {
               ),
               textAlign: TextAlign.center,
             ),
-            if (actionLabel != null && onAction != null) ...[
-              const SizedBox(height: EklavyaSpacing.space6),
+            if (actionLabel != null && onAction != null) ...<Widget>[
+              const SizedBox(height: EklavyaSpacing.s6),
               GlassButton(
                 label: actionLabel!,
                 onPressed: onAction,
@@ -69,4 +73,3 @@ class EmptyState extends StatelessWidget {
     );
   }
 }
-

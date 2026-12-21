@@ -1,3 +1,5 @@
+# GAP-046 gate: `flutter analyze` must report 0 errors (track info/warning baseline
+# in documentation-tushar/TASK-2-ANDROID-APP/analysis/flutter_analyze_baseline.txt).
 include: package:flutter_lints/flutter.yaml
 
 analyzer:
@@ -13,8 +15,10 @@ analyzer:
 
 linter:
   rules:
-    - prefer_const_constructors
-    - prefer_const_declarations
-    - unawaited_futures
-    - cancel_subscriptions
-    - close_sinks
+    prefer_const_constructors: true
+    prefer_const_declarations: true
+    prefer_single_quotes: true
+    unawaited_futures: true
+    cancel_subscriptions: true
+    close_sinks: true
+    public_member_api_docs: false

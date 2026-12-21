@@ -1,20 +1,25 @@
 import 'package:flutter/animation.dart';
 
-/// Design tokens for animations, durations, and curves specified in Phase 03 text.md §2.7.
+/// Animation duration and curve tokens aligned with `tokens.css` (`cubic-bezier(0.2, 0, 0, 1)`).
 abstract final class EklavyaMotion {
-  /// Fast transitions (micro-interactions, button presses): 150ms
-  static const Duration motionFast = Duration(milliseconds: 150);
+  /// Fast transitions (micro-interactions, button presses): 150 ms
+  static const Duration fast = Duration(milliseconds: 150);
 
-  /// Base transitions (cards, expansion, chips): 250ms
-  static const Duration motionBase = Duration(milliseconds: 250);
+  /// Base transitions (cards, expansion, chips): 250 ms
+  static const Duration base = Duration(milliseconds: 250);
 
-  /// Slow transitions (dialogs, bottom sheets, page transforms): 400ms
-  static const Duration motionSlow = Duration(milliseconds: 400);
+  /// Slow transitions (dialogs, bottom sheets, page transforms): 400 ms
+  static const Duration slow = Duration(milliseconds: 400);
 
   /// Instant transition for reduced-motion mode
   static const Duration instant = Duration.zero;
 
-  /// Standard motion curve: Curves.fastOutSlowIn
-  static const Curve motionEasing = Curves.fastOutSlowIn;
-}
+  /// Standard easing curve: `Cubic(0.2, 0, 0, 1)`
+  static const Curve standard = Cubic(0.2, 0, 0, 1);
 
+  // Backward-compatible aliases.
+  static const Duration motionFast = fast;
+  static const Duration motionBase = base;
+  static const Duration motionSlow = slow;
+  static const Curve motionEasing = standard;
+}

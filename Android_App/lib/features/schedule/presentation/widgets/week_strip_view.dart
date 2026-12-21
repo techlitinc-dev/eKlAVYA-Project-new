@@ -24,7 +24,7 @@ class WeekStripView extends StatelessWidget {
     if (days.isEmpty) return const SizedBox.shrink();
 
     return SizedBox(
-      height: 76,
+      height: 86,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: EklavyaSpacing.space4),

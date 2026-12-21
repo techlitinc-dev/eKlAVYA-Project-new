@@ -14,6 +14,7 @@ import 'package:eklavya_app/features/analytics/data/dto/analytics_dtos.dart';
 import 'package:eklavya_app/features/analytics/domain/repositories/analytics_repository.dart';
 import 'package:eklavya_app/features/analytics/presentation/providers/analytics_providers.dart';
 import 'package:eklavya_app/features/schedule/data/dto/schedule_dtos.dart';
+import 'package:eklavya_app/features/schedule/domain/models/schedule_models.dart';
 import 'package:eklavya_app/features/schedule/domain/repositories/schedule_repository.dart';
 import 'package:eklavya_app/features/schedule/presentation/controllers/schedule_generate_controller.dart';
 import 'package:eklavya_app/features/schedule/presentation/pages/child_schedule_page.dart';
@@ -162,7 +163,11 @@ class FakeIntegrationScheduleRepo implements ParentScheduleRepository, ChildSche
   }
 
   @override
-  Future<ApiResult<Schedule>> regenerateSchedule(String scheduleId, int currentDay) async {
+  Future<ApiResult<Schedule>> regenerateSchedule(
+    String scheduleId,
+    int currentDay, {
+    String? reason,
+  }) async {
     return ApiSuccess(activeSchedule!);
   }
 
@@ -189,6 +194,55 @@ class FakeIntegrationScheduleRepo implements ParentScheduleRepository, ChildSche
   Future<void> clearCachedSchedule(String studentId) async {
     activeSchedule = null;
   }
+
+  @override
+  Future<ApiResult<ScheduleGenerationStatus>> getGenerationStatus(
+    String scheduleOrJobId,
+  ) async =>
+      ApiSuccess(
+        ScheduleGenerationStatus(status: 'completed', schedule: activeSchedule),
+      );
+
+  @override
+  Future<ApiResult<TopicMaterialBundle>> resolveStudyMaterials({
+    required String examType,
+    required String subject,
+    required String topic,
+    List<String> subtopics = const [],
+    String? studentId,
+  }) async =>
+      ApiSuccess(
+        TopicMaterialBundle(examType: examType, subject: subject, topic: topic),
+      );
+
+  @override
+  Future<ApiResult<void>> trackStudyMaterialProgress({
+    required String studentId,
+    required String materialId,
+    required String action,
+    int timeSpentMin = 0,
+  }) async =>
+      const ApiSuccess<void>(null);
+
+  @override
+  Future<ApiResult<MaterialPracticeGrade>> submitStudyMaterialPractice({
+    required String setId,
+    required Map<String, String> answers,
+  }) async =>
+      ApiSuccess(
+        MaterialPracticeGrade(setId: setId, total: 0, correct: 0, scorePercent: 0),
+      );
+
+  @override
+  Future<ApiResult<List<DueRevisionItem>>> getDueRevisions(String studentId) async =>
+      const ApiSuccess<List<DueRevisionItem>>(<DueRevisionItem>[]);
+
+  @override
+  Future<ApiResult<void>> markRevisionComplete({
+    required String studentId,
+    required String topicId,
+  }) async =>
+      const ApiSuccess<void>(null);
 }
 
 class FakeIntegrationAnalyticsRepo implements AnalyticsRepository {

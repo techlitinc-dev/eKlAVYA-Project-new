@@ -16,21 +16,34 @@ import logging
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
-from pydantic import BaseModel, Field, EmailStr
+from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile, status
+from pydantic import BaseModel, Field, EmailStr, ValidationError, model_validator
 
 from middleware.auth_middleware import get_current_superadmin
+from models.marks_sathee_models import CollegeCutoffUpsertRequest, FlashCardCreateCMS
+from models.question_models import (
+    CMSQuestionCreate,
+    CMSQuestionUpdate,
+    normalize_cms_exam,
+    normalize_cms_subject,
+    sanitize_cms_html,
+    validate_and_sanitize_solution_html,
+    validate_and_sanitize_statement_html,
+    validate_nat_numeric,
+)
 from routers.marks_router import get_cpyqb_service, get_ecosystem_service
 from routers.sathee_ai_router import get_ai_hub_service
 from services import token_service
-from services.cpyqb_ctg_service import DATA_FILE, _STATE as _CPYQB_STATE, load_pyq_dataset
+from services.cpyqb_ctg_service import _STATE as _CPYQB_STATE
 from services.hermes_agent_service import SOUL_PROMPT
 from services.micro_topic_service import MicroTopicService
-from services.rfc_notebook_assignment_service import CURATED_FLASHCARDS, _ECOSYSTEM_STATE
+from services import superadmin_monitoring_service as monitoring_service
+from services import system_config_service
+from services.rfc_notebook_assignment_service import _ECOSYSTEM_STATE
+from services.superadmin_user_service import _canonical_hash
 from utils.firebase_config import get_firestore_client
-from utils.date_utils import parse_datetime_flexible
 
 logger = logging.getLogger(__name__)
 
@@ -94,18 +107,12 @@ def verify_superadmin_credentials(email: str, password: str) -> bool:
         logger.error(f"Error during SuperAdmin credential verification: {e}")
         return False
 
-# In-memory audit log & runtime system config
+# VOLATILE: Process-global runtime state (GAP-026, GAP-053 / SA-TEL-03).
+# `config` hydrates from Firestore `system_config/global` once at boot; `audit_logs` is a
+# capped (100-item) process-local ring pre-seeded with `aud_01`. Overview/audit readers MUST
+# read durable Firestore `audit_events` via `_load_audit_events()` rather than this slice.
 _SUPERADMIN_STATE: Dict[str, Any] = {
-    "config": {
-        "free_daily_chat_cap": 5,
-        "premium_daily_chat_cap": 50,
-        "mastery_threshold_pct": 70.0,
-        "passes_for_mastery": 2,
-        "failures_for_concept_wall": 3,
-        "rate_limit_per_minute": 200,
-        "maintenance_mode": False,
-        "gemini_model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite"),
-    },
+    "config": {},
     "audit_logs": [
         {
             "id": "aud_01",
@@ -129,14 +136,11 @@ def _page(items: List[Dict[str, Any]], limit: int, offset: int) -> Dict[str, Any
 
 
 def _load_system_config() -> None:
-    """GAP-026: hydrate the runtime config cache from the durable record."""
+    """GAP-026: hydrate the single runtime config authority from durable `system/config`."""
     try:
         db = get_firestore_client()
-        doc = db.collection("system_config").document("global").get()
-        if doc.exists:
-            stored = (doc.to_dict() or {}).get("config") or {}
-            _SUPERADMIN_STATE["config"].update(stored)
-            logger.info("System configuration loaded from durable storage.")
+        _SUPERADMIN_STATE["config"] = system_config_service.hydrate_system_config(db=db)
+        logger.info("System configuration loaded from durable storage.")
     except Exception as e:
         logger.warning(f"System config load skipped: {e}")
 
@@ -156,8 +160,15 @@ def _log_audit(
     detail: str,
     actor: Optional[str] = None,
     outcome: str = "success",
+    *,
+    target: Optional[str] = None,
+    target_role: Optional[str] = None,
+    reason: Optional[str] = None,
+    before_hash: Optional[str] = None,
+    after_hash: Optional[str] = None,
+    request_id: Optional[str] = None,
 ) -> None:
-    """Record an audit event (GAP-053).
+    """Record an audit event (GAP-053 / H-4).
 
     Every event is written to the durable `audit_events` collection
     (best-effort — audit failure never blocks the mutation) and kept in a
@@ -165,7 +176,7 @@ def _log_audit(
     verified identity supplied by the caller; when omitted it is recorded as
     "system", never a default persona.
     """
-    entry = {
+    entry: Dict[str, Any] = {
         "id": f"aud_{uuid.uuid4().hex[:8]}",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "actor": actor or "system",
@@ -173,6 +184,19 @@ def _log_audit(
         "detail": detail,
         "outcome": outcome,
     }
+    if target is not None:
+        entry["target"] = target
+    if target_role is not None:
+        entry["target_role"] = target_role
+    if reason is not None:
+        entry["reason"] = reason
+    if before_hash is not None:
+        entry["before_hash"] = before_hash
+    if after_hash is not None:
+        entry["after_hash"] = after_hash
+    if request_id is not None:
+        entry["request_id"] = request_id
+
     _SUPERADMIN_STATE["audit_logs"].insert(0, entry)
     del _SUPERADMIN_STATE["audit_logs"][100:]
     try:
@@ -182,7 +206,7 @@ def _log_audit(
         logger.warning(f"Audit persistence failed for {action}: {e}")
 
 
-def _load_audit_events(limit: int = 200) -> List[Dict[str, Any]]:
+def _load_audit_events(limit: Optional[int] = 200, offset: int = 0) -> List[Dict[str, Any]]:
     """Authoritative audit view: durable server events, newest first."""
     events: List[Dict[str, Any]] = []
     try:
@@ -196,9 +220,20 @@ def _load_audit_events(limit: int = 200) -> List[Dict[str, Any]]:
     if not events:
         # Storage unavailable — the in-memory cache is a fallback, labeled as
         # such so it is never mistaken for the durable record.
-        return [dict(e, storage="memory_fallback") for e in _SUPERADMIN_STATE["audit_logs"][:limit]]
+        fallback = [dict(e, storage="memory_fallback") for e in _SUPERADMIN_STATE["audit_logs"]]
+        return fallback[offset : offset + limit] if limit is not None else fallback[offset:]
     events.sort(key=lambda e: e.get("timestamp", ""), reverse=True)
-    return events[:limit]
+    return events[offset : offset + limit] if limit is not None else events[offset:]
+
+
+def _load_paginated_audit_logs(*, limit: int = 100, offset: int = 0) -> Dict[str, Any]:
+    all_events = _load_audit_events(limit=None, offset=0)
+    return {
+        "items": all_events[offset : offset + limit],
+        "total": len(all_events),
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 def _probe_system_health() -> Dict[str, Any]:
@@ -231,15 +266,19 @@ def _probe_system_health() -> Dict[str, Any]:
     return health
 
 
-def _save_pyq_dataset(dataset: Dict[str, Any]) -> None:
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(dataset, f, indent=2, ensure_ascii=False)
-    # Hot-reload singleton services
-    get_cpyqb_service().reload_dataset()
+def _sync_secondary_dataset_caches(cpyqb: Any = None) -> None:
+    svc = cpyqb or get_cpyqb_service()
     get_ecosystem_service().reload_dataset()
     ai_svc = get_ai_hub_service()
-    ai_svc.dataset = load_pyq_dataset()
+    ai_svc.dataset = svc.get_dataset()
     ai_svc.colleges = ai_svc.dataset.get("colleges", [])
+
+
+def _save_pyq_dataset(dataset: Dict[str, Any]) -> None:
+    """Persist dataset exclusively through CPYQBAndCTGService and refresh dependent caches."""
+    cpyqb = get_cpyqb_service()
+    cpyqb.save_dataset(dataset)
+    _sync_secondary_dataset_caches(cpyqb)
 
 
 def _register_active_session_token(db, token: str, user_id: str, role: str) -> None:
@@ -278,6 +317,14 @@ class UserAdminActionRequest(BaseModel):
         description="grant_premium | revoke_premium | unlock_concept_wall | trigger_concept_wall | award_xp | reset_chat_cap",
     )
     target_id: str = Field(..., description="parent_id or child_id")
+    target_role: Optional[str] = Field(
+        default=None,
+        description="parent | student (strictly verified against action and target record)",
+    )
+    reason: Optional[str] = Field(default=None, max_length=500)
+    amount: Optional[int] = Field(default=None)
+    days: Optional[int] = Field(default=None)
+    topic_id: Optional[str] = Field(default=None)
     value: Optional[Any] = None
 
 
@@ -291,10 +338,10 @@ class PYQQuestionUpsertRequest(BaseModel):
     chapter: str = "Rotational Motion"
     topicId: str = "moment_of_inertia"
     topic: str = "Moment of Inertia & Rolling Motion"
-    year: int = 2025
+    year: int = Field(default=2025, ge=1970, le=2100)
     shift: str = "24 Jan Shift 1"
     type: str = "MCQ"
-    difficulty: str = "medium"
+    difficulty: Literal["easy", "medium", "hard"] = "medium"
     revisionZone: str = "high_yield"
     ncertPages: str = "Class 11, pp. 164-170"
     statementHtml: str
@@ -307,8 +354,69 @@ class PYQQuestionUpsertRequest(BaseModel):
     published: bool = True
     correctMarks: int = 4
     negativeMarks: int = -1
-    solutionHtml: str
+    solutionHtml: str = ""
     commonMistakeType: str = "conceptual"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_aliases(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        d = dict(data)
+        alias_map = (
+            ("statement_html", "statementHtml"),
+            ("solution_html", "solutionHtml"),
+            ("correct_option", "correctOption"),
+            ("correct_numeric", "numericalAnswer"),
+            ("source_ref", "sourceRef"),
+        )
+        for src_k, dst_k in alias_map:
+            if dst_k not in d and src_k in d:
+                d[dst_k] = d[src_k]
+        if isinstance(d.get("type"), str):
+            d["type"] = d["type"].strip().upper()
+        if isinstance(d.get("difficulty"), str):
+            d["difficulty"] = d["difficulty"].strip().lower()
+        return d
+
+    @model_validator(mode="after")
+    def _enforce_storage_contract(self) -> "PYQQuestionUpsertRequest":
+        # Validate canonical exam and subject enums
+        has_exam_explicit = "exam" in self.model_fields_set and bool(str(self.exam or "").strip())
+        canon_exam, exam_id = normalize_cms_exam(
+            exam=self.exam if has_exam_explicit else None,
+            exam_id=self.examId,
+        )
+        self.exam = canon_exam
+        self.examId = exam_id
+
+        has_subj_explicit = "subject" in self.model_fields_set and bool(str(self.subject or "").strip())
+        canon_subj, subj_id = normalize_cms_subject(
+            subject=self.subject if has_subj_explicit else None,
+            subject_id=self.subjectId,
+        )
+        self.subject = canon_subj
+        self.subjectId = subj_id
+
+        if self.type not in ("MCQ", "NAT"):
+            raise ValueError("type must be MCQ or NAT")
+
+        self.statementHtml = validate_and_sanitize_statement_html(self.statementHtml)
+        self.solutionHtml = validate_and_sanitize_solution_html(self.solutionHtml)
+        sanitized_opts: List[Dict[str, str]] = []
+        for idx, opt in enumerate(self.options or []):
+            key = str(opt.get("key") or opt.get("id") or chr(ord("A") + idx)).strip().upper()
+            raw_html = opt.get("html") or opt.get("textHtml") or opt.get("text") or ""
+            sanitized_opts.append({"key": key, "html": sanitize_cms_html(str(raw_html))})
+        self.options = sanitized_opts
+
+        if self.type == "NAT" or self.numericalAnswer is not None:
+            if self.type == "NAT":
+                self.numericalAnswer = validate_nat_numeric(self.numericalAnswer)
+                self.correctOption = None
+            elif self.numericalAnswer is not None:
+                self.numericalAnswer = validate_nat_numeric(self.numericalAnswer)
+        return self
 
 
 class FlashCardCreateRequest(BaseModel):
@@ -331,11 +439,17 @@ class CollegeCutoffUpdateRequest(BaseModel):
 
 
 class SystemConfigUpdateRequest(BaseModel):
+    hermes_free_daily_turns: Optional[int] = None
+    hermes_premium_daily_turns: Optional[int] = None
     free_daily_chat_cap: Optional[int] = None
     premium_daily_chat_cap: Optional[int] = None
     mastery_threshold_pct: Optional[float] = None
+    passes_for_mastery: Optional[int] = None
+    concept_wall_max_locked: Optional[int] = None
+    failures_for_concept_wall: Optional[int] = None
     rate_limit_per_minute: Optional[int] = None
     maintenance_mode: Optional[bool] = None
+    expected_updated_at: Optional[str] = None
 
 
 # ─── Demo Account Seeder & Instant Role Switcher ────────────────────────────
@@ -863,11 +977,13 @@ async def get_public_platform_stats() -> Dict[str, Any]:
             micro_topics_count = len(list(db.collection("micro_topics").limit(10000).stream()))
         except Exception:
             micro_topics_count = 0
+        is_production = os.getenv("ENVIRONMENT", "development").strip().lower() == "production"
         cpyqb = get_cpyqb_service()
         eco = get_ecosystem_service()
         return {
             "status": True,
             "timestamp": datetime.now(timezone.utc).isoformat(),
+            "demo_enabled": (not is_production) and demo_seeding_enabled(),
             "kpis": {
                 "total_pyq_questions": len(cpyqb.questions),
                 "total_flashcards": len(eco.cards),
@@ -883,194 +999,53 @@ async def get_public_platform_stats() -> Dict[str, Any]:
 
 @router.get("/users", summary="List All Parents & Students with Telemetry")
 async def list_platform_users(
+    q: Optional[str] = Query(None, max_length=200),
+    role: Literal["parent", "student", "all"] = Query("all"),
+    plan: Literal["free", "premium", "all"] = Query("all"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    # GAP-054: reads never seed demo data.
+    # GAP-042 / GAP-054: bounded queries backed by Firestore; reads never seed demo data.
+    from services.superadmin_user_service import list_directory
+
     db = get_firestore_client()
-    topic_svc = MicroTopicService()
-
-    parents = []
-    subs_by_parent = {
-        doc.id: (doc.to_dict() or {}) for doc in db.collection("subscriptions").stream()
-    }
-    for doc in db.collection("parents").stream():
-        pdata = doc.to_dict() or {}
-        pid = pdata.get("parent_id", doc.id)
-        sub = subs_by_parent.get(pid, {})
-        parents.append(
-            {
-                "parent_id": pid,
-                "name": pdata.get("name", "Parent"),
-                "email": pdata.get("email", ""),
-                "phone": pdata.get("phone", ""),
-                "language": pdata.get("language", "en"),
-                "plan_id": sub.get("plan_id", "free"),
-                "plan_name": sub.get("plan_name", "Free Plan"),
-                "subscription_status": sub.get("status", "free"),
-                "created_at": str(pdata.get("created_at", "")),
-            }
-        )
-
-    students = []
-    for doc in db.collection("children").stream():
-        cdata = doc.to_dict() or {}
-        cid = cdata.get("child_id", doc.id)
-        gam_doc = db.collection("hermes_gamification").document(cid).get()
-        gam = (gam_doc.to_dict() or {}) if gam_doc.exists else {}
-        try:
-            prog = topic_svc.get_progress(cid)
-            completion_pct = prog.completion_pct
-            locked_topics = prog.locked_topics
-            counts = prog.counts
-            exam_scope = prog.exam_scope
-        except Exception:
-            completion_pct = 0.0
-            locked_topics = []
-            counts = {"UNTOUCHED": 0, "LEARNING": 0, "MASTERED": 0}
-            exam_scope = ["JEE_MAIN"]
-
-        students.append(
-            {
-                "child_id": cid,
-                "parent_id": cdata.get("parent_id", ""),
-                "name": cdata.get("name", "Student"),
-                "username": cdata.get("username", ""),
-                "grade": cdata.get("grade", 12),
-                "age": cdata.get("age", 17),
-                "exam_scope": exam_scope,
-                "completion_pct": completion_pct,
-                "counts": counts,
-                "locked_topics": locked_topics,
-                "xp": gam.get("xp", 0),
-                "streak_days": gam.get("streak_days", 0),
-                "badges": gam.get("badges", []),
-                "weekly_league_points": _ECOSYSTEM_STATE["weekly_points"].get(cid, 640),
-            }
-        )
-
-    return {
-        "status": True,
-        "total_parents": len(parents),
-        "total_students": len(students),
-        # GAP-042: bounded pages; totals always reflect the full result set.
-        "parents": _page(parents, limit, offset)["items"],
-        "students": _page(students, limit, offset)["items"],
-        "parents_page": _page(parents, limit, offset),
-        "students_page": _page(students, limit, offset),
-    }
+    return list_directory(
+        db,
+        q=q,
+        role=role,
+        plan=plan,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.post("/users/action", summary="Execute Administrative Action on Parent or Student")
 async def execute_user_admin_action(
     request: UserAdminActionRequest,
+    http_request: Request,
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
+    from services.superadmin_user_service import execute_user_action
+
     db = get_firestore_client()
-    now_iso = datetime.now(timezone.utc).isoformat()
-    act = request.action.lower()
-    tid = request.target_id
-
-    if act == "grant_premium":
-        end_dt = (datetime.now(timezone.utc) + timedelta(days=365)).isoformat()
-        db.collection("subscriptions").document(tid).set(
-            {
-                "subscription_id": f"sub_{tid}_admin",
-                "parent_id": tid,
-                "plan_id": "premium_yearly",
-                "plan_name": "Premium Yearly (Admin Granted)",
-                "status": "active",
-                "start_date": now_iso,
-                "end_date": end_dt,
-                "auto_renew": True,
-                "amount_paid": 799900,
-                "currency": "INR",
-                "updated_at": now_iso,
-            },
-            merge=True,
-        )
-        _log_audit("GRANT_PREMIUM", f"Granted Premium Yearly subscription to parent {tid}", actor=_admin_actor(current_admin))
-        return {"status": True, "message": f"Premium Yearly activated for {tid}"}
-
-    if act == "revoke_premium":
-        # Write a COMPLETE SubscriptionDetails-shaped doc — a partial doc
-        # (missing subscription_id/start_date/end_date) makes every later
-        # subscription read fail validation with a 500.
-        db.collection("subscriptions").document(tid).set(
-            {
-                "subscription_id": f"sub_{tid}_revoked",
-                "parent_id": tid,
-                "plan_id": "free",
-                "plan_name": "Free Plan",
-                "status": "cancelled",
-                "start_date": now_iso,
-                "end_date": now_iso,
-                "auto_renew": False,
-                "amount_paid": 0,
-                "currency": "INR",
-                "updated_at": now_iso,
-            },
-            merge=True,
-        )
-        _log_audit("REVOKE_PREMIUM", f"Revoked Premium subscription for parent {tid}", actor=_admin_actor(current_admin))
-        return {"status": True, "message": f"Subscription downgraded to Free for {tid}"}
-
-    if act == "unlock_concept_wall":
-        states_ref = db.collection("micro_states").document(tid).collection("topics")
-        locked = list(states_ref.where("wall_locked", "==", True).stream())
-        cleared_ids = []
-        for doc in locked:
-            states_ref.document(doc.id).update(
-                {"wall_locked": False, "consecutive_failures": 0, "updated_at": now_iso}
-            )
-            cleared_ids.append(doc.id)
-        _log_audit("UNLOCK_CONCEPT_WALL", f"Unlocked Concept Walls {cleared_ids} for student {tid}", actor=_admin_actor(current_admin))
-        return {
-            "status": True,
-            "message": f"Cleared {len(cleared_ids)} Concept Wall(s) for {tid}",
-            "cleared_topics": cleared_ids,
-        }
-
-    if act == "trigger_concept_wall":
-        topic_svc = MicroTopicService()
-        in_scope = topic_svc.get_in_scope_topics(tid)
-        if not in_scope:
-            raise HTTPException(status_code=404, detail="No in-scope topics found for student")
-        target_topic = in_scope[0]
-        mt_id = str(request.value or target_topic["micro_topic_id"])
-        db.collection("micro_states").document(tid).collection("topics").document(mt_id).set(
-            {
-                "state": "LEARNING",
-                "consecutive_passes": 0,
-                "consecutive_failures": 3,
-                "wall_locked": True,
-                "updated_at": now_iso,
-            },
-            merge=True,
-        )
-        _log_audit("TRIGGER_CONCEPT_WALL", f"Locked Concept Wall on {mt_id} for student {tid}", actor=_admin_actor(current_admin))
-        return {"status": True, "message": f"Concept Wall locked on {mt_id} for {tid}"}
-
-    if act == "award_xp":
-        pts = int(request.value or 100)
-        gam_ref = db.collection("hermes_gamification").document(tid)
-        gam_doc = gam_ref.get()
-        cur_xp = (gam_doc.to_dict() or {}).get("xp", 0) if gam_doc.exists else 0
-        gam_ref.set({"child_id": tid, "xp": cur_xp + pts}, merge=True)
-        _ECOSYSTEM_STATE["weekly_points"][tid] = _ECOSYSTEM_STATE["weekly_points"].get(tid, 640) + pts
-        _log_audit("AWARD_XP", f"Awarded +{pts} XP & League Points to student {tid}", actor=_admin_actor(current_admin))
-        return {"status": True, "message": f"Awarded +{pts} XP to {tid}"}
-
-    if act == "reset_chat_cap":
-        today_str = datetime.now().strftime("%Y-%m-%d")
-        db.collection("hermes_usage").document(f"{tid}_{today_str}").set(
-            {"child_id": tid, "date": today_str, "chat_turns": 0}, merge=True
-        )
-        _log_audit("RESET_CHAT_CAP", f"Reset daily Hermes chat turns for student {tid}", actor=_admin_actor(current_admin))
-        return {"status": True, "message": f"Daily chat turns reset to 0 for {tid}"}
-
-    raise HTTPException(status_code=400, detail=f"Unsupported action: {request.action}")
+    request_id = getattr(http_request.state, "request_id", None)
+    return execute_user_action(
+        db,
+        action=request.action,
+        target_id=request.target_id,
+        target_role=request.target_role,
+        reason=request.reason,
+        amount=request.amount,
+        days=request.days,
+        topic_id=request.topic_id,
+        value=request.value,
+        idempotency_key=idempotency_key,
+        actor=_admin_actor(current_admin),
+        request_id=request_id,
+        audit_writer=_log_audit,
+    )
 
 
 # ─── Subscription, Plan & Payment Governance ─────────────────────────────────
@@ -1078,136 +1053,60 @@ async def execute_user_admin_action(
 class PlanUpdateRequest(BaseModel):
     price_inr: Optional[float] = Field(default=None, ge=0, le=100000)
     discount_percentage: Optional[int] = Field(default=None, ge=0, le=90)
+    discount_pct: Optional[int] = Field(default=None, ge=0, le=90)
     is_active: Optional[bool] = None
-
-
-def _effective_sub_status(sub: Dict[str, Any]) -> str:
-    if not sub or sub.get("plan_id") in (None, "free"):
-        return "free"
-    status_val = str(sub.get("status") or "active").lower()
-    end_raw = sub.get("end_date")
-    if status_val == "active" and end_raw:
-        try:
-            end_dt = datetime.fromisoformat(str(end_raw).replace("Z", "+00:00"))
-            if end_dt.tzinfo is None:
-                end_dt = end_dt.replace(tzinfo=timezone.utc)
-            if end_dt < datetime.now(timezone.utc):
-                return "expired"
-        except ValueError:
-            pass
-    return status_val
+    active: Optional[bool] = None
+    badge: Optional[str] = Field(default=None, max_length=64)
 
 
 @router.get("/subscriptions", summary="List all parent & student subscriptions with status filter")
 async def list_subscriptions_admin(
-    status: Optional[str] = Query(default=None, description="active | expired | pending | cancelled | free"),
+    status: Optional[str] = Query(
+        default=None,
+        description="active | expired | pending | cancelled | canceled | free | all",
+    ),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    from services.subscription_service import SubscriptionService
+    from services.superadmin_billing_service import list_subscriptions
 
     db = get_firestore_client()
-    svc = SubscriptionService()
-    parents = {d.id: (d.to_dict() or {}) for d in db.collection("parents").stream()}
-    children = {d.id: (d.to_dict() or {}) for d in db.collection("children").stream()}
-    subs = {d.id: (d.to_dict() or {}) for d in db.collection("subscriptions").stream()}
-
-    rows = []
-    for aid, pdata in parents.items():
-        sub = subs.get(aid, {})
-        rows.append({
-            "account_id": aid,
-            "account_role": "parent",
-            "name": pdata.get("name") or pdata.get("email") or aid,
-            "email": pdata.get("email", ""),
-            "plan_id": sub.get("plan_id", "free"),
-            "plan_name": sub.get("plan_name", "Free Plan"),
-            "status": _effective_sub_status(sub),
-            "stored_status": sub.get("status", "free"),
-            "start_date": sub.get("start_date"),
-            "end_date": sub.get("end_date"),
-            "auto_renew": bool(sub.get("auto_renew", False)),
-            "cancel_at_period_end": bool(sub.get("cancel_at_period_end", False)),
-            "amount_paid": sub.get("amount_paid"),
-            "payment_id": sub.get("payment_id"),
-        })
-    for aid, cdata in children.items():
-        sub = subs.get(aid, {})
-        rows.append({
-            "account_id": aid,
-            "account_role": "student",
-            "name": cdata.get("name") or cdata.get("username") or aid,
-            "email": cdata.get("email", ""),
-            "parent_id": cdata.get("parent_id", ""),
-            "plan_id": sub.get("plan_id", "free"),
-            "plan_name": sub.get("plan_name", "Free Plan"),
-            "status": _effective_sub_status(sub),
-            "stored_status": sub.get("status", "free"),
-            "start_date": sub.get("start_date"),
-            "end_date": sub.get("end_date"),
-            "auto_renew": bool(sub.get("auto_renew", False)),
-            "cancel_at_period_end": bool(sub.get("cancel_at_period_end", False)),
-            "amount_paid": sub.get("amount_paid"),
-            "payment_id": sub.get("payment_id"),
-        })
-
-    counts: Dict[str, int] = {"active": 0, "expired": 0, "pending": 0, "cancelled": 0, "free": 0}
-    for r in rows:
-        counts[r["status"]] = counts.get(r["status"], 0) + 1
-    if status:
-        rows = [r for r in rows if r["status"] == status.lower()]
-    rank = {"active": 0, "pending": 1, "cancelled": 2, "expired": 3, "free": 4}
-    rows.sort(key=lambda r: (rank.get(r["status"], 5), str(r.get("end_date") or "")), reverse=False)
-    page = _page(rows, limit, offset)
-    return {"status": True, "status_counts": counts, "total_accounts": len(parents) + len(children), **page}
+    return list_subscriptions(db, status_filter=status, limit=limit, offset=offset)
 
 
 @router.get("/plans/manage", summary="Get full plan catalog including inactive plans and overrides")
 async def get_plans_admin(current_admin: Dict[str, Any] = Depends(get_current_superadmin)) -> Dict[str, Any]:
-    from services.subscription_service import PLAN_OVERRIDES_COLLECTION, SubscriptionService
+    from services.superadmin_billing_service import get_plan_catalog_admin
 
     db = get_firestore_client()
-    svc = SubscriptionService()
-    overrides = {d.id: (d.to_dict() or {}) for d in db.collection(PLAN_OVERRIDES_COLLECTION).stream()}
-    plans = [p.model_dump(mode="json") for p in svc.get_all_plans(include_inactive=True)]
-    return {"status": True, "plans": plans, "overrides": overrides}
+    return get_plan_catalog_admin(db)
 
 
 @router.put("/plans/{plan_id}", summary="Update plan pricing, discount, or availability")
 async def update_plan_admin(
     plan_id: str,
     request: PlanUpdateRequest,
+    http_request: Request,
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    from services.subscription_service import PLAN_OVERRIDES_COLLECTION, SubscriptionService
-
-    svc = SubscriptionService()
-    if plan_id not in svc.plans:
-        raise HTTPException(status_code=404, detail=f"Unknown plan: {plan_id}")
-    if plan_id == "free":
-        if request.is_active is False:
-            raise HTTPException(status_code=422, detail="The Free plan cannot be deactivated")
-        if request.price_inr is not None and request.price_inr > 0:
-            raise HTTPException(status_code=422, detail="The Free plan must remain free (₹0)")
-    if request.price_inr is None and request.discount_percentage is None and request.is_active is None:
-        raise HTTPException(status_code=422, detail="Provide at least one field to update")
+    from services.superadmin_billing_service import update_plan_catalog_admin
 
     db = get_firestore_client()
-    update: Dict[str, Any] = {
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-        "updated_by": _admin_actor(current_admin),
-    }
-    if request.price_inr is not None:
-        update["price"] = int(round(request.price_inr * 100))
-    if request.discount_percentage is not None:
-        update["discount_percentage"] = request.discount_percentage
-    if request.is_active is not None:
-        update["is_active"] = request.is_active
-    db.collection(PLAN_OVERRIDES_COLLECTION).document(plan_id).set(update, merge=True)
-    _log_audit("UPDATE_PLAN", f"Updated plan {plan_id}: {update}", actor=_admin_actor(current_admin))
-    updated = svc.get_plan_by_id(plan_id)
-    return {"status": True, "plan": updated.model_dump(mode="json")}
+    return update_plan_catalog_admin(
+        db,
+        plan_id,
+        price_inr=request.price_inr,
+        discount_percentage=request.discount_percentage,
+        discount_pct=request.discount_pct,
+        is_active=request.is_active,
+        active=request.active,
+        badge=request.badge,
+        update_badge="badge" in request.model_fields_set,
+        actor=_admin_actor(current_admin),
+        request_id=getattr(http_request.state, "request_id", None),
+        audit_writer=_log_audit,
+    )
 
 
 @router.get("/payments/report", summary="Subscription payment totals, status counts & recent transactions")
@@ -1216,624 +1115,642 @@ async def get_payments_report_admin(
     offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    from services.payment_service import TRANSACTIONS_COLLECTION
+    from services.superadmin_billing_service import get_payments_report
 
     db = get_firestore_client()
-    txns = [(d.id, d.to_dict() or {}) for d in db.collection(TRANSACTIONS_COLLECTION).stream()]
-    counts: Dict[str, int] = {"completed": 0, "pending": 0, "failed": 0, "refunded": 0}
-    collected_paise = 0
-    pending_paise = 0
-    for _, t in txns:
-        st = str(t.get("status") or "pending").lower()
-        counts[st] = counts.get(st, 0) + 1
-        amt = int(t.get("amount") or 0)
-        if st == "completed":
-            collected_paise += amt
-        elif st == "pending":
-            pending_paise += amt
-    txns.sort(key=lambda pair: str(pair[1].get("created_at") or ""), reverse=True)
-    recent = [
-        {
-            "transaction_id": tid,
-            "account_id": t.get("parent_id"),
-            "order_id": t.get("order_id"),
-            "payment_id": t.get("payment_id"),
-            "plan_id": t.get("plan_id"),
-            "amount_inr": round(int(t.get("amount") or 0) / 100.0, 2),
-            "currency": t.get("currency", "INR"),
-            "status": t.get("status"),
-            "created_at": str(t.get("created_at") or ""),
-            "completed_at": str(t.get("completed_at") or "") if t.get("completed_at") else None,
-        }
-        for tid, t in txns
-    ]
-    page = _page(recent, limit, offset)
-    return {
-        "status": True,
-        "total_transactions": len(txns),
-        "status_counts": counts,
-        "total_collected_inr": round(collected_paise / 100.0, 2),
-        "total_pending_inr": round(pending_paise / 100.0, 2),
-        "recent_transactions": page["items"],
-        "limit": page["limit"],
-        "offset": page["offset"],
-    }
+    return get_payments_report(db, limit=limit, offset=offset)
 
 
 # ─── Live PYQ Question Bank CRUD ─────────────────────────────────────────────
 
+class PYQPublishRequest(BaseModel):
+    published: bool = Field(..., description="Visibility in student CPYQB listings")
+
+
 @router.get("/questions", summary="List All PYQ Questions with Full Solutions & Metadata")
 async def list_all_pyq_questions(
+    exam: Optional[str] = Query(default=None),
     examId: Optional[str] = Query(default=None),
+    subject: Optional[str] = Query(default=None),
     subjectId: Optional[str] = Query(default=None),
+    chapter: Optional[str] = Query(default=None),
+    year: Optional[int] = Query(default=None),
+    type: Optional[str] = Query(default=None),
+    published: Optional[bool] = Query(default=None),
+    q: Optional[str] = Query(default=None),
     search: Optional[str] = Query(default=None),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    dataset = load_pyq_dataset()
-    questions = dataset.get("pyq_questions", [])
-    out = []
-    for q in questions:
-        if examId and examId != "all" and q["examId"].lower() != examId.lower():
-            continue
-        if subjectId and subjectId != "all" and q["subjectId"].lower() != subjectId.lower():
-            continue
-        if search:
-            sl = search.lower()
-            if (
-                sl not in q.get("statementHtml", "").lower()
-                and sl not in q.get("chapter", "").lower()
-                and sl not in q.get("topic", "").lower()
-                and sl not in q.get("id", "").lower()
-            ):
-                continue
-        out.append(q)
-    page = _page(out, limit, offset)
-    return {"status": True, "totalCount": page["total"], "limit": limit, "offset": offset, "questions": page["items"]}
+    page = get_cpyqb_service().cms_list_questions(
+        exam=exam if exam is not None else examId,
+        subject=subject if subject is not None else subjectId,
+        chapter=chapter,
+        year=year,
+        q_type=type,
+        published=published,
+        search=q if q is not None else search,
+        limit=limit,
+        offset=offset,
+    )
+    return {
+        "status": True,
+        "totalCount": page["total"],
+        "total": page["total"],
+        "limit": limit,
+        "offset": offset,
+        "items": page["items"],
+        "questions": page["items"],
+    }
 
 
-def _normalize_pyq_options(options: List[Dict[str, str]]) -> List[Dict[str, str]]:
-    """
-    Canonical PYQ option shape is {key, html} (PYQOption model). The admin CMS
-    sends {id, text} — storing that verbatim makes every student-side listing
-    fail validation (500) until the record is removed.
-    """
-    normalized = []
-    for idx, opt in enumerate(options or []):
-        key = opt.get("key") or opt.get("id") or chr(ord("A") + idx)
-        html = opt.get("html") or opt.get("textHtml") or opt.get("text") or ""
-        normalized.append({"key": str(key), "html": str(html)})
-    return normalized
+@router.get("/questions/{question_id}", summary="Get Single PYQ Question by ID (Admin Context)")
+async def get_pyq_question_by_id(
+    question_id: str,
+    current_admin: Dict[str, Any] = Depends(get_current_superadmin),
+) -> Dict[str, Any]:
+    row = get_cpyqb_service().cms_get_question(question_id)
+    return {"status": True, **row, "question": row}
 
 
 @router.post("/questions", status_code=status.HTTP_201_CREATED, summary="Create New PYQ Question")
 async def create_pyq_question(
     request: PYQQuestionUpsertRequest,
+    http_request: Request,
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    dataset = load_pyq_dataset()
-    questions = dataset.setdefault("pyq_questions", [])
+    cpyqb = get_cpyqb_service()
+    extra_fields = {
+        "chapterId": request.chapterId,
+        "topicId": request.topicId,
+        "revisionZone": request.revisionZone,
+        "ncertPages": request.ncertPages,
+        "numericalTolerance": request.numericalTolerance,
+        "contentType": (
+            request.contentType
+            if request.contentType in ("official", "memory_based", "practice")
+            else "practice"
+        ),
+        "sourceRef": request.sourceRef or "Manually added via SuperAdmin CMS",
+        "correctMarks": request.correctMarks,
+        "negativeMarks": request.negativeMarks,
+        "commonMistakeType": request.commonMistakeType,
+    }
+    try:
+        create_model = CMSQuestionCreate.model_validate(
+            {
+                "id": request.id,
+                "exam": request.exam,
+                "year": request.year,
+                "shift": request.shift,
+                "subject": request.subject,
+                "chapter": request.chapter,
+                "topic": request.topic,
+                "type": request.type,
+                "statement_html": request.statementHtml,
+                "options": request.options,
+                "correct_option": request.correctOption,
+                "correct_numeric": request.numericalAnswer,
+                "solution_html": request.solutionHtml,
+                "difficulty": request.difficulty,
+                "source_ref": extra_fields["sourceRef"],
+                "published": request.published,
+            }
+        )
+        created = cpyqb.cms_create_question(create_model, extra_fields=extra_fields)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=exc.errors(),
+        ) from exc
 
-    q_id = request.id or f"q_{request.examId}_{request.year}_{request.subjectId[:2]}_{uuid.uuid4().hex[:4]}"
-    new_q = request.model_dump()
-    new_q["id"] = q_id
-    new_q["options"] = _normalize_pyq_options(new_q.get("options", []))
-    if new_q.get("contentType") not in ("official", "memory_based", "practice"):
-        new_q["contentType"] = "practice"
-    if not new_q.get("sourceRef"):
-        new_q["sourceRef"] = "Manually added via SuperAdmin CMS"
-    new_q["hasVideoSolution"] = True
-    new_q["videoContentId"] = f"vdo_{q_id}"
+    _sync_secondary_dataset_caches(cpyqb)
+    b_hash = _canonical_hash(None)
+    a_hash = _canonical_hash(created)
+    _log_audit(
+        "question.create",
+        f"Created PYQ question {created['id']} ({created['subject']} - {created['chapter']})",
+        actor=_admin_actor(current_admin),
+        target=created["id"],
+        before_hash=b_hash,
+        after_hash=a_hash,
+        request_id=getattr(http_request.state, "request_id", None),
+    )
+    return {
+        "status": True,
+        "message": "PYQ Question saved and hot-reloaded",
+        "question": created,
+        "before_hash": b_hash,
+        "after_hash": a_hash,
+    }
 
-    # Replace if ID exists, else prepend
-    questions = [q for q in questions if q["id"] != q_id]
-    questions.insert(0, new_q)
-    dataset["pyq_questions"] = questions
-    _save_pyq_dataset(dataset)
 
-    _log_audit("CREATE_PYQ", f"Created PYQ question {q_id} ({request.subject} - {request.chapter})", actor=_admin_actor(current_admin))
-    return {"status": True, "message": "PYQ Question saved and hot-reloaded", "question": new_q}
-
-
-@router.put("/questions/{question_id}", summary="Update Existing PYQ Question")
+@router.put("/questions/{question_id}", summary="Update Existing PYQ Question (Partial Update)")
 async def update_pyq_question(
     question_id: str,
-    request: PYQQuestionUpsertRequest,
+    request: CMSQuestionUpdate,
+    http_request: Request,
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    dataset = load_pyq_dataset()
-    questions = dataset.get("pyq_questions", [])
-    updated = None
-    for idx, q in enumerate(questions):
-        if q["id"] == question_id:
-            patch = request.model_dump()
-            patch["options"] = _normalize_pyq_options(patch.get("options", []))
-            updated = {**q, **patch, "id": question_id}
-            questions[idx] = updated
-            break
-    if not updated:
-        raise HTTPException(status_code=404, detail=f"Question not found: {question_id}")
+    if not request.model_fields_set:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Provide at least one field to update",
+        )
+    cpyqb = get_cpyqb_service()
+    try:
+        before_q, after_q = cpyqb.cms_update_question(question_id, request)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=exc.errors(),
+        ) from exc
 
-    dataset["pyq_questions"] = questions
-    _save_pyq_dataset(dataset)
-    _log_audit("UPDATE_PYQ", f"Updated PYQ question {question_id}", actor=_admin_actor(current_admin))
-    return {"status": True, "message": "PYQ Question updated", "question": updated}
+    _sync_secondary_dataset_caches(cpyqb)
+    b_hash = _canonical_hash(before_q)
+    a_hash = _canonical_hash(after_q)
+    _log_audit(
+        "question.update",
+        f"Updated PYQ question {question_id}",
+        actor=_admin_actor(current_admin),
+        target=question_id,
+        before_hash=b_hash,
+        after_hash=a_hash,
+        request_id=getattr(http_request.state, "request_id", None),
+    )
+    return {
+        "status": True,
+        "message": "PYQ Question updated",
+        "question": after_q,
+        "before_hash": b_hash,
+        "after_hash": a_hash,
+    }
 
 
-@router.delete("/questions/{question_id}", summary="Delete PYQ Question")
+@router.delete(
+    "/questions/{question_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Hard Delete PYQ Question",
+)
 async def delete_pyq_question(
     question_id: str,
+    http_request: Request,
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
-) -> Dict[str, Any]:
-    dataset = load_pyq_dataset()
-    questions = dataset.get("pyq_questions", [])
-    before = len(questions)
-    questions = [q for q in questions if q["id"] != question_id]
-    if len(questions) == before:
-        raise HTTPException(status_code=404, detail=f"Question not found: {question_id}")
-
-    dataset["pyq_questions"] = questions
-    _save_pyq_dataset(dataset)
-    _log_audit("DELETE_PYQ", f"Deleted PYQ question {question_id}", actor=_admin_actor(current_admin))
-    return {"status": True, "message": f"Deleted {question_id}"}
+) -> Response:
+    cpyqb = get_cpyqb_service()
+    deleted_q = cpyqb.cms_delete_question(question_id)
+    _sync_secondary_dataset_caches(cpyqb)
+    b_hash = _canonical_hash(deleted_q)
+    a_hash = _canonical_hash(None)
+    _log_audit(
+        "question.delete",
+        f"Deleted PYQ question {question_id}",
+        actor=_admin_actor(current_admin),
+        target=question_id,
+        before_hash=b_hash,
+        after_hash=a_hash,
+        request_id=getattr(http_request.state, "request_id", None),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/questions/{question_id}/publish", summary="Publish or unpublish a PYQ")
 async def publish_pyq_question(
     question_id: str,
-    request: Dict[str, Any],
+    request: PYQPublishRequest,
+    http_request: Request,
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    published = bool(request.get("published", True))
-    dataset = load_pyq_dataset()
-    for q in dataset.get("pyq_questions", []):
-        if q["id"] == question_id:
-            q["published"] = published
-            _save_pyq_dataset(dataset)
-            _log_audit("PUBLISH_PYQ" if published else "UNPUBLISH_PYQ", f"{question_id} published={published}", actor=_admin_actor(current_admin))
-            return {"status": True, "message": f"Question {'published' if published else 'unpublished'}", "published": published}
-    raise HTTPException(status_code=404, detail=f"Question not found: {question_id}")
+    cpyqb = get_cpyqb_service()
+    before_q, after_q = cpyqb.cms_set_published(question_id, request.published)
+    _sync_secondary_dataset_caches(cpyqb)
+    b_hash = _canonical_hash(before_q)
+    a_hash = _canonical_hash(after_q)
+    _log_audit(
+        "question.publish",
+        f"{question_id} published={after_q['published']}",
+        actor=_admin_actor(current_admin),
+        target=question_id,
+        before_hash=b_hash,
+        after_hash=a_hash,
+        request_id=getattr(http_request.state, "request_id", None),
+    )
+    return {
+        "status": True,
+        "message": f"Question {'published' if after_q['published'] else 'unpublished'}",
+        "published": after_q["published"],
+        "question": after_q,
+        "before_hash": b_hash,
+        "after_hash": a_hash,
+    }
+
+
+class PYQImportCsvRequest(BaseModel):
+    csv_text: str = Field(..., min_length=1)
+    mode: Literal["insert", "upsert"] = "insert"
+    dry_run: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_legacy_csv_alias(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "csv_text" not in data and "csv" in data:
+            copied = dict(data)
+            copied["csv_text"] = copied.get("csv")
+            return copied
+        return data
 
 
 @router.post("/questions/import-csv", summary="Bulk import PYQs from CSV text")
 async def import_pyq_csv(
-    request: Dict[str, Any],
+    request: PYQImportCsvRequest,
+    http_request: Request,
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    """
-    Accepts CSV text with header row. Required columns:
-    examId,subjectId,chapterId,topicId,year,statementHtml,correctOption
-    Optional: exam,subject,chapter,topic,shift,type,difficulty,optionA..optionD,
-    solutionHtml,contentType,sourceRef
-    """
-    import csv
-    import io
+    """Bulk import PYQs from CSV with per-row validation, dry-run, and upsert support."""
+    from services.superadmin_import_service import import_pyq_csv_bulk
 
-    csv_text = request.get("csv") or ""
-    if not csv_text.strip():
-        raise HTTPException(status_code=400, detail="No CSV content provided.")
+    cpyqb = get_cpyqb_service()
+    result = import_pyq_csv_bulk(
+        cpyqb,
+        csv_text=request.csv_text,
+        mode=request.mode,
+        dry_run=request.dry_run,
+        actor=_admin_actor(current_admin),
+        request_id=getattr(http_request.state, "request_id", None),
+        audit_writer=_log_audit,
+    )
+    if not request.dry_run and (result["imported"] > 0 or result["updated"] > 0):
+        _sync_secondary_dataset_caches(cpyqb)
+    return result
 
-    dataset = load_pyq_dataset()
-    questions = dataset.setdefault("pyq_questions", [])
-    existing_ids = {q["id"] for q in questions}
-    imported, skipped, errors = 0, 0, []
 
-    reader = csv.DictReader(io.StringIO(csv_text))
-    for i, row in enumerate(reader, start=2):  # header is row 1
-        try:
-            if not (row.get("statementHtml") or "").strip():
-                skipped += 1
-                continue
-            q_id = (row.get("id") or "").strip() or f"q_{(row.get('examId') or 'jee_main').strip()}_{(row.get('year') or '2024').strip()}_{(row.get('subjectId') or 'gen').strip()[:2]}_{uuid.uuid4().hex[:4]}"
-            if q_id in existing_ids:
-                skipped += 1
-                continue
-            options = []
-            for key in ("A", "B", "C", "D"):
-                text = (row.get(f"option{key}") or "").strip()
-                if text:
-                    options.append({"key": key, "html": text})
-            record = {
-                "id": q_id,
-                "examId": (row.get("examId") or "jee_main").strip(),
-                "exam": (row.get("exam") or "JEE Main").strip(),
-                "subjectId": (row.get("subjectId") or "physics").strip(),
-                "subject": (row.get("subject") or (row.get("subjectId") or "Physics").title()).strip(),
-                "chapterId": (row.get("chapterId") or "general").strip(),
-                "chapter": (row.get("chapter") or row.get("chapterId") or "General").strip(),
-                "topicId": (row.get("topicId") or "general").strip(),
-                "topic": (row.get("topic") or row.get("topicId") or "General").strip(),
-                "year": int(row.get("year") or 2024),
-                "shift": (row.get("shift") or "").strip(),
-                "type": (row.get("type") or "MCQ").strip(),
-                "difficulty": (row.get("difficulty") or "medium").strip(),
-                "revisionZone": (row.get("revisionZone") or "medium_yield").strip(),
-                "statementHtml": row["statementHtml"].strip(),
-                "options": options,
-                "correctOption": (row.get("correctOption") or "A").strip(),
-                "solutionHtml": (row.get("solutionHtml") or "").strip(),
-                "contentType": (row.get("contentType") or "practice").strip(),
-                "sourceRef": (row.get("sourceRef") or "CSV import via SuperAdmin CMS").strip(),
-                "correctMarks": int(row.get("correctMarks") or 4),
-                "negativeMarks": int(row.get("negativeMarks") or 1),
-                "published": True,
-            }
-            questions.insert(0, record)
-            existing_ids.add(q_id)
-            imported += 1
-        except Exception as row_err:
-            errors.append(f"row {i}: {row_err}")
+class PyqReportResolveRequest(BaseModel):
+    resolution: Optional[Literal["fixed", "resolved", "rejected"]] = None
+    status: Optional[Literal["resolved", "rejected", "fixed"]] = None
+    note: str = ""
+    corrected: Optional[CMSQuestionUpdate] = None
 
-    if imported:
-        _save_pyq_dataset(dataset)
-    _log_audit("IMPORT_PYQ_CSV", f"Imported {imported} PYQs ({skipped} skipped, {len(errors)} errors)", actor=_admin_actor(current_admin))
-    return {"status": True, "imported": imported, "skipped": skipped, "errors": errors[:10]}
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_mode(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        copied = dict(data)
+        for key in ("resolution", "status"):
+            if isinstance(copied.get(key), str):
+                copied[key] = copied[key].strip().lower()
+        return copied
+
+    @model_validator(mode="after")
+    def _ensure_action_present(self) -> "PyqReportResolveRequest":
+        chosen = self.resolution or self.status
+        if not chosen:
+            raise ValueError("Provide either 'resolution' ('fixed'|'rejected') or 'status'")
+        if self.resolution and self.status:
+            r_norm = "resolved" if self.resolution in ("fixed", "resolved") else "rejected"
+            s_norm = "resolved" if self.status in ("fixed", "resolved") else "rejected"
+            if r_norm != s_norm:
+                raise ValueError("Conflicting values for 'resolution' and 'status'")
+        return self
 
 
 @router.get("/pyq-coverage", summary="PYQ bank coverage & data-quality report")
 async def get_pyq_coverage(
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    """Live coverage audit of the PYQ bank: per-exam/year/subject/chapter
-    counts, authenticity split, and data-quality gaps. Computed from the
-    dataset on every call — never cached or hardcoded."""
-    from collections import Counter, defaultdict
+    """Live coverage audit of the PYQ bank: per-(exam, subject) stats & quality metrics."""
+    from services.superadmin_import_service import compute_pyq_coverage
 
-    dataset = load_pyq_dataset()
-    questions = dataset.get("pyq_questions", [])
-
-    by_exam = Counter(q.get("examId", "unknown") for q in questions)
-    exam_year: Dict[str, Counter] = defaultdict(Counter)
-    exam_subject: Dict[str, Counter] = defaultdict(Counter)
-    exam_chapters: Dict[str, Counter] = defaultdict(Counter)
-    content_types = Counter(q.get("contentType", "practice") for q in questions)
-
-    missing_explanation, missing_key, missing_source, unpublished = [], [], [], []
-    for q in questions:
-        e = q.get("examId", "unknown")
-        exam_year[e][str(q.get("year", "?"))] += 1
-        exam_subject[e][q.get("subject", "?")] += 1
-        exam_chapters[e][q.get("chapter", "?")] += 1
-        if not (q.get("solutionHtml") or "").strip():
-            missing_explanation.append(q["id"])
-        if q.get("type", "MCQ") == "MCQ" and not q.get("correctOption"):
-            missing_key.append(q["id"])
-        if not (q.get("sourceRef") or "").strip():
-            missing_source.append(q["id"])
-        if q.get("published") is False:
-            unpublished.append(q["id"])
-
-    exams = []
-    for e in sorted(by_exam):
-        exams.append({
-            "examId": e,
-            "total": by_exam[e],
-            "byYear": dict(sorted(exam_year[e].items())),
-            "bySubject": dict(exam_subject[e]),
-            "chapterCount": len(exam_chapters[e]),
-            "chapters": dict(exam_chapters[e].most_common()),
-        })
-
-    return {
-        "status": True,
-        "totalQuestions": len(questions),
-        "exams": exams,
-        "contentTypes": dict(content_types),
-        "pendingVerification": content_types.get("memory_based", 0),
-        "officialVerified": content_types.get("official", 0),
-        "dataQuality": {
-            "missingExplanation": missing_explanation,
-            "missingAnswerKey": missing_key,
-            "missingSourceRef": missing_source,
-            "unpublished": unpublished,
-        },
-    }
+    return compute_pyq_coverage(get_cpyqb_service())
 
 
-@router.get("/pyq-reports", summary="List student PYQ reports")
+@router.get("/pyq-reports", summary="List deduplicated student PYQ reports")
 async def list_pyq_reports(
     status_filter: Optional[str] = Query(default=None, alias="status"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    """Deduplicated report list with resolution status (F048)."""
+    """Deduplicated `(question_id, issue_type)` report list, newest first, paginated."""
+    from services.superadmin_import_service import list_pyq_reports_dedup
+
     db = get_firestore_client()
-    by_id: Dict[str, Dict[str, Any]] = {}
-    for doc in db.collection("pyq_reports").limit(200).stream():
-        by_id[doc.id] = dict(doc.to_dict() or {}, report_id=doc.id)
-    from services.cpyqb_ctg_service import _STATE as _CPYQB_STATE2
-    for rep in _CPYQB_STATE2.get("pyq_reports", []):
-        rid = str(rep.get("report_id") or rep.get("id") or "")
-        if rid and rid not in by_id:
-            by_id[rid] = dict(rep, report_id=rid)
-    reports = list(by_id.values())
-    if status_filter and status_filter != "all":
-        reports = [r for r in reports if (r.get("status") or "open") == status_filter]
-    return {"status": True, "totalCount": len(reports), "reports": reports}
+    return list_pyq_reports_dedup(db, status_filter=status_filter, limit=limit, offset=offset)
 
 
 @router.post("/pyq-reports/{report_id}/resolve", summary="Resolve or reject a student PYQ issue report")
 async def resolve_pyq_report(
     report_id: str,
-    request: dict,
+    request: PyqReportResolveRequest,
+    http_request: Request,
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    """F048: durable review/resolution workflow for student issue reports."""
-    new_status = str(request.get("status") or "").lower()
-    if new_status not in ("resolved", "rejected"):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="status must be 'resolved' or 'rejected'",
-        )
-    admin_note = str(request.get("note") or "").strip()
-    if new_status == "resolved" and not admin_note:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A resolution note is required when marking a report resolved.",
-        )
+    """Durable review/resolution workflow for student issue reports with optional question fix."""
+    from services.superadmin_import_service import resolve_pyq_report_action
+
     db = get_firestore_client()
-    now_iso = datetime.now(timezone.utc).isoformat()
-    actor = _admin_actor(current_admin)
-    resolution = {
-        "status": new_status,
-        "resolution_note": admin_note,
-        "resolved_by": actor,
-        "resolved_at": now_iso,
-        "updated_at": now_iso,
-    }
-
-    doc_ref = db.collection("pyq_reports").document(report_id)
-    if doc_ref.get().exists:
-        doc_ref.update(resolution)
-    else:
-        # Check the legacy in-memory store before creating a standalone
-        # resolution record.
-        from services.cpyqb_ctg_service import _STATE as _CPYQB_STATE2
-        mem = _CPYQB_STATE2.get("pyq_reports", [])
-        found = False
-        for rep in mem:
-            rid = str(rep.get("report_id") or rep.get("id") or "")
-            if rid == report_id:
-                rep.update(resolution)
-                found = True
-                break
-        if not found:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Report not found: {report_id}")
-        doc_ref.set({"report_id": report_id, **resolution})
-
-    _log_audit(
-        "RESOLVE_PYQ_REPORT",
-        f"Report {report_id} -> {new_status}",
-        actor=actor,
+    cpyqb = get_cpyqb_service()
+    res = resolve_pyq_report_action(
+        db,
+        cpyqb,
+        report_id,
+        resolution_input=request.resolution or request.status or "",
+        note=request.note,
+        corrected=request.corrected,
+        actor=_admin_actor(current_admin),
+        request_id=getattr(http_request.state, "request_id", None),
+        audit_writer=_log_audit,
     )
-    return {"status": True, "message": f"Report {new_status}", "report_id": report_id, **resolution}
+    if "corrected_question" in res:
+        _sync_secondary_dataset_caches(cpyqb)
+    return res
 
 
-@router.post("/pyq-documents", summary="Upload an official PYQ paper PDF (stored as source reference)")
-async def upload_pyq_document(
-    current_admin: Dict[str, Any] = Depends(get_current_superadmin),
-) -> Dict[str, Any]:
-    """
-    Multipart upload is handled manually to keep dependencies minimal:
-    send the PDF as the raw request body with X-Filename / X-Exam-Id /
-    X-Year / X-Source-Ref headers.
-    """
-    raise HTTPException(status_code=400, detail="Use POST /api/superadmin/pyq-documents/upload with multipart form data.")
-
-
-from fastapi import UploadFile, File, Form
-
-
+@router.post("/pyq-documents", summary="Upload an official PYQ paper PDF (multipart source reference)")
 @router.post("/pyq-documents/upload", summary="Upload official PYQ paper PDF")
 async def upload_pyq_document_multipart(
+    http_request: Request,
     file: UploadFile = File(...),
+    exam: Optional[str] = Form(default=None),
     examId: str = Form(default="jee_main"),
     year: int = Form(default=2024),
+    shift: str = Form(default=""),
     sourceRef: str = Form(default=""),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    if not (file.filename or "").lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are accepted.")
-    upload_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "local_data", "uploads", "pyq")
-    os.makedirs(upload_dir, exist_ok=True)
-    doc_id = f"pyqdoc_{uuid.uuid4().hex[:8]}"
-    safe_name = os.path.basename(file.filename or "paper.pdf")
-    path = os.path.join(upload_dir, f"{doc_id}_{safe_name}")
-    content = await file.read()
-    if len(content) > 25 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="PDF too large (max 25 MB).")
-    with open(path, "wb") as f:
-        f.write(content)
-    meta = {
-        "document_id": doc_id,
-        "filename": safe_name,
-        "examId": examId,
-        "year": year,
-        "sourceRef": sourceRef or f"Uploaded by SuperAdmin ({safe_name})",
-        "size_bytes": len(content),
-        "uploaded_at": datetime.now(timezone.utc).isoformat(),
-        "note": "Stored as source reference. Questions must be transcribed/verified before being marked contentType=official.",
-    }
+    from services.superadmin_import_service import upload_pyq_pdf_document
+
     db = get_firestore_client()
-    db.collection("pyq_documents").document(doc_id).set(meta)
-    _log_audit("UPLOAD_PYQ_DOC", f"Uploaded {safe_name} ({examId} {year})", actor=_admin_actor(current_admin))
-    return {"status": True, "message": "PYQ paper stored as source reference", "document": meta}
+    chosen_exam = exam if (exam is not None and exam.strip()) else examId
+    return await upload_pyq_pdf_document(
+        db,
+        file=file,
+        exam=chosen_exam,
+        year=year,
+        shift=shift,
+        source_ref=sourceRef,
+        actor=_admin_actor(current_admin),
+        request_id=getattr(http_request.state, "request_id", None),
+        audit_writer=_log_audit,
+    )
 
 
-@router.get("/pyq-documents", summary="List uploaded PYQ source papers")
+@router.get("/pyq-documents", summary="List uploaded PYQ source paper metadata")
 async def list_pyq_documents(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
+    from services.superadmin_import_service import list_pyq_documents_meta
+
     db = get_firestore_client()
-    docs = [d.to_dict() for d in db.collection("pyq_documents").limit(200).stream()]
-    return {"status": True, "totalCount": len(docs), "documents": docs}
+    return list_pyq_documents_meta(db, limit=limit, offset=offset)
 
 
 # ─── Flashcards & Colleges Management ────────────────────────────────────────
 
+class FlashCardDeleteOptions(BaseModel):
+    force: Optional[bool] = None
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+
 @router.get("/flashcards", summary="List All Curated & Syllabus Revision Flashcards")
 async def list_all_flashcards(
+    subject: Optional[str] = Query(default=None),
+    chapter: Optional[str] = Query(default=None),
+    deck: Optional[str] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
     eco = get_ecosystem_service()
-    return {"status": True, "totalCount": len(eco.cards), "cards": eco.cards}
+    return eco.cms_list_flashcards(
+        subject=subject,
+        chapter=chapter,
+        deck=deck,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.post("/flashcards", status_code=status.HTTP_201_CREATED, summary="Create New Revision Flashcard")
 async def create_flashcard(
-    request: FlashCardCreateRequest,
+    request: FlashCardCreateCMS,
+    http_request: Request,
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    cid = request.cardId or f"rfc_custom_{uuid.uuid4().hex[:6]}"
-    card = {
-        "cardId": cid,
-        "subjectId": request.subjectId.lower(),
-        "chapterId": request.chapterId.lower().replace(" ", "_"),
-        "chapterName": request.chapterName,
-        "topicName": request.topicName,
-        "title": request.title,
-        "frontText": request.frontText,
-        "backFormulaHtml": request.backFormulaHtml,
-        "keyTakeaways": request.keyTakeaways,
+    actor = _admin_actor(current_admin)
+    eco = get_ecosystem_service()
+    created = eco.cms_create_flashcard(request, created_by=actor)
+    b_hash = _canonical_hash(None)
+    a_hash = _canonical_hash(created)
+    _log_audit(
+        "flashcard.create",
+        f"Created flashcard {created['card_id']}: {created['title']}",
+        actor=actor,
+        target=created["card_id"],
+        before_hash=b_hash,
+        after_hash=a_hash,
+        request_id=getattr(http_request.state, "request_id", None),
+    )
+    return {
+        "status": True,
+        "message": "Flashcard added to RFC deck",
+        "card": created,
+        "before_hash": b_hash,
+        "after_hash": a_hash,
     }
-    CURATED_FLASHCARDS.insert(0, card)
-    # GAP-027: durable CMS — the card survives restarts and reaches students.
-    try:
-        db = get_firestore_client()
-        db.collection("curated_flashcards").document(cid).set({**card, "deleted": False})
-    except Exception as e:
-        logger.error(f"Flashcard persistence failed for {cid}: {e}")
-    get_ecosystem_service().reload_dataset()
-    _log_audit("CREATE_FLASHCARD", f"Created flashcard {cid}: {request.title}", actor=_admin_actor(current_admin))
-    return {"status": True, "message": "Flashcard added to RFC deck", "card": card}
 
 
-@router.delete("/flashcards/{card_id}", summary="Delete Revision Flashcard")
+@router.delete(
+    "/flashcards/{card_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete Revision Flashcard",
+)
 async def delete_flashcard(
     card_id: str,
+    http_request: Request,
+    force: bool = Query(default=False),
+    reason: Optional[str] = Query(default=None),
+    body: Optional[FlashCardDeleteOptions] = Body(default=None),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
-) -> Dict[str, Any]:
-    global CURATED_FLASHCARDS
-    CURATED_FLASHCARDS[:] = [c for c in CURATED_FLASHCARDS if c["cardId"] != card_id]
+) -> Response:
+    eff_force = bool(body.force) if (body is not None and body.force is not None) else force
+    eff_reason = body.reason if (body is not None and body.reason is not None) else reason
+    actor = _admin_actor(current_admin)
     eco = get_ecosystem_service()
-    eco.cards = [c for c in eco.cards if c["cardId"] != card_id]
-    eco.cards_by_id.pop(card_id, None)
-    # GAP-027: tombstone the durable record so the delete survives restarts.
-    try:
-        db = get_firestore_client()
-        db.collection("curated_flashcards").document(card_id).set(
-            {"cardId": card_id, "deleted": True, "updated_at": datetime.now(timezone.utc).isoformat()}
-        )
-    except Exception as e:
-        logger.error(f"Flashcard delete persistence failed for {card_id}: {e}")
-    _log_audit("DELETE_FLASHCARD", f"Deleted flashcard {card_id}", actor=_admin_actor(current_admin))
-    return {"status": True, "message": f"Deleted flashcard {card_id}"}
+    deleted_card = eco.cms_delete_flashcard(card_id, force=eff_force, reason=eff_reason)
+    b_hash = _canonical_hash(deleted_card)
+    a_hash = _canonical_hash(None)
+    _log_audit(
+        "flashcard.delete",
+        f"Deleted flashcard {card_id} (force={eff_force})",
+        actor=actor,
+        target=card_id,
+        reason=(eff_reason or "").strip() or None,
+        before_hash=b_hash,
+        after_hash=a_hash,
+        request_id=getattr(http_request.state, "request_id", None),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/colleges", summary="List All Colleges & Branch Cutoffs")
 async def list_all_colleges(
+    type: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None),
+    branch: Optional[str] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    dataset = load_pyq_dataset()
-    colleges = dataset.get("colleges", [])
-    return {"status": True, "totalCount": len(colleges), "colleges": colleges}
+    return get_cpyqb_service().cms_list_colleges(
+        college_type=type,
+        q=q,
+        branch=branch,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.put("/colleges/{college_id}", summary="Update College Branch Cutoff Ranks")
 async def update_college_cutoffs(
     college_id: str,
-    request: CollegeCutoffUpdateRequest,
+    request: CollegeCutoffUpsertRequest,
+    http_request: Request,
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    dataset = load_pyq_dataset()
-    colleges = dataset.get("colleges", [])
-    target_college = None
-    for col in colleges:
-        if col["id"] == college_id:
-            target_college = col
-            for br in col.get("branches", []):
-                if br["branchCode"].upper() == request.branchCode.upper():
-                    br.setdefault("cutoffs", {})[request.year] = request.cutoffs
-                    if request.seats is not None:
-                        br["seats"] = request.seats
-            break
-    if not target_college:
-        raise HTTPException(status_code=404, detail=f"College not found: {college_id}")
+    cpyqb = get_cpyqb_service()
+    before_col, after_col = cpyqb.cms_upsert_college_cutoff(college_id, request)
+    _sync_secondary_dataset_caches(cpyqb)
 
-    _save_pyq_dataset(dataset)
+    actor = _admin_actor(current_admin)
+    b_hash = _canonical_hash(before_col)
+    a_hash = _canonical_hash(after_col)
+    branch_label = request.branch or request.branchCode or ""
     _log_audit(
-        "UPDATE_CUTOFFS",
-        f"Updated {request.year} cutoffs for {college_id} ({request.branchCode})",
-        actor=_admin_actor(current_admin),
+        "college.cutoff.update",
+        f"Updated {request.year} cutoffs for {college_id} ({branch_label})",
+        actor=actor,
+        target=college_id,
+        before_hash=b_hash,
+        after_hash=a_hash,
+        request_id=getattr(http_request.state, "request_id", None),
     )
-    return {"status": True, "message": "College cutoffs updated", "college": target_college}
+    return {
+        "status": True,
+        "message": "College cutoffs updated",
+        "college": after_col,
+        "before_hash": b_hash,
+        "after_hash": a_hash,
+    }
 
 
 # ─── Assessments, Syllabus & System Config ───────────────────────────────────
 
 @router.get("/assessments", summary="List All Custom Tests & Homework Assignments")
 async def list_platform_assessments(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    custom_tests = list(_CPYQB_STATE.get("custom_tests", {}).values())
-    custom_attempts = [
-        v for k, v in _CPYQB_STATE.get("custom_attempts", {}).items() if not k.startswith("by_test_")
-    ]
-    assignments = list(_ECOSYSTEM_STATE.get("assignments", {}).values())
+    db = get_firestore_client()
+    return monitoring_service.read_assessments(db, limit=limit, offset=offset)
+
+
+@router.get("/ping", summary="SuperAdmin Health Ping")
+async def superadmin_ping(
+    current_admin: Dict[str, Any] = Depends(get_current_superadmin),
+) -> Dict[str, Any]:
     return {
         "status": True,
-        "custom_tests": custom_tests,
-        "custom_attempts": custom_attempts,
-        "assignments": assignments,
+        "service": "superadmin",
+        "maintenance_mode": system_config_service.is_maintenance_mode(max_age_seconds=1.0),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _build_system_config_read_surface(
+    *,
+    db: Any,
+    reveal_full: bool = False,
+    audit_offset: int = 0,
+    audit_limit: int = 100,
+) -> Dict[str, Any]:
+    cfg = system_config_service.get_system_config(max_age_seconds=0.0, db=db)
+    _SUPERADMIN_STATE["config"] = cfg
+    return {
+        "status": True,
+        "config": cfg,
+        "soul_prompt": system_config_service.get_soul_prompt_metadata(reveal_full=reveal_full),
+        "audit_logs": _load_paginated_audit_logs(limit=audit_limit, offset=audit_offset),
+        "runtime": system_config_service.get_runtime_enforcement_snapshot(db=db),
     }
 
 
 @router.get("/system-config", summary="Get System Governance Config, SOUL Prompt & Audit Logs")
 async def get_system_config(
+    http_request: Request,
+    reveal: Optional[Literal["full"]] = Query(None),
+    audit_offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    return {
-        "status": True,
-        "config": _SUPERADMIN_STATE["config"],
-        "soul_prompt": SOUL_PROMPT,
-        # GAP-053: the authoritative view is the durable server event log.
-        "audit_logs": _load_audit_events(),
-    }
+    db = get_firestore_client()
+    reveal_full = reveal == "full"
+    if reveal_full:
+        prompt_meta = system_config_service.get_soul_prompt_metadata(reveal_full=False)
+        _log_audit(
+            "soul_prompt.reveal",
+            "SuperAdmin revealed full Hermes SOUL prompt text",
+            actor=_admin_actor(current_admin),
+            target="hermes/soul_prompt",
+            before_hash=prompt_meta["hash_sha256"],
+            after_hash=prompt_meta["hash_sha256"],
+            request_id=getattr(http_request.state, "request_id", None),
+        )
+    return _build_system_config_read_surface(
+        db=db,
+        reveal_full=reveal_full,
+        audit_offset=audit_offset,
+    )
 
 
 @router.put("/system-config", summary="Update System Governance Config")
 async def update_system_config(
     request: SystemConfigUpdateRequest,
+    http_request: Request,
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    cfg = _SUPERADMIN_STATE["config"]
-    updates = {k: v for k, v in request.model_dump().items() if v is not None}
-    # GAP-026: validate and persist durably; the in-memory value is a cache.
-    bounds = {
-        "free_daily_chat_cap": (1, 100),
-        "premium_daily_chat_cap": (1, 500),
-        "mastery_threshold_pct": (0.0, 100.0),
-        "passes_for_mastery": (1, 10),
-        "failures_for_concept_wall": (1, 10),
-        "rate_limit_per_minute": (10, 10000),
-    }
-    for key, (lo, hi) in bounds.items():
-        if key in updates and not (lo <= updates[key] <= hi):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"{key} must be between {lo} and {hi}",
-            )
-    cfg.update(updates)
-    try:
-        db = get_firestore_client()
-        db.collection("system_config").document("global").set(
-            {"config": cfg, "updated_at": datetime.now(timezone.utc).isoformat()}
-        )
-    except Exception as e:
-        logger.error(f"System config persistence failed: {e}")
+    raw_dump = request.model_dump()
+    expected_updated_at = raw_dump.pop("expected_updated_at", None)
+    updates = {k: v for k, v in raw_dump.items() if v is not None}
+
     actor = _admin_actor(current_admin)
-    _log_audit("UPDATE_SYSTEM_CONFIG", f"Updated system parameters: {updates}", actor=actor)
-    return {"status": True, "message": "System configuration updated", "config": cfg}
+    db = get_firestore_client()
+    before_cfg = system_config_service.get_system_config(max_age_seconds=0.0, db=db)
+    cfg = system_config_service.update_system_config(
+        updates,
+        updated_by=actor,
+        expected_updated_at=expected_updated_at,
+        validate_bounds=True,
+        db=db,
+    )
+    _SUPERADMIN_STATE["config"] = cfg
+    _log_audit(
+        "config.update",
+        f"Updated system parameters: {sorted(updates.keys())}",
+        actor=actor,
+        target="system/config",
+        before_hash=_canonical_hash(before_cfg),
+        after_hash=_canonical_hash(cfg),
+        request_id=getattr(http_request.state, "request_id", None),
+    )
+    surface = _build_system_config_read_surface(db=db, reveal_full=False, audit_offset=0)
+    return {
+        **surface,
+        "message": "System configuration updated",
+    }
 
 
 # ─── Monitoring Pipeline Endpoints ──────────────────────────────────────────
@@ -1847,124 +1764,112 @@ async def list_diagnostic_tests(
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
     db = get_firestore_client()
-    diag_col = db.collection("diagnostic_tests")
-    # GAP-054: honest empty state — GET handlers never create documents.
-    tests = []
-    for doc in diag_col.stream():
-        data = doc.to_dict() or {}
-        data.setdefault("test_id", doc.id)
-        if status and status != "all" and data.get("status") != status:
-            continue
-        if exam_type and exam_type != "all" and data.get("exam_type") != exam_type:
-            continue
-        tests.append(data)
-    page = _page(tests, limit, offset)
-    return {"status": True, "total": page["total"], "limit": limit, "offset": offset, "tests": page["items"]}
+    page = monitoring_service.read_diagnostic_tests(
+        db, status_filter=status, exam_type=exam_type, limit=limit, offset=offset
+    )
+    return {
+        "status": True,
+        "generated_at": page["generated_at"],
+        "durability": page["durability"],
+        "total": page["total"],
+        "limit": limit,
+        "offset": offset,
+        "items": page["items"],
+        "tests": page["items"],
+    }
 
 
 @router.get("/submissions", summary="List All Diagnostic Test Submissions")
 async def list_test_submissions(
+    test_id: Optional[str] = Query(None),
     exam_type: Optional[str] = Query(None),
+    type: Optional[str] = Query(None),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
     db = get_firestore_client()
-    subs_col = db.collection("test_submissions")
-    # GAP-054: honest empty state — GET handlers never create documents.
-    submissions = []
-    for doc in subs_col.stream():
-        data = doc.to_dict() or {}
-        data.setdefault("test_id", doc.id)
-        if exam_type and exam_type != "all" and data.get("exam_type") != exam_type:
-            continue
-        submissions.append(data)
-    page = _page(submissions, limit, offset)
-    return {"status": True, "total": page["total"], "limit": limit, "offset": offset, "submissions": page["items"]}
+    page = monitoring_service.read_test_submissions(
+        db,
+        test_id=test_id,
+        exam_type=exam_type,
+        submission_type=type,
+        limit=limit,
+        offset=offset,
+    )
+    return {
+        "status": True,
+        "generated_at": page["generated_at"],
+        "durability": page["durability"],
+        "total": page["total"],
+        "limit": limit,
+        "offset": offset,
+        "items": page["items"],
+        "submissions": page["items"],
+    }
 
 
 @router.get("/analytics", summary="List AI Diagnostic Analysis Reports")
 async def list_ai_analytics_reports(
     exam_type: Optional[str] = Query(None),
+    provider_status: Optional[str] = Query(None),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
     db = get_firestore_client()
-    rep_col = db.collection("analytics_reports")
-    # GAP-054: honest empty state — GET handlers never create documents.
-    reports = []
-    for doc in rep_col.stream():
-        data = doc.to_dict() or {}
-        data.setdefault("analytics_id", doc.id)
-        if exam_type and exam_type != "all" and data.get("exam_type") != exam_type:
-            continue
-        reports.append(data)
-    page = _page(reports, limit, offset)
-    return {"status": True, "total": page["total"], "limit": limit, "offset": offset, "reports": page["items"]}
+    page = monitoring_service.read_analytics_reports(
+        db,
+        exam_type=exam_type,
+        provider_status=provider_status,
+        limit=limit,
+        offset=offset,
+    )
+    return {
+        "status": True,
+        "generated_at": page["generated_at"],
+        "durability": page["durability"],
+        "total": page["total"],
+        "limit": limit,
+        "offset": offset,
+        "items": page["items"],
+        "reports": page["items"],
+    }
 
 
 @router.get("/schedules", summary="List Personalized Study Schedules")
 async def list_personalized_schedules(
     status: Optional[str] = Query(None),
     exam_type: Optional[str] = Query(None),
+    source: Optional[str] = Query(None),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
     db = get_firestore_client()
-    sched_col = db.collection("schedules")
-    # GAP-054: honest empty state — GET handlers never create documents.
-    schedules = []
-    for doc in sched_col.stream():
-        data = doc.to_dict() or {}
-        data.setdefault("schedule_id", doc.id)
-        if status and status != "all" and data.get("status") != status:
-            continue
-        if exam_type and exam_type != "all" and data.get("exam_type") != exam_type:
-            continue
-        schedules.append(data)
-    page = _page(schedules, limit, offset)
-    return {"status": True, "total": page["total"], "limit": limit, "offset": offset, "schedules": page["items"]}
+    page = monitoring_service.read_schedules(
+        db,
+        status_filter=status,
+        exam_type=exam_type,
+        source_filter=source,
+        limit=limit,
+        offset=offset,
+    )
+    return {
+        "status": True,
+        "generated_at": page["generated_at"],
+        "durability": page["durability"],
+        "total": page["total"],
+        "limit": limit,
+        "offset": offset,
+        "items": page["items"],
+        "schedules": page["items"],
+    }
 
 
 @router.get("/workflow-stats", summary="Get Pipeline Workflow Stats")
 async def get_workflow_stats(
     current_admin: Dict[str, Any] = Depends(get_current_superadmin),
 ) -> Dict[str, Any]:
-    # GAP-054: aggregate the real collections — no fabricated counters.
     db = get_firestore_client()
-    tests_by_status: Dict[str, int] = {}
-    try:
-        for doc in db.collection("diagnostic_tests").stream():
-            st = (doc.to_dict() or {}).get("status") or "unknown"
-            tests_by_status[st] = tests_by_status.get(st, 0) + 1
-    except Exception as e:
-        logger.warning(f"workflow-stats tests aggregation failed: {e}")
-
-    submissions_24h = 0
-    try:
-        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
-        for doc in db.collection("test_submissions").stream():
-            raw = (doc.to_dict() or {}).get("submission_time")
-            try:
-                ts = parse_datetime_flexible(raw) if raw else None
-            except Exception:
-                ts = None
-            if ts is None:
-                continue
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=timezone.utc)
-            if ts >= cutoff:
-                submissions_24h += 1
-    except Exception as e:
-        logger.warning(f"workflow-stats submissions aggregation failed: {e}")
-
-    return {
-        "status": True,
-        "tests_by_status": tests_by_status,
-        "submissions_24h": submissions_24h,
-        # Pipeline stage latency is not instrumented yet — reported as null
-        # rather than fabricated.
-        "pipeline_lag_seconds": None,
-    }
+    return monitoring_service.read_workflow_stats(db)

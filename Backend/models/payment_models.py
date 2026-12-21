@@ -131,6 +131,11 @@ class SubscriptionPlan(BaseModel):
         le=100,
         description="Discount percentage (0-100)"
     )
+    badge: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="Optional marketing badge label"
+    )
     
     @field_validator('price')
     @classmethod

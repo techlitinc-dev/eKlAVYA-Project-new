@@ -20,10 +20,18 @@ class ScheduleProgressHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Derive metrics: preference to summary, fallback to local schedule fields
-    final totalDays = summary?.totalDays ?? (schedule.totalDays > 0 ? schedule.totalDays : schedule.days.length);
-    final completedDays = summary?.daysCompleted ??
-        schedule.days.where((d) => d.completed || d.completionPercentage >= 100.0).length;
+    // Derive metrics: prefer populated summary, fallback to local schedule fields.
+    final fallbackTotal =
+        schedule.totalDays > 0 ? schedule.totalDays : schedule.days.length;
+    final totalDays = (summary != null && summary!.totalDays > 0)
+        ? summary!.totalDays
+        : fallbackTotal;
+    final localCompleted = schedule.days
+        .where((d) => d.completed || d.completionPercentage >= 100.0)
+        .length;
+    final completedDays = (summary != null && summary!.totalDays > 0)
+        ? summary!.daysCompleted
+        : localCompleted;
     final percentage = (summary != null && summary!.completionPercentage > 0.0)
         ? summary!.completionPercentage
         : (totalDays > 0 ? (completedDays / totalDays) * 100.0 : 0.0);
@@ -87,6 +95,29 @@ class ScheduleProgressHeader extends StatelessWidget {
                           color: EklavyaColors.secondary,
                         ),
                       ),
+                      const SizedBox(height: EklavyaSpacing.space2),
+                      TweenAnimationBuilder<double>(
+                        key: const Key('schedule_progress_lavender_bar'),
+                        tween: Tween<double>(
+                          begin: 0.0,
+                          end: (percentage / 100.0).clamp(0.0, 1.0),
+                        ),
+                        duration: const Duration(milliseconds: 500),
+                        curve: Curves.easeOutCubic,
+                        builder: (context, value, _) {
+                          return ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: LinearProgressIndicator(
+                              value: value,
+                              minHeight: 8,
+                              backgroundColor: EklavyaColors.softPink,
+                              valueColor: const AlwaysStoppedAnimation<Color>(
+                                EklavyaColors.primary,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ),
@@ -94,25 +125,30 @@ class ScheduleProgressHeader extends StatelessWidget {
             ),
             const Divider(height: EklavyaSpacing.space4, color: EklavyaColors.glassBorder),
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _buildStatItem(
-                  icon: Icons.local_fire_department,
-                  iconColor: Colors.orangeAccent,
-                  label: 'Study Streak',
-                  value: '$streak Days',
+                Expanded(
+                  child: _buildStatItem(
+                    icon: Icons.local_fire_department,
+                    iconColor: Colors.orangeAccent,
+                    label: 'Study Streak',
+                    value: '$streak Days',
+                  ),
                 ),
-                _buildStatItem(
-                  icon: Icons.hourglass_bottom,
-                  iconColor: EklavyaColors.primaryVariant,
-                  label: 'Exam In',
-                  value: daysUntilExam != null ? '$daysUntilExam Days' : 'Soon',
+                Expanded(
+                  child: _buildStatItem(
+                    icon: Icons.hourglass_bottom,
+                    iconColor: EklavyaColors.primaryVariant,
+                    label: 'Exam In',
+                    value: daysUntilExam != null ? '$daysUntilExam Days' : 'Soon',
+                  ),
                 ),
-                _buildStatItem(
-                  icon: Icons.access_time,
-                  iconColor: EklavyaColors.secondary,
-                  label: 'Daily Target',
-                  value: '${schedule.dailyStudyHours.toStringAsFixed(1)} hrs',
+                Expanded(
+                  child: _buildStatItem(
+                    icon: Icons.access_time,
+                    iconColor: EklavyaColors.secondary,
+                    label: 'Daily Target',
+                    value: '${schedule.dailyStudyHours.toStringAsFixed(1)} hrs',
+                  ),
                 ),
               ],
             ),
@@ -129,22 +165,30 @@ class ScheduleProgressHeader extends StatelessWidget {
     required String value,
   }) {
     return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 16, color: iconColor),
             const SizedBox(width: EklavyaSpacing.space1),
-            Text(
-              value,
-              style: EklavyaTypography.body.copyWith(
-                fontWeight: FontWeight.bold,
+            Flexible(
+              child: Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: EklavyaTypography.body.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],
         ),
         Text(
           label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
           style: EklavyaTypography.caption.copyWith(
             color: EklavyaColors.textSecondary,
           ),

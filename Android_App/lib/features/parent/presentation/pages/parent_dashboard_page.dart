@@ -180,7 +180,7 @@ class ParentDashboardPage extends ConsumerWidget {
                                 ),
                                 const SizedBox(height: DesignTokens.spacing20),
                                 GlassButton(
-                                  text: "Add / Link Child Profile",
+                                  text: 'Add / Link Child Profile',
                                   variant: GlassButtonVariant.primary,
                                   icon: Icons.add_rounded,
                                   onPressed: () {
@@ -570,6 +570,17 @@ class ParentDashboardPage extends ConsumerWidget {
                               ),
                             ],
                           ),
+                          const SizedBox(height: DesignTokens.spacing12),
+                          GlassButton(
+                            key: const Key('parent_dashboard_children_tile'),
+                            text: 'Children',
+                            variant: GlassButtonVariant.ghost,
+                            icon: Icons.family_restroom_rounded,
+                            fullWidth: true,
+                            onPressed: () {
+                              context.go(AppRoutes.parentChildren);
+                            },
+                          ),
                           const SizedBox(height: DesignTokens.spacing24),
                         ],
                       ],
@@ -664,7 +675,7 @@ class ParentDashboardPage extends ConsumerWidget {
       margin: const EdgeInsets.only(bottom: DesignTokens.spacing16),
       padding: const EdgeInsets.all(DesignTokens.spacing12),
       decoration: BoxDecoration(
-        color: const Color(0x280B1026),
+        color: EklavyaColors.glassSurface,
         borderRadius: BorderRadius.circular(DesignTokens.radius16),
         border: Border.all(
           color: EklavyaColors.glassBorder,
@@ -715,7 +726,7 @@ class ParentDashboardPage extends ConsumerWidget {
                     ),
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF6C5CE7),
+                      backgroundColor: EklavyaColors.primaryStrong,
                       foregroundColor: Colors.white,
                       visualDensity: VisualDensity.compact,
                       shape: RoundedRectangleBorder(
@@ -762,12 +773,12 @@ class ParentDashboardPage extends ConsumerWidget {
                         ),
                         decoration: BoxDecoration(
                           color: isSelected
-                              ? const Color(0x336C5CE7)
-                              : const Color(0x14FFFFFF),
+                              ? EklavyaColors.pressedOverlay
+                              : EklavyaColors.glassSurface,
                           borderRadius: BorderRadius.circular(DesignTokens.radius12),
                           border: Border.all(
                             color: isSelected
-                                ? const Color(0xFFA29BFE)
+                                ? EklavyaColors.primaryStrong
                                 : EklavyaColors.glassBorder,
                             width: isSelected ? 1.5 : 1,
                           ),
@@ -779,7 +790,7 @@ class ParentDashboardPage extends ConsumerWidget {
                               isSelected ? Icons.check_circle_rounded : Icons.person_outline_rounded,
                               size: 14,
                               color: isSelected
-                                  ? const Color(0xFFA29BFE)
+                                  ? EklavyaColors.primaryStrong
                                   : DesignTokens.textSecondaryDark,
                             ),
                             const SizedBox(width: DesignTokens.spacing24),
@@ -787,7 +798,7 @@ class ParentDashboardPage extends ConsumerWidget {
                               name,
                               style: TextStyle(
                                 color: isSelected
-                                    ? Colors.white
+                                    ? EklavyaColors.textPrimary
                                     : DesignTokens.textSecondaryDark,
                                 fontWeight:
                                     isSelected ? FontWeight.bold : FontWeight.normal,
@@ -799,8 +810,8 @@ class ParentDashboardPage extends ConsumerWidget {
                               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                               decoration: BoxDecoration(
                                 color: isSelected
-                                    ? const Color(0x406C5CE7)
-                                    : const Color(0x20FFFFFF),
+                                    ? EklavyaColors.pressedOverlay
+                                    : EklavyaColors.glassSurfaceStrong,
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text(
@@ -808,7 +819,7 @@ class ParentDashboardPage extends ConsumerWidget {
                                 style: TextStyle(
                                   fontSize: 10,
                                   color: isSelected
-                                      ? const Color(0xFFA29BFE)
+                                      ? EklavyaColors.primaryStrong
                                       : DesignTokens.textSecondaryDark,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -1052,12 +1063,12 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
         constraints: const BoxConstraints(maxWidth: 500),
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
-          color: const Color(0xFF0F172A),
+          color: EklavyaColors.glassFallbackSolid,
           borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: const Color(0x336C5CE7), width: 1.5),
+          border: Border.all(color: EklavyaColors.glassBorder, width: 1.5),
           boxShadow: const [
             BoxShadow(
-              color: Colors.black54,
+              color: EklavyaColors.shadow,
               blurRadius: 24,
               offset: Offset(0, 12),
             ),
@@ -1076,16 +1087,16 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
                       Container(
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
-                          color: const Color(0x286C5CE7),
+                          color: EklavyaColors.pressedOverlay,
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: const Icon(Icons.person_add_rounded, color: Color(0xFFA29BFE), size: 20),
+                        child: const Icon(Icons.person_add_rounded, color: EklavyaColors.primaryStrong, size: 20),
                       ),
                       const SizedBox(width: 10),
                       const Text(
                         'Add Student Profile',
                         style: TextStyle(
-                          color: Colors.white,
+                          color: EklavyaColors.textPrimary,
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
                         ),
@@ -1093,7 +1104,7 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
                     ],
                   ),
                   IconButton(
-                    icon: const Icon(Icons.close_rounded, color: Colors.white54, size: 20),
+                    icon: const Icon(Icons.close_rounded, color: EklavyaColors.textSecondary, size: 20),
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
@@ -1102,9 +1113,9 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
               // Option Selector Tabs
               Container(
                 decoration: BoxDecoration(
-                  color: const Color(0xFF0B1026),
+                  color: EklavyaColors.glassSurface,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0x22FFFFFF)),
+                  border: Border.all(color: EklavyaColors.glassBorder),
                 ),
                 padding: const EdgeInsets.all(3),
                 child: Row(
@@ -1116,14 +1127,14 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
                         child: Container(
                           padding: const EdgeInsets.symmetric(vertical: 8),
                           decoration: BoxDecoration(
-                            color: _activeTab == 0 ? const Color(0xFF6C5CE7) : Colors.transparent,
+                            color: _activeTab == 0 ? EklavyaColors.primaryStrong : Colors.transparent,
                             borderRadius: BorderRadius.circular(9),
                           ),
                           child: Center(
                             child: Text(
                               'Option A: Create New',
                               style: TextStyle(
-                                color: _activeTab == 0 ? Colors.white : Colors.white60,
+                                color: _activeTab == 0 ? EklavyaColors.pearl : EklavyaColors.textSecondary,
                                 fontSize: 12,
                                 fontWeight: FontWeight.bold,
                               ),
@@ -1139,14 +1150,14 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
                         child: Container(
                           padding: const EdgeInsets.symmetric(vertical: 8),
                           decoration: BoxDecoration(
-                            color: _activeTab == 1 ? const Color(0xFF6C5CE7) : Colors.transparent,
+                            color: _activeTab == 1 ? EklavyaColors.primaryStrong : Colors.transparent,
                             borderRadius: BorderRadius.circular(9),
                           ),
                           child: Center(
                             child: Text(
                               'Option B: Link Existing',
                               style: TextStyle(
-                                color: _activeTab == 1 ? Colors.white : Colors.white60,
+                                color: _activeTab == 1 ? EklavyaColors.pearl : EklavyaColors.textSecondary,
                                 fontSize: 12,
                                 fontWeight: FontWeight.bold,
                               ),
@@ -1209,16 +1220,16 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF0B1026),
+                              color: EklavyaColors.glassSurfaceStrong,
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: const Color(0x22FFFFFF)),
+                              border: Border.all(color: EklavyaColors.glassBorder),
                             ),
                             child: DropdownButtonHideUnderline(
                               child: DropdownButton<int>(
                                 value: _selectedGrade,
                                 isExpanded: true,
-                                dropdownColor: const Color(0xFF0F172A),
-                                style: const TextStyle(color: Colors.white, fontSize: 13),
+                                dropdownColor: EklavyaColors.glassFallbackSolid,
+                                style: const TextStyle(color: EklavyaColors.textPrimary, fontSize: 13),
                                 items: const [
                                   DropdownMenuItem(value: 9, child: Text('Class 9')),
                                   DropdownMenuItem(value: 10, child: Text('Class 10')),
@@ -1245,16 +1256,16 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF0B1026),
+                              color: EklavyaColors.glassSurfaceStrong,
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: const Color(0x22FFFFFF)),
+                              border: Border.all(color: EklavyaColors.glassBorder),
                             ),
                             child: DropdownButtonHideUnderline(
                               child: DropdownButton<String>(
                                 value: _selectedExam,
                                 isExpanded: true,
-                                dropdownColor: const Color(0xFF0F172A),
-                                style: const TextStyle(color: Colors.white, fontSize: 13),
+                                dropdownColor: EklavyaColors.glassFallbackSolid,
+                                style: const TextStyle(color: EklavyaColors.textPrimary, fontSize: 13),
                                 items: const [
                                   DropdownMenuItem(value: 'JEE', child: Text('JEE Main / Adv')),
                                   DropdownMenuItem(value: 'NEET', child: Text('NEET UG')),
@@ -1298,7 +1309,7 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
                 const SizedBox(height: 16),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF6C5CE7),
+                    backgroundColor: EklavyaColors.primaryStrong,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 13),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -1350,7 +1361,7 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
                 if (_linkStep == 0) ...[
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF6C5CE7),
+                      backgroundColor: EklavyaColors.primaryStrong,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 13),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -1373,7 +1384,7 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
                       Expanded(
                         child: ElevatedButton(
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF00B894),
+                            backgroundColor: EklavyaColors.success,
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(vertical: 13),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -1387,7 +1398,7 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
                       const SizedBox(width: 8),
                       TextButton(
                         onPressed: _isLinking ? null : _handleRequestOtp,
-                        child: const Text('Resend', style: TextStyle(color: Color(0xFFA29BFE), fontSize: 12)),
+                        child: const Text('Resend', style: TextStyle(color: EklavyaColors.primaryStrong, fontSize: 12)),
                       ),
                     ],
                   ),
@@ -1502,7 +1513,7 @@ class _DailySummaryCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                const Icon(Icons.auto_awesome_rounded,
+                const Icon(Icons.psychology_rounded,
                     color: DesignTokens.electricCyan, size: 20),
                 const SizedBox(width: DesignTokens.spacing8),
                 Expanded(

@@ -240,6 +240,7 @@ class Schedule {
     this.practiceTestDays = const [],
     this.bufferDays = const [],
     this.priorityTopics = const [],
+    this.source,
   });
 
   factory Schedule.fromJson(Map<String, dynamic> json) =>
@@ -287,6 +288,8 @@ class Schedule {
   @JsonKey(name: 'priority_topics')
   final List<TopicPriority> priorityTopics;
 
+  final String? source;
+
   Schedule copyWith({
     String? scheduleId,
     String? studentId,
@@ -302,6 +305,7 @@ class Schedule {
     List<int>? practiceTestDays,
     List<int>? bufferDays,
     List<TopicPriority>? priorityTopics,
+    String? source,
   }) {
     return Schedule(
       scheduleId: scheduleId ?? this.scheduleId,
@@ -318,6 +322,7 @@ class Schedule {
       practiceTestDays: practiceTestDays ?? this.practiceTestDays,
       bufferDays: bufferDays ?? this.bufferDays,
       priorityTopics: priorityTopics ?? this.priorityTopics,
+      source: source ?? this.source,
     );
   }
 }
@@ -471,6 +476,7 @@ class ProgressSummary {
 class RegenerateRequest {
   const RegenerateRequest({
     required this.currentDay,
+    this.reason,
   });
 
   factory RegenerateRequest.fromJson(Map<String, dynamic> json) =>
@@ -480,6 +486,8 @@ class RegenerateRequest {
 
   @JsonKey(name: 'current_day', fromJson: _toInt)
   final int currentDay;
+
+  final String? reason;
 }
 
 /// Request body for PUT `/api/schedule/{schedule_id}` (Phase 11 text.md §2.6).

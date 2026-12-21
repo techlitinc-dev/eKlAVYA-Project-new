@@ -1,10 +1,7 @@
-/// DTOs for the Phase 12 PYQ bank feature (J4).
-///
-/// Field names mirror the live FastAPI contracts verified in Phase 05:
-/// - `GET /api/cpyqb/questions`           → [PyqQuestionDto] (+ [PyqListResponseDto])
-/// - `POST /api/solving-modes/practice/start` → [PracticeResultDto]
-/// - `POST /api/ai-hub/qa/generate-similar-questions` → [SimilarQuestionDto]
+/// DTOs for the Phase 12 / Phase 10 PYQ bank feature (J4).
 library;
+
+import '../../../../core/design_system/components/ai_fallback_badge.dart';
 
 int _toInt(dynamic v) {
   if (v is int) return v;
@@ -70,6 +67,7 @@ class PyqQuestionDto {
     required this.revisionZone,
     required this.statementHtml,
     this.ncertPages = '',
+    this.hasVideoSolution = false,
     required this.options,
     required this.userAttempt,
   });
@@ -89,6 +87,7 @@ class PyqQuestionDto {
   final String revisionZone;
   final String statementHtml;
   final String ncertPages;
+  final bool hasVideoSolution;
   final List<PyqOptionDto> options;
   final PyqUserAttemptDto userAttempt;
 
@@ -109,6 +108,8 @@ class PyqQuestionDto {
         revisionZone: json['revisionZone']?.toString() ?? 'high_yield',
         statementHtml: json['statementHtml']?.toString() ?? '',
         ncertPages: json['ncertPages']?.toString() ?? '',
+        hasVideoSolution: json['hasVideoSolution'] == true ||
+            json['has_video_solution'] == true,
         options: json['options'] is List
             ? (json['options'] as List)
                 .whereType<Map<String, dynamic>>()
@@ -229,5 +230,174 @@ class NotebookSummaryDto {
         notebookId:
             json['notebookId']?.toString() ?? json['notebook_id']?.toString() ?? '',
         title: json['title']?.toString() ?? '',
+      );
+}
+
+/// Chapter metadata entry returned by GET `/api/cpyqb/filter-metadata`.
+class PyqChapterMetaDto {
+  const PyqChapterMetaDto({
+    required this.chapterId,
+    required this.chapter,
+    this.questionCount = 0,
+  });
+
+  final String chapterId;
+  final String chapter;
+  final int questionCount;
+
+  factory PyqChapterMetaDto.fromJson(Map<String, dynamic> json) =>
+      PyqChapterMetaDto(
+        chapterId: json['chapterId']?.toString() ??
+            json['chapter_id']?.toString() ??
+            '',
+        chapter: json['chapter']?.toString() ?? '',
+        questionCount: _toInt(json['questionCount'] ?? json['question_count']),
+      );
+}
+
+/// Full-bank filter metadata from GET `/api/cpyqb/filter-metadata` (`F042`).
+class PyqFilterMetadataDto {
+  const PyqFilterMetadataDto({
+    this.totalQuestions = 0,
+    this.chapters = const [],
+    this.years = const [],
+  });
+
+  final int totalQuestions;
+  final List<PyqChapterMetaDto> chapters;
+  final List<int> years;
+
+  factory PyqFilterMetadataDto.fromJson(Map<String, dynamic> json) =>
+      PyqFilterMetadataDto(
+        totalQuestions:
+            _toInt(json['total_questions'] ?? json['totalQuestions']),
+        chapters: json['chapters'] is List
+            ? (json['chapters'] as List)
+                .whereType<Map>()
+                .map(
+                  (e) =>
+                      PyqChapterMetaDto.fromJson(Map<String, dynamic>.from(e)),
+                )
+                .toList(growable: false)
+            : const [],
+        years: json['years'] is List
+            ? (json['years'] as List).map(_toInt).where((y) => y > 0).toList()
+            : const [],
+      );
+}
+
+/// Performance stats from GET `/api/cpyqb/stats`.
+class PyqStatsDto {
+  const PyqStatsDto({
+    this.totalAttempted = 0,
+    this.correct = 0,
+    this.incorrect = 0,
+    this.accuracy = 0.0,
+    this.bookmarked = 0,
+  });
+
+  final int totalAttempted;
+  final int correct;
+  final int incorrect;
+  final double accuracy;
+  final int bookmarked;
+
+  factory PyqStatsDto.fromJson(Map<String, dynamic> json) => PyqStatsDto(
+        totalAttempted:
+            _toInt(json['totalAttempted'] ?? json['total_attempted']),
+        correct: _toInt(json['correct']),
+        incorrect: _toInt(json['incorrect']),
+        accuracy: json['accuracy'] is num
+            ? (json['accuracy'] as num).toDouble()
+            : double.tryParse('${json['accuracy'] ?? 0}') ?? 0.0,
+        bookmarked: _toInt(json['bookmarked']),
+      );
+}
+
+/// Response wrapper for `POST /api/ai-hub/qa/generate-similar-questions`
+/// preserving explicit `mock` fallback status (`GAP-049`).
+class SimilarQuestionsResultDto {
+  const SimilarQuestionsResultDto({
+    this.isMockFallback = false,
+    this.questions = const [],
+  });
+
+  final bool isMockFallback;
+  final List<SimilarQuestionDto> questions;
+
+  factory SimilarQuestionsResultDto.fromJson(Map<String, dynamic> json) {
+    final raw = json['generatedQuestions'] ?? json['questions'];
+    final list = raw is List
+        ? raw
+            .whereType<Map>()
+            .map((e) => SimilarQuestionDto.fromJson(Map<String, dynamic>.from(e)))
+            .toList(growable: false)
+        : const <SimilarQuestionDto>[];
+    return SimilarQuestionsResultDto(
+      isMockFallback: isAiFallbackPayload(json),
+      questions: list,
+    );
+  }
+}
+
+/// One NEET NCERT line-by-line module from
+/// `GET /api/neet/ncert/subject/{subject_id}/modules`.
+class NcertModuleDto {
+  const NcertModuleDto({
+    required this.moduleId,
+    required this.subjectId,
+    required this.book,
+    required this.chapterId,
+    required this.chapterName,
+    required this.ncertPages,
+    required this.totalQuestions,
+    required this.completedQuestions,
+    required this.highYieldCount,
+    required this.mustReviseCount,
+    required this.trapZoneCount,
+  });
+
+  final String moduleId;
+  final String subjectId;
+  final String book;
+  final String chapterId;
+  final String chapterName;
+  final String ncertPages;
+  final int totalQuestions;
+  final int completedQuestions;
+  final int highYieldCount;
+  final int mustReviseCount;
+  final int trapZoneCount;
+
+  factory NcertModuleDto.fromJson(Map<String, dynamic> json) => NcertModuleDto(
+        moduleId: json['moduleId']?.toString() ?? '',
+        subjectId: json['subjectId']?.toString() ?? '',
+        book: json['book']?.toString() ?? '',
+        chapterId: json['chapterId']?.toString() ?? '',
+        chapterName: json['chapterName']?.toString() ?? '',
+        ncertPages: json['ncertPages']?.toString() ?? '',
+        totalQuestions: _toInt(json['totalQuestions']),
+        completedQuestions: _toInt(json['completedQuestions']),
+        highYieldCount: _toInt(json['highYieldCount']),
+        mustReviseCount: _toInt(json['mustReviseCount']),
+        trapZoneCount: _toInt(json['trapZoneCount']),
+      );
+}
+
+class NcertModuleListDto {
+  const NcertModuleListDto({required this.subjectId, required this.modules});
+
+  final String subjectId;
+  final List<NcertModuleDto> modules;
+
+  factory NcertModuleListDto.fromJson(Map<String, dynamic> json) =>
+      NcertModuleListDto(
+        subjectId: json['subjectId']?.toString() ?? '',
+        modules: json['modules'] is List
+            ? (json['modules'] as List)
+                .whereType<Map>()
+                .map((e) => NcertModuleDto.fromJson(Map<String, dynamic>.from(e)))
+                .toList(growable: false)
+            : const [],
       );
 }

@@ -148,10 +148,97 @@ void main() {
       expect(capturedOptions?.headers['Authorization'], equals('Bearer test_token'));
       expect(res.effectiveChildId, equals('ch_mock_123'));
     });
+
+    test('registerSimple calls POST /api/auth/register/simple with exact body', () async {
+      const req = SimpleRegisterRequest(
+        name: 'Rajesh Sharma',
+        emailAddress: 'rajesh@example.com',
+        password: 'Password123!',
+        repeatPassword: 'Password123!',
+        mobileNumber: '+919876543210',
+      );
+      final res = await dataSource.registerSimple(req);
+
+      expect(capturedOptions?.method, equals('POST'));
+      expect(capturedOptions?.path, equals('/api/auth/register/simple'));
+      expect(capturedData, equals(req.toJson()));
+      expect(res.parentId, equals('parent_new_1'));
+    });
+
+    test('email & phone verification endpoints hit /api/verify/* paths', () async {
+      await dataSource.sendEmailVerification(
+        const EmailVerificationSendRequest(email: 'rajesh@example.com'),
+      );
+      expect(capturedOptions?.path, equals('/api/verify/email/send'));
+
+      final emailConfirm = await dataSource.confirmEmailVerification(
+        const EmailVerificationConfirmRequest(
+          email: 'rajesh@example.com',
+          code: '2LHYE4',
+        ),
+      );
+      expect(capturedOptions?.path, equals('/api/verify/email/confirm'));
+      expect(emailConfirm.verified, isTrue);
+
+      await dataSource.sendPhoneOtp(
+        const PhoneOtpSendRequest(phone: '+919876543210'),
+      );
+      expect(capturedOptions?.path, equals('/api/verify/phone/send'));
+
+      final phoneConfirm = await dataSource.confirmPhoneOtp(
+        const PhoneOtpConfirmRequest(phone: '+919876543210', otp: '654321'),
+      );
+      expect(capturedOptions?.path, equals('/api/verify/phone/confirm'));
+      expect(phoneConfirm.verified, isTrue);
+    });
+
+    test('forgotPassword & resetPassword hit /api/auth/password/* endpoints', () async {
+      final forgot = await dataSource.forgotPassword(
+        const ForgotPasswordRequest(email: 'rajesh@example.com'),
+      );
+      expect(capturedOptions?.method, equals('POST'));
+      expect(capturedOptions?.path, equals('/api/auth/password/forgot'));
+      expect(forgot.code, equals('9ABC12'));
+
+      final reset = await dataSource.resetPassword(
+        const ResetPasswordRequest(
+          email: 'rajesh@example.com',
+          code: '9ABC12',
+          newPassword: 'NewPassword123',
+        ),
+      );
+      expect(capturedOptions?.method, equals('POST'));
+      expect(capturedOptions?.path, equals('/api/auth/password/reset'));
+      expect(reset.message, equals('Password reset successful'));
+    });
   });
 }
 
 Map<String, dynamic> _mockResponseForPath(String path) {
+  if (path.contains('/api/auth/register/simple')) {
+    return {
+      'parent_id': 'parent_new_1',
+      'email': 'rajesh@example.com',
+      'phone': '+919876543210',
+      'verification_required': true,
+    };
+  }
+  if (path.contains('/api/verify/email/send')) {
+    return {'message': 'Sent', 'code': '2LHYE4'};
+  }
+  if (path.contains('/api/verify/phone/send')) {
+    return {'message': 'Sent', 'otp': '654321'};
+  }
+  if (path.contains('/api/verify/email/confirm') ||
+      path.contains('/api/verify/phone/confirm')) {
+    return {'verified': true, 'message': 'Verified'};
+  }
+  if (path.contains('/api/auth/password/forgot')) {
+    return {'message': 'Reset code sent', 'code': '9ABC12'};
+  }
+  if (path.contains('/api/auth/password/reset')) {
+    return {'message': 'Password reset successful'};
+  }
   if (path.contains('/api/auth/login/child')) {
     return {
       'token': 'mock_child_access',

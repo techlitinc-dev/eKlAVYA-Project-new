@@ -74,8 +74,8 @@ class ChildProfileRequest(BaseModel):
     username: str = Field(
         ...,
         min_length=3,
-        max_length=30,
-        description="Child's login username (3-30 characters)"
+        max_length=254,
+        description="Child's login email ID (or legacy 3-30 character username)"
     )
     
     password: str = Field(
@@ -207,16 +207,23 @@ class ChildProfileRequest(BaseModel):
         
         # Check if username is empty after stripping
         if not v:
-            raise ValueError("Username cannot be empty or only whitespace")
+            raise ValueError("Student email ID cannot be empty or only whitespace")
         
         # Check minimum length after stripping
         if len(v) < 3:
-            raise ValueError("Username must be at least 3 characters long")
+            raise ValueError("Student email ID must be at least 3 characters long")
         
-        # Check for valid characters (alphanumeric, underscores, @, and .)
         import re
-        if not re.match(r'^[a-zA-Z0-9_@.]+$', v):
-            raise ValueError("Username can contain letters, numbers, underscores, @, and .")
+        if "@" in v:
+            normalized = v.lower()
+            if not re.match(r'^[^\s@]+@[^\s@]+\.[^\s@]+$', normalized):
+                raise ValueError("Please enter a valid student email address.")
+            return normalized
+
+        if len(v) > 30:
+            raise ValueError("Username must be at most 30 characters long")
+        if not re.match(r'^[a-zA-Z0-9_.]+$', v):
+            raise ValueError("Please enter a valid student email address.")
         
         return v
     
@@ -561,16 +568,23 @@ class ChildProfileUpdate(BaseModel):
         
         # Check if username is empty after stripping
         if not v:
-            raise ValueError("Username cannot be empty or only whitespace")
+            raise ValueError("Student email ID cannot be empty or only whitespace")
         
         # Check minimum length after stripping
         if len(v) < 3:
-            raise ValueError("Username must be at least 3 characters long")
+            raise ValueError("Student email ID must be at least 3 characters long")
         
-        # Check for valid characters (alphanumeric, underscores, @, and .)
         import re
-        if not re.match(r'^[a-zA-Z0-9_@.]+$', v):
-            raise ValueError("Username can contain letters, numbers, underscores, @, and .")
+        if "@" in v:
+            normalized = v.lower()
+            if not re.match(r'^[^\s@]+@[^\s@]+\.[^\s@]+$', normalized):
+                raise ValueError("Please enter a valid student email address.")
+            return normalized
+
+        if len(v) > 30:
+            raise ValueError("Username must be at most 30 characters long")
+        if not re.match(r'^[a-zA-Z0-9_.]+$', v):
+            raise ValueError("Please enter a valid student email address.")
         
         return v
     

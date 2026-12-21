@@ -182,3 +182,29 @@ class HermesGamificationService:
             "badges": badges,
             "counters": counters,
         }
+
+    def award_admin_xp(self, child_id: str, amount: int) -> dict:
+        """Credit an administrative XP grant (1..10,000) directly to durable state."""
+        if not isinstance(amount, int) or amount < 1 or amount > 10000:
+            raise ValueError("XP grant amount must be an integer between 1 and 10000")
+
+        state = self.get_state(child_id)
+        prev_xp = int(state.get("xp", 0))
+        new_xp = prev_xp + amount
+        self._ref(child_id).set(
+            {
+                "child_id": child_id,
+                "xp": new_xp,
+                "streak_days": state["streak_days"],
+                "last_active_date": state["last_active_date"],
+                "counters": state["counters"],
+                "badges": state["badges"],
+                "updated_at": datetime.now().isoformat(),
+            }
+        )
+        return {
+            "child_id": child_id,
+            "previous_xp": prev_xp,
+            "xp_awarded": amount,
+            "xp_total": new_xp,
+        }
