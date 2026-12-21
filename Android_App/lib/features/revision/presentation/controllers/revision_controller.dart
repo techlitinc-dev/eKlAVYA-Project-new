@@ -177,6 +177,13 @@ class RevisionController extends StateNotifier<RevisionState> {
     loadDeck();
   }
 
+  static int _masteryPriority(String level) => switch (level) {
+        'needs_revision' => 0,
+        'unseen' => 1,
+        'mastered' => 2,
+        _ => 1,
+      };
+
   Future<void> loadDeck() async {
     state = state.copyWith(isLoadingDeck: true, deckError: () => null);
     final result = await _repository.getFlashcards(
@@ -185,10 +192,28 @@ class RevisionController extends StateNotifier<RevisionState> {
     );
     switch (result) {
       case ApiSuccess(:final data):
+        // Spaced-repetition order: unseen & needs_revision first, mastered last.
+        final sorted = List<RfcCardDto>.from(data.cards)
+          ..sort((a, b) => _masteryPriority(a.userMasteryLevel)
+              .compareTo(_masteryPriority(b.userMasteryLevel)));
+        final seededMastery = Map<String, String>.from(state.masteryByCard);
+        for (final c in sorted) {
+          if (c.userMasteryLevel != 'unseen' &&
+              !seededMastery.containsKey(c.cardId)) {
+            seededMastery[c.cardId] = c.userMasteryLevel;
+          }
+        }
+        final orderedDeck = RfcDeckDto(
+          totalCards: data.totalCards > 0 ? data.totalCards : sorted.length,
+          masteredCount: data.masteredCount,
+          needsRevisionCount: data.needsRevisionCount,
+          cards: sorted,
+        );
         state = state.copyWith(
           isLoadingDeck: false,
-          deck: () => data,
+          deck: () => orderedDeck,
           deckError: () => null,
+          masteryByCard: seededMastery,
         );
       case ApiFailure(:final error):
         state = state.copyWith(
@@ -200,20 +225,48 @@ class RevisionController extends StateNotifier<RevisionState> {
 
   Future<void> markMastery(String cardId, {required bool mastered}) async {
     final level = mastered ? 'mastered' : 'needs_revision';
-    state = state.copyWith(
-      masteryByCard: {...state.masteryByCard, cardId: level},
-    );
+    final previousMastery = Map<String, String>.from(state.masteryByCard);
+    final nextMastery = {...previousMastery, cardId: level};
+    state = state.copyWith(masteryByCard: nextMastery);
+
     final result = await _repository.markCardMastery(
       cardId: cardId,
       masteryLevel: level,
     );
     switch (result) {
       case ApiSuccess():
+        final currentDeck = state.deck;
+        RfcDeckDto? updatedDeck = currentDeck;
+        if (currentDeck != null) {
+          var masteredCount = 0;
+          var needsRevCount = 0;
+          for (final card in currentDeck.cards) {
+            final effective =
+                nextMastery[card.cardId] ?? card.userMasteryLevel;
+            if (effective == 'mastered') {
+              masteredCount++;
+            } else if (effective == 'needs_revision') {
+              needsRevCount++;
+            }
+          }
+          updatedDeck = RfcDeckDto(
+            totalCards: currentDeck.totalCards,
+            masteredCount: masteredCount,
+            needsRevisionCount: needsRevCount,
+            cards: currentDeck.cards,
+          );
+        }
         state = state.copyWith(
-            masteryMessage: () =>
-                mastered ? 'Marked as mastered' : 'Queued for revision');
+          deck: () => updatedDeck,
+          masteryMessage: () =>
+              mastered ? 'Marked as mastered' : 'Queued for revision',
+        );
       case ApiFailure(:final error):
-        state = state.copyWith(masteryMessage: () => error.message);
+        // GAP-008: revert optimistic mastery when backend persistence fails.
+        state = state.copyWith(
+          masteryByCard: previousMastery,
+          masteryMessage: () => error.message,
+        );
     }
   }
 
@@ -289,6 +342,36 @@ class RevisionController extends StateNotifier<RevisionState> {
           notebookQuestionsError: () => error.message,
         );
     }
+  }
+
+  /// Removes a bookmarked question from the open notebook view and updates
+  /// the notebook's question count (`Task 12.3`).
+  void removeQuestionFromNotebook({
+    required String notebookId,
+    required String questionId,
+  }) {
+    final updatedQuestions = state.notebookQuestions
+        .where((q) => q.questionId != questionId)
+        .toList();
+    final updatedNotebooks = [
+      for (final nb in state.notebooks)
+        if (nb.notebookId == notebookId)
+          SmartNotebookDto(
+            notebookId: nb.notebookId,
+            title: nb.title,
+            colorHex: nb.colorHex,
+            subjectId: nb.subjectId,
+            questionCount: (nb.questionCount - 1).clamp(0, 99999),
+            isPinned: nb.isPinned,
+            isArchived: nb.isArchived,
+          )
+        else
+          nb,
+    ];
+    state = state.copyWith(
+      notebookQuestions: updatedQuestions,
+      notebooks: updatedNotebooks,
+    );
   }
 
   void closeNotebook() =>

@@ -298,24 +298,68 @@ class CtgController extends StateNotifier<CtgState> {
   void backToStep1() => state = state.copyWith(wizardStep: 1);
 
   void setAllocation(String chapterId, int count) {
+    final chapter = state.chapters
+        .cast<CtgChapterInfoDto?>()
+        .firstWhere((c) => c?.id == chapterId, orElse: () => null);
+    final maxAllowed = chapter != null ? chapter.totalQuestions : count;
+    final clamped = count.clamp(0, maxAllowed < 0 ? 0 : maxAllowed);
+
     final next = Map<String, int>.from(state.allocations);
-    if (count <= 0) {
+    if (clamped <= 0) {
       next.remove(chapterId);
     } else {
-      next[chapterId] = count;
+      next[chapterId] = clamped;
     }
-    state = state.copyWith(allocations: next);
+    state = state.copyWith(allocations: next, generateError: () => null);
   }
 
-  void onDurationChanged(int minutes) =>
-      state = state.copyWith(durationMinutes: minutes);
+  void incrementAllocation(String chapterId) {
+    final current = state.allocations[chapterId] ?? 0;
+    setAllocation(chapterId, current + 1);
+  }
+
+  void decrementAllocation(String chapterId) {
+    final current = state.allocations[chapterId] ?? 0;
+    setAllocation(chapterId, current - 1);
+  }
+
+  void onDurationChanged(int minutes) => state = state.copyWith(
+        durationMinutes: minutes,
+        generateError: () => null,
+      );
+
   void onDifficultyChanged(String difficulty) =>
       state = state.copyWith(difficulty: difficulty);
 
+  /// Validates wizard state before calling `POST /api/custom-test/generate`.
+  String? validateWizard() {
+    if (state.totalAllocated < 1) {
+      return 'Select at least 1 question across chapters.';
+    }
+    if (state.durationMinutes < 30 || state.durationMinutes > 180) {
+      return 'Duration must be between 30 and 180 minutes.';
+    }
+    for (final chapter in state.chapters) {
+      final allocated = state.allocations[chapter.id] ?? 0;
+      if (allocated > chapter.totalQuestions) {
+        return 'Allocation for ${chapter.name} exceeds available (${chapter.totalQuestions}).';
+      }
+    }
+    return null;
+  }
+
   /// Generates the test, persists it locally before the countdown
-  /// (NFR-2), and starts the runner. Returns the generated test.
+  /// (GAP-009 / NFR-2), and starts the runner. Returns the generated test.
   Future<CtgGeneratedTestDto?> generateTest() async {
     if (state.isGenerating) return null;
+    final validationError = validateWizard();
+    if (validationError != null) {
+      state = state.copyWith(
+        isGenerating: false,
+        generateError: () => validationError,
+      );
+      return null;
+    }
     state = state.copyWith(isGenerating: true, generateError: () => null);
     final result = await _repository.generateTest(
       examId: state.selectedExamId,

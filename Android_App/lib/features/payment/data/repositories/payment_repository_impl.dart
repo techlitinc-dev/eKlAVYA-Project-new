@@ -44,4 +44,19 @@ class PaymentRepositoryImpl implements PaymentRepository {
             paymentId: paymentId,
             signature: signature,
           ));
+
+  @override
+  Future<ApiResult<SubscriptionStatusDto>> getSubscriptionStatus(
+          String parentId) =>
+      _guard(() => _remote.getSubscriptionStatus(parentId));
+
+  @override
+  Future<ApiResult<List<PaymentTransactionDto>>> getTransactions(
+          String parentId) =>
+      _guard(() => _remote.getTransactions(parentId));
+
+  @override
+  Future<ApiResult<SubscriptionStatusDto>> cancelSubscription(
+          String parentId) =>
+      _guard(() => _remote.cancelSubscription(parentId));
 }

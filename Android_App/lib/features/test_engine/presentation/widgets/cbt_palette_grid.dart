@@ -45,6 +45,7 @@ class CbtPaletteGrid extends StatelessWidget {
     required this.onSelectQuestion,
     this.crossAxisCount = 5,
     this.shrinkWrap = true,
+    this.visibleIndices,
   });
 
   final List<CbtQuestion> questions;
@@ -54,6 +55,7 @@ class CbtPaletteGrid extends StatelessWidget {
   final ValueChanged<int> onSelectQuestion;
   final int crossAxisCount;
   final bool shrinkWrap;
+  final List<int>? visibleIndices;
 
   @override
   Widget build(BuildContext context) {
@@ -118,25 +120,30 @@ class CbtPaletteGrid extends StatelessWidget {
         const SizedBox(height: EklavyaSpacing.space4),
 
         // Numbered question grid
-        GridView.builder(
-          shrinkWrap: shrinkWrap,
-          physics: shrinkWrap
-              ? const NeverScrollableScrollPhysics()
-              : const AlwaysScrollableScrollPhysics(),
-          itemCount: questions.length,
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: crossAxisCount,
-            mainAxisSpacing: EklavyaSpacing.space2,
-            crossAxisSpacing: EklavyaSpacing.space2,
-            childAspectRatio: 1.05,
-          ),
-          itemBuilder: (context, idx) {
-            final q = questions[idx];
-            final entry = idx < palette.length
-                ? palette[idx]
-                : const PaletteEntry();
-            final status = entry.status;
-            final isCurrent = idx == currentIndex;
+        Builder(
+          builder: (context) {
+            final displayIndices = visibleIndices ??
+                List<int>.generate(questions.length, (i) => i);
+            return GridView.builder(
+              shrinkWrap: shrinkWrap,
+              physics: shrinkWrap
+                  ? const NeverScrollableScrollPhysics()
+                  : const AlwaysScrollableScrollPhysics(),
+              itemCount: displayIndices.length,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: crossAxisCount,
+                mainAxisSpacing: EklavyaSpacing.space2,
+                crossAxisSpacing: EklavyaSpacing.space2,
+                childAspectRatio: 1.05,
+              ),
+              itemBuilder: (context, gridIdx) {
+                final idx = displayIndices[gridIdx];
+                final q = questions[idx];
+                final entry = idx < palette.length
+                    ? palette[idx]
+                    : const PaletteEntry();
+                final status = entry.status;
+                final isCurrent = idx == currentIndex;
 
             return Semantics(
               button: true,
@@ -190,6 +197,8 @@ class CbtPaletteGrid extends StatelessWidget {
                   ],
                 ),
               ),
+            );
+              },
             );
           },
         ),

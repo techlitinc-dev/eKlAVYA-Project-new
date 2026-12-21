@@ -56,11 +56,14 @@ class _FloatingOrbsState extends State<FloatingOrbs>
 
   void _syncAnimationState() {
     final reducedMotion = GlassCapabilities.isReducedMotion(context);
-    if (widget.staticMode || reducedMotion) {
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    if (widget.staticMode || reducedMotion || !tickerEnabled) {
       _slowController.stop();
       _delayedController.stop();
-      _slowController.value = 0.0;
-      _delayedController.value = 0.0;
+      if (widget.staticMode || reducedMotion) {
+        _slowController.value = 0.0;
+        _delayedController.value = 0.0;
+      }
     } else {
       if (!_slowController.isAnimating) {
         _slowController.repeat();

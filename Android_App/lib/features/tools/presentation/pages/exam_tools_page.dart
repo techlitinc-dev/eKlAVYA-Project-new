@@ -90,6 +90,29 @@ class _OmrTab extends ConsumerWidget {
     return ListView(
       padding: const EdgeInsets.all(EklavyaSpacing.space4),
       children: [
+        GlassCard(
+          key: const Key('omr_backend_notice'),
+          padding: const EdgeInsets.all(EklavyaSpacing.space3),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.info_outline_rounded,
+                size: 18,
+                color: EklavyaColors.warning,
+              ),
+              const SizedBox(width: EklavyaSpacing.space2),
+              Expanded(
+                child: Text(
+                  'OMR Scanner backend endpoint pending — live evaluation is unavailable until /api/ai-hub/omr/evaluate is mounted.',
+                  style: EklavyaTypography.caption.copyWith(
+                    color: EklavyaColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: EklavyaSpacing.space3),
         Wrap(
           spacing: EklavyaSpacing.space2,
           runSpacing: EklavyaSpacing.space2,
@@ -306,10 +329,32 @@ class _PredictorTab extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: EklavyaSpacing.space2),
-                Text(
-                  'AIR band: #${p.airRangeMin} – #${p.airRangeMax} • confidence ${(p.confidenceScore * 100).toStringAsFixed(0)}%',
-                  style: EklavyaTypography.caption
-                      .copyWith(color: EklavyaColors.textSecondary),
+                Wrap(
+                  spacing: EklavyaSpacing.space2,
+                  runSpacing: EklavyaSpacing.space1,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    StatusPill(
+                      key: const Key('predictor_confidence_badge'),
+                      label:
+                          'AI Estimate • ${(p.confidenceScore * 100).toStringAsFixed(0)}% confidence',
+                      type: StatusPillType.info,
+                    ),
+                    Text(
+                      'AIR band: #${p.airRangeMin} – #${p.airRangeMax}',
+                      style: EklavyaTypography.caption
+                          .copyWith(color: EklavyaColors.textSecondary),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: EklavyaSpacing.space3),
+                GlassButton(
+                  key: const Key('explore_colleges_btn'),
+                  text: 'Explore colleges at this rank',
+                  variant: GlassButtonVariant.secondary,
+                  fullWidth: true,
+                  icon: Icons.account_balance_rounded,
+                  onPressed: () => controller.onTabChanged(2),
                 ),
               ],
             ),
@@ -463,11 +508,18 @@ class _TrendPainter extends CustomPainter {
 
 // ─── Tab 3: College Cutoffs ──────────────────────────────────────────────────
 
-class _CutoffsTab extends ConsumerWidget {
+class _CutoffsTab extends ConsumerStatefulWidget {
   const _CutoffsTab({required this.state, required this.controller});
 
   final ToolsState state;
   final ToolsController controller;
+
+  @override
+  ConsumerState<_CutoffsTab> createState() => _CutoffsTabState();
+}
+
+class _CutoffsTabState extends ConsumerState<_CutoffsTab> {
+  String _search = '';
 
   static const _exams = [
     (value: '', label: 'All Institutes'),
@@ -477,7 +529,21 @@ class _CutoffsTab extends ConsumerWidget {
   ];
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    final controller = widget.controller;
+    final query = _search.trim().toLowerCase();
+    final filteredColleges = query.isEmpty
+        ? state.colleges
+        : state.colleges.where((c) {
+            if (c.name.toLowerCase().contains(query) ||
+                c.city.toLowerCase().contains(query)) {
+              return true;
+            }
+            return c.branches
+                .any((b) => b.branchName.toLowerCase().contains(query));
+          }).toList();
+
     return ListView(
       padding: const EdgeInsets.all(EklavyaSpacing.space4),
       children: [
@@ -491,6 +557,23 @@ class _CutoffsTab extends ConsumerWidget {
                 isSelected: state.cutoffExam == e.value,
                 onSelected: (_) => controller.onCutoffExamChanged(e.value),
               ),
+          ],
+        ),
+        const SizedBox(height: EklavyaSpacing.space2),
+        GlassTextField(
+          key: const Key('cutoff_search_input'),
+          label: 'Search institute or branch',
+          hint: 'e.g. IIT Bombay, CSE',
+          onChanged: (v) => setState(() => _search = v),
+        ),
+        const SizedBox(height: EklavyaSpacing.space2),
+        const Row(
+          children: [
+            StatusPill(
+              key: Key('cutoff_year_label'),
+              label: 'Cutoff Data: 2025 JoSAA / MCC',
+              type: StatusPillType.neutral,
+            ),
           ],
         ),
         const SizedBox(height: EklavyaSpacing.space2),
@@ -513,13 +596,13 @@ class _CutoffsTab extends ConsumerWidget {
             message: state.cutoffsError!,
             onRetry: controller.loadCutoffs,
           )
-        else if (state.colleges.isEmpty)
+        else if (filteredColleges.isEmpty)
           const EmptyState(
             title: 'No institutes found',
             message: 'Try another institute filter.',
           )
         else
-          for (final c in state.colleges)
+          for (final c in filteredColleges)
             Padding(
               padding: const EdgeInsets.only(bottom: EklavyaSpacing.space3),
               child: GlassCard(

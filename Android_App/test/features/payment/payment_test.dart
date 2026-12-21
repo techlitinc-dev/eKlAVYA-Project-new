@@ -7,8 +7,11 @@ import 'package:eklavya_app/features/payment/data/datasources/razorpay_gateway.d
 import 'package:eklavya_app/features/payment/data/dtos/payment_dtos.dart';
 import 'package:eklavya_app/features/payment/domain/repositories/payment_repository.dart';
 import 'package:eklavya_app/features/payment/presentation/controllers/payment_controller.dart';
+import 'package:eklavya_app/features/payment/presentation/pages/parent_billing_page.dart';
 import 'package:eklavya_app/features/payment/presentation/pages/subscription_page.dart';
 import 'package:eklavya_app/features/payment/presentation/providers/payment_providers.dart';
+import 'package:eklavya_app/features/payment/presentation/widgets/razorpay_checkout_sheet.dart';
+import 'package:eklavya_app/features/payment/presentation/widgets/student_upgrade_sheet.dart';
 import 'package:eklavya_app/core/session/secure_session_storage.dart';
 import 'package:eklavya_app/core/session/session.dart';
 import 'package:eklavya_app/core/session/session_manager.dart';
@@ -82,7 +85,56 @@ class MockPaymentRepository implements PaymentRepository {
       return const ApiFailure(
           ApiError(code: 'VALIDATION_ERROR', message: 'bad signature'));
     }
+    mockSubscription = const SubscriptionStatusDto(
+      plan: 'premium_monthly',
+      status: 'active',
+      renewsAt: '2027-01-21',
+      premiumFeatures: ['unlimited_hermes', 'rank_predictor'],
+    );
     return const ApiSuccess({'status': 'active', 'plan_id': 'premium_monthly'});
+  }
+
+  SubscriptionStatusDto mockSubscription = const SubscriptionStatusDto(
+    plan: 'free',
+    status: 'active',
+    premiumFeatures: ['5_hermes_turns'],
+  );
+
+  List<PaymentTransactionDto> mockTransactions = const [
+    PaymentTransactionDto(
+      transactionId: 'txn_101',
+      orderId: 'order_prev_1',
+      paymentId: 'pay_prev_1',
+      amountPaise: 99900,
+      currency: 'INR',
+      status: 'completed',
+      planId: 'premium_monthly',
+      createdAt: '2026-11-21',
+    ),
+  ];
+
+  bool cancelCalled = false;
+
+  @override
+  Future<ApiResult<SubscriptionStatusDto>> getSubscriptionStatus(
+          String parentId) async =>
+      ApiSuccess(mockSubscription);
+
+  @override
+  Future<ApiResult<List<PaymentTransactionDto>>> getTransactions(
+          String parentId) async =>
+      ApiSuccess(mockTransactions);
+
+  @override
+  Future<ApiResult<SubscriptionStatusDto>> cancelSubscription(
+      String parentId) async {
+    cancelCalled = true;
+    mockSubscription = const SubscriptionStatusDto(
+      plan: 'free',
+      status: 'cancelled',
+      cancelAtPeriodEnd: true,
+    );
+    return ApiSuccess(mockSubscription);
   }
 }
 
@@ -102,6 +154,8 @@ class FakeRazorpayGateway implements RazorpayGateway {
     required String name,
     required String description,
     String? keyId,
+    String? prefillEmail,
+    String? prefillContact,
   }) async {
     lastOrderId = orderId;
     return outcome;
@@ -234,6 +288,202 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('Premium unlocked'), findsOneWidget);
+    });
+  });
+
+  group('Task 13.2 PaymentController status, verify & cancel', () {
+    test('cancelSubscription updates server status and revokes premium',
+        () async {
+      final controller = buildController();
+      for (var i = 0; i < 50 && controller.state.plans.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+
+      // Upgrade to premium -> verify refreshes subscriptionStatus from server
+      await controller.upgrade(repo.mockPlans[1]);
+      expect(controller.state.stage, PaymentFlowStage.success);
+      expect(controller.state.isPremiumUnlocked, isTrue);
+      expect(controller.state.subscriptionStatus?.plan, 'premium_monthly');
+
+      // Cancel -> updates server status and revokes premium
+      final cancelled = await controller.cancelSubscription();
+      expect(cancelled, isTrue);
+      expect(repo.cancelCalled, isTrue);
+      expect(controller.state.subscriptionStatus?.status, 'cancelled');
+      expect(controller.state.isPremiumUnlocked, isFalse);
+    });
+
+    test('verify failure keeps stage=failure and grants no entitlement',
+        () async {
+      repo.failVerify = true;
+      final controller = buildController();
+      for (var i = 0; i < 50 && controller.state.plans.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+
+      await controller.upgrade(repo.mockPlans[1]);
+      expect(controller.state.stage, PaymentFlowStage.failure);
+      expect(controller.state.isPremiumUnlocked, isFalse);
+      expect(controller.state.subscriptionStatus?.isPremium, isFalse);
+    });
+  });
+
+  group('Task 13.3 ParentBillingPage current plan, history & cancel confirm',
+      () {
+    testWidgets(
+        'renders current plan card, transaction history, and cancel confirm dialog',
+        (tester) async {
+      repo.mockSubscription = const SubscriptionStatusDto(
+        plan: 'premium_monthly',
+        status: 'active',
+        renewsAt: '2027-01-21',
+        premiumFeatures: ['unlimited_hermes'],
+      );
+      await tester.binding.setSurfaceSize(const Size(1080, 2400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            paymentRepositoryProvider.overrideWithValue(repo),
+            razorpayGatewayProvider.overrideWithValue(gateway),
+            sessionManagerProvider.overrideWithValue(sessionManager),
+          ],
+          child: const MaterialApp(home: ParentBillingPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Current plan card & transaction history
+      expect(find.byKey(const Key('billing_current_plan_card')), findsOneWidget);
+      expect(find.text('Renews on: 2027-01-21'), findsOneWidget);
+      expect(find.byKey(const Key('billing_tx_txn_101')), findsOneWidget);
+
+      // Cancel subscription -> confirm dialog -> calls API & refreshes status
+      await tester.tap(find.byKey(const Key('billing_cancel_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Cancel Subscription?'), findsOneWidget);
+      await tester.tap(find.text('Cancel Subscription'));
+      await tester.pumpAndSettle();
+
+      expect(repo.cancelCalled, isTrue);
+      expect(find.text('CANCELLED'), findsOneWidget);
+    });
+  });
+
+  group('Task 13.4 RazorpayCheckoutSheet', () {
+    testWidgets('success -> verify -> refresh shows verified card',
+        (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            paymentRepositoryProvider.overrideWithValue(repo),
+            razorpayGatewayProvider.overrideWithValue(gateway),
+            sessionManagerProvider.overrideWithValue(sessionManager),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: RazorpayCheckoutSheet(plan: repo.mockPlans[1]),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('checkout_success_card')), findsOneWidget);
+      expect(find.text('PAYMENT VERIFIED'), findsOneWidget);
+      expect(repo.lastVerifyOrderId, 'order_demo_1');
+    });
+
+    testWidgets('provider failure shows failure card with retry and no entitlement',
+        (tester) async {
+      gateway.outcome = const RazorpayFailure('Bank declined', code: 2);
+      final container = ProviderContainer(
+        overrides: [
+          paymentRepositoryProvider.overrideWithValue(repo),
+          razorpayGatewayProvider.overrideWithValue(gateway),
+          sessionManagerProvider.overrideWithValue(sessionManager),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Scaffold(
+              body: RazorpayCheckoutSheet(plan: repo.mockPlans[1]),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('checkout_failure_card')), findsOneWidget);
+      expect(find.textContaining('support@eklavya.ai'), findsOneWidget);
+      expect(find.byKey(const Key('checkout_retry_btn')), findsOneWidget);
+      expect(container.read(paymentControllerProvider).isPremiumUnlocked, isFalse);
+    });
+
+    testWidgets('external-wallet / dismiss shows cancelled card without state corruption',
+        (tester) async {
+      gateway.outcome = const RazorpayCancelled();
+      final container = ProviderContainer(
+        overrides: [
+          paymentRepositoryProvider.overrideWithValue(repo),
+          razorpayGatewayProvider.overrideWithValue(gateway),
+          sessionManagerProvider.overrideWithValue(sessionManager),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Scaffold(
+              body: RazorpayCheckoutSheet(plan: repo.mockPlans[1]),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('checkout_cancelled_card')), findsOneWidget);
+      expect(find.byKey(const Key('checkout_back_btn')), findsOneWidget);
+      expect(container.read(paymentControllerProvider).isPremiumUnlocked, isFalse);
+    });
+  });
+
+  group('Task 13.5 StudentUpgradeSheet (no student payment UI)', () {
+    testWidgets(
+        'renders usage meter, parent deep-link text, and no Razorpay payment CTA',
+        (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: StudentUpgradeSheet(
+              featureName: 'Hermes Mentor Turns',
+              usedCount: 5,
+              limitCount: 5,
+              resetLabel: 'resets daily',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('student_usage_meter_card')), findsOneWidget);
+      expect(find.byKey(const Key('student_usage_progress')), findsOneWidget);
+      expect(find.text('LIMIT REACHED'), findsOneWidget);
+      expect(find.textContaining('5 / 5 used'), findsOneWidget);
+      expect(find.textContaining('/parent/billing'), findsOneWidget);
+      expect(find.byKey(const Key('student_copy_parent_btn')), findsOneWidget);
+
+      // No direct payment UI in student role
+      expect(find.textContaining('Upgrade via Razorpay'), findsNothing);
+      expect(find.textContaining('₹'), findsNothing);
     });
   });
 }

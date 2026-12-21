@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -21,6 +19,7 @@ import '../../../../router/routes.dart';
 import '../../data/dtos/revision_dtos.dart';
 import '../controllers/revision_controller.dart';
 import '../providers/revision_providers.dart';
+import '../widgets/flashcard_runner.dart';
 
 /// Revision Hub — Flashcards, Smart Notebooks, Error Notebook (Phase 15 / J7).
 class RevisionHubPage extends ConsumerStatefulWidget {
@@ -141,29 +140,17 @@ class _FlashcardsTab extends ConsumerWidget {
             message: 'Try another subject or chapter combination.',
           )
         else ...[
-          Text(
-            '${state.deck!.totalCards} cards • ${state.deck!.masteredCount} mastered • ${state.deck!.needsRevisionCount} need revision',
-            style: EklavyaTypography.caption
-                .copyWith(color: EklavyaColors.textSecondary),
+          _DeckSummaryCard(
+            subject: state.deckSubject,
+            chapter: state.deckChapter,
+            deck: state.deck!,
           ),
-          const SizedBox(height: EklavyaSpacing.space2),
-          SizedBox(
-            height: 300,
-            child: PageView.builder(
-              itemCount: state.deck!.cards.length,
-              itemBuilder: (context, i) => Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: EklavyaSpacing.space2),
-                child: FlipFlashcard(
-                  card: state.deck!.cards[i],
-                  mastery: state.masteryByCard[state.deck!.cards[i].cardId],
-                  onMastery: (mastered) => controller.markMastery(
-                    state.deck!.cards[i].cardId,
-                    mastered: mastered,
-                  ),
-                ),
-              ),
-            ),
+          const SizedBox(height: EklavyaSpacing.space3),
+          FlashcardRunner(
+            cards: state.deck!.cards,
+            masteryByCard: state.masteryByCard,
+            onMastery: (cardId, mastered) =>
+                controller.markMastery(cardId, mastered: mastered),
           ),
         ],
       ],
@@ -171,181 +158,89 @@ class _FlashcardsTab extends ConsumerWidget {
   }
 }
 
-/// 3D flip flashcard (task.md 15.4): front prompt, back LaTeX formula +
-/// key takeaways, with Got It / Needs Revision mastery actions.
-class FlipFlashcard extends StatefulWidget {
-  const FlipFlashcard({
-    super.key,
-    required this.card,
-    required this.mastery,
-    required this.onMastery,
+class _DeckSummaryCard extends StatelessWidget {
+  const _DeckSummaryCard({
+    required this.subject,
+    required this.chapter,
+    required this.deck,
   });
 
-  final RfcCardDto card;
-  final String? mastery;
-  final ValueChanged<bool> onMastery;
-
-  @override
-  State<FlipFlashcard> createState() => _FlipFlashcardState();
-}
-
-class _FlipFlashcardState extends State<FlipFlashcard>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final Animation<double> _angle;
-  bool _showBack = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 400),
-    );
-    _angle = Tween<double>(begin: 0, end: math.pi).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
-    );
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _flip() {
-    setState(() => _showBack = !_showBack);
-    if (_showBack) {
-      _controller.forward();
-    } else {
-      _controller.reverse();
-    }
-  }
+  final String subject;
+  final String chapter;
+  final RfcDeckDto deck;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Expanded(
-          child: GestureDetector(
-            onTap: _flip,
-            child: AnimatedBuilder(
-              animation: _angle,
-              builder: (context, child) {
-                final angle = _angle.value;
-                final showBackFace = angle > math.pi / 2;
-                return Transform(
-                  transform: Matrix4.identity()
-                    ..setEntry(3, 2, 0.001)
-                    ..rotateY(angle),
-                  alignment: Alignment.center,
-                  child: showBackFace
-                      ? Transform(
-                          transform: Matrix4.identity()..rotateY(math.pi),
-                          alignment: Alignment.center,
-                          child: _buildFace(back: true),
-                        )
-                      : _buildFace(back: false),
-                );
-              },
-            ),
-          ),
-        ),
-        const SizedBox(height: EklavyaSpacing.space2),
-        Row(
-          children: [
-            Expanded(
-              child: GlassButton(
-                text: '✓ Got It',
-                variant: GlassButtonVariant.primary,
-                onPressed: () => widget.onMastery(true),
-              ),
-            ),
-            const SizedBox(width: EklavyaSpacing.space2),
-            Expanded(
-              child: GlassButton(
-                text: '↻ Needs Revision',
-                variant: GlassButtonVariant.secondary,
-                onPressed: () => widget.onMastery(false),
-              ),
-            ),
-          ],
-        ),
-        if (widget.mastery != null)
-          Padding(
-            padding: const EdgeInsets.only(top: EklavyaSpacing.space1),
-            child: Text(
-              widget.mastery == 'mastered'
-                  ? 'Marked as mastered'
-                  : 'Queued for revision',
-              style: EklavyaTypography.caption.copyWith(
-                color: widget.mastery == 'mastered'
-                    ? EklavyaColors.success
-                    : EklavyaColors.warning,
-              ),
-            ),
-          ),
-      ],
-    );
-  }
+    final total = deck.totalCards > 0 ? deck.totalCards : deck.cards.length;
+    final fraction = total > 0 ? (deck.masteredCount / total).clamp(0.0, 1.0) : 0.0;
 
-  Widget _buildFace({required bool back}) {
-    final card = widget.card;
     return GlassCard(
-      padding: const EdgeInsets.all(EklavyaSpacing.space4),
-      borderColor: back ? EklavyaColors.success.withAlpha(0x66) : EklavyaColors.glassBorder,
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+      key: const Key('flashcard_deck_card'),
+      padding: const EdgeInsets.all(EklavyaSpacing.space3),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 48,
+            height: 48,
+            child: Stack(
+              alignment: Alignment.center,
               children: [
-                Expanded(
-                  child: Text(
-                    card.chapterName.isEmpty ? card.subjectId : card.chapterName,
-                    style: EklavyaTypography.caption.copyWith(
-                      color: EklavyaColors.primaryVariant,
-                      fontWeight: FontWeight.bold,
-                    ),
+                CircularProgressIndicator(
+                  key: const Key('flashcard_mastery_ring'),
+                  value: fraction,
+                  strokeWidth: 5,
+                  backgroundColor: EklavyaColors.glassSurface,
+                  valueColor: const AlwaysStoppedAnimation<Color>(
+                    EklavyaColors.success,
                   ),
                 ),
-                StatusPill(
-                  label: back ? 'BACK' : 'TAP TO FLIP',
-                  type: back ? StatusPillType.success : StatusPillType.neutral,
-                ),
-              ],
-            ),
-            const SizedBox(height: EklavyaSpacing.space2),
-            Text(
-              card.title,
-              style: EklavyaTypography.h2.copyWith(
-                color: EklavyaColors.textPrimary,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: EklavyaSpacing.space3),
-            if (back) ...[
-              LatexRenderer(
-                content: card.backFormulaHtml,
-                style: EklavyaTypography.body
-                    .copyWith(color: EklavyaColors.textPrimary),
-              ),
-              if (card.keyTakeaways.isNotEmpty) ...[
-                const SizedBox(height: EklavyaSpacing.space2),
                 Text(
-                  'Key takeaways: ${card.keyTakeaways}',
-                  style: EklavyaTypography.bodySmall
-                      .copyWith(color: EklavyaColors.textSecondary),
+                  '${(fraction * 100).round()}%',
+                  style: EklavyaTypography.caption.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: EklavyaColors.textPrimary,
+                  ),
                 ),
               ],
-            ] else
-              LatexRenderer(
-                content: card.frontText,
-                style: EklavyaTypography.body
-                    .copyWith(color: EklavyaColors.textPrimary),
-              ),
-          ],
-        ),
+            ),
+          ),
+          const SizedBox(width: EklavyaSpacing.space3),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${subject.toUpperCase()} • ${chapter.replaceAll('_', ' ')}',
+                  style: EklavyaTypography.bodySmall.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: EklavyaColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: EklavyaSpacing.space1),
+                Wrap(
+                  spacing: EklavyaSpacing.space1,
+                  runSpacing: EklavyaSpacing.space1,
+                  children: [
+                    StatusPill(
+                      label: '$total cards',
+                      type: StatusPillType.info,
+                    ),
+                    StatusPill(
+                      key: const Key('deck_mastered_chip'),
+                      label: '${deck.masteredCount} mastered',
+                      type: StatusPillType.success,
+                    ),
+                    StatusPill(
+                      key: const Key('deck_revision_chip'),
+                      label: '${deck.needsRevisionCount} still learning',
+                      type: StatusPillType.warning,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -460,6 +355,29 @@ class _NotebooksTab extends ConsumerWidget {
           icon: Icons.add_rounded,
           onPressed: () => _showCreateDialog(context),
         ),
+        const SizedBox(height: EklavyaSpacing.space2),
+        GlassCard(
+          key: const Key('notebooks_gap048_info'),
+          padding: const EdgeInsets.all(EklavyaSpacing.space3),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.info_outline_rounded,
+                size: 18,
+                color: EklavyaColors.primaryVariant,
+              ),
+              const SizedBox(width: EklavyaSpacing.space2),
+              Expanded(
+                child: Text(
+                  'Freeform rich notes are internal-only. Bookmark PYQs into notebooks to review them here.',
+                  style: EklavyaTypography.caption.copyWith(
+                    color: EklavyaColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
         const SizedBox(height: EklavyaSpacing.space3),
         if (state.isLoadingNotebooks)
           const Padding(
@@ -532,17 +450,57 @@ class _NotebooksTab extends ConsumerWidget {
 
 // ─── Tab 3: Error Notebook ──────────────────────────────────────────────────
 
-class _ErrorsTab extends ConsumerWidget {
+class _ErrorsTab extends ConsumerStatefulWidget {
   const _ErrorsTab({required this.state, required this.controller});
 
   final RevisionState state;
   final RevisionController controller;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_ErrorsTab> createState() => _ErrorsTabState();
+}
+
+class _ErrorsTabState extends ConsumerState<_ErrorsTab> {
+  String _sourceFilter = 'all';
+
+  bool _matchesSource(ErrorNotebookItemDto e) {
+    final name = e.testName.toLowerCase();
+    return switch (_sourceFilter) {
+      'practice' => name.contains('practice') || name.contains('cpyqb'),
+      'diagnostic' => name.contains('diagnostic'),
+      'custom' => name.contains('custom'),
+      _ => true,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    final controller = widget.controller;
+    final visibleErrors = state.errors.where(_matchesSource).toList();
+
     return ListView(
       padding: const EdgeInsets.all(EklavyaSpacing.space4),
       children: [
+        Wrap(
+          spacing: EklavyaSpacing.space2,
+          runSpacing: EklavyaSpacing.space2,
+          children: [
+            for (final src in const [
+              (value: 'all', label: 'All Sources'),
+              (value: 'practice', label: 'Practice'),
+              (value: 'diagnostic', label: 'Diagnostic'),
+              (value: 'custom', label: 'Custom'),
+            ])
+              GlassChip(
+                key: Key('err_source_${src.value}'),
+                label: src.label,
+                isSelected: _sourceFilter == src.value,
+                onSelected: (_) => setState(() => _sourceFilter = src.value),
+              ),
+          ],
+        ),
+        const SizedBox(height: EklavyaSpacing.space2),
         Wrap(
           spacing: EklavyaSpacing.space2,
           runSpacing: EklavyaSpacing.space2,
@@ -588,14 +546,13 @@ class _ErrorsTab extends ConsumerWidget {
             message: state.errorsError!,
             onRetry: controller.loadErrors,
           )
-        else if (state.errors.isEmpty)
+        else if (visibleErrors.isEmpty)
           const EmptyState(
             title: 'No unresolved errors',
-            message:
-                'Mistakes from PYQ practice and custom tests appear here automatically.',
+            message: 'Wrong answers collect here automatically.',
           )
         else
-          for (final e in state.errors)
+          for (final e in visibleErrors)
             _ErrorCard(
               error: e,
               resolving: state.resolvingErrorId == e.errorId,
@@ -661,13 +618,21 @@ class _ErrorCardState extends State<_ErrorCard> {
                 const SizedBox(width: EklavyaSpacing.space2),
                 Expanded(
                   child: Text(
-                    '${e.subject} • ${e.chapter} • from ${e.testName}',
+                    '${e.subject} • ${e.chapter}${e.topic.isNotEmpty ? ' • ${e.topic}' : ''} • from ${e.testName}',
                     style: EklavyaTypography.caption
                         .copyWith(color: EklavyaColors.textSecondary),
                   ),
                 ),
               ],
             ),
+            if (e.createdAt.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(
+                'Last wrong: ${e.createdAt}',
+                style: EklavyaTypography.caption
+                    .copyWith(color: EklavyaColors.textMuted),
+              ),
+            ],
             const SizedBox(height: EklavyaSpacing.space2),
             LatexRenderer(
               content: e.questionText,
@@ -686,6 +651,7 @@ class _ErrorCardState extends State<_ErrorCard> {
               children: [
                 Expanded(
                   child: GlassButton(
+                    key: Key('err_reattempt_${e.errorId}'),
                     text: _reAttemptOpen ? 'Hide Re-attempt' : 'Re-attempt',
                     variant: GlassButtonVariant.secondary,
                     onPressed: () =>
@@ -695,6 +661,7 @@ class _ErrorCardState extends State<_ErrorCard> {
                 const SizedBox(width: EklavyaSpacing.space2),
                 Expanded(
                   child: GlassButton(
+                    key: Key('err_resolve_${e.errorId}'),
                     text: '+10 pts — Mark Mastered',
                     variant: GlassButtonVariant.primary,
                     isLoading: widget.resolving,

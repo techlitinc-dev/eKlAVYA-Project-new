@@ -41,23 +41,37 @@ class WelcomePage extends StatelessWidget {
                   child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Soft-3D Logo Tile
-                  Container(
-                    width: 72,
-                    height: 72,
-                    decoration: BoxDecoration(
-                      borderRadius: EklavyaShapes.borderRadiusL,
-                      gradient: EklavyaColors.ctaGradient,
-                      border: Border.all(
-                        color: EklavyaColors.glassHighlight,
-                        width: 1.5,
-                      ),
-                      boxShadow: EklavyaElevation.glowPurpleShadow,
+                  // Soft-3D Logo Tile with scale+fade reveal (Task 14.3)
+                  TweenAnimationBuilder<double>(
+                    tween: Tween<double>(
+                      begin: reducedMotion ? 1.0 : 0.85,
+                      end: 1.0,
                     ),
-                    child: const Icon(
-                      Icons.school_rounded,
-                      size: 36,
-                      color: EklavyaColors.pearl,
+                    duration: reducedMotion
+                        ? EklavyaMotion.instant
+                        : EklavyaMotion.base,
+                    curve: EklavyaMotion.standard,
+                    builder: (context, scale, child) => Opacity(
+                      opacity: scale.clamp(0.0, 1.0),
+                      child: Transform.scale(scale: scale, child: child),
+                    ),
+                    child: Container(
+                      width: 72,
+                      height: 72,
+                      decoration: BoxDecoration(
+                        borderRadius: EklavyaShapes.borderRadiusL,
+                        gradient: EklavyaColors.ctaGradient,
+                        border: Border.all(
+                          color: EklavyaColors.glassHighlight,
+                          width: 1.5,
+                        ),
+                        boxShadow: EklavyaElevation.glowPurpleShadow,
+                      ),
+                      child: const Icon(
+                        Icons.school_rounded,
+                        size: 36,
+                        color: EklavyaColors.pearl,
+                      ),
                     ),
                   ),
                   const SizedBox(height: EklavyaSpacing.s5),

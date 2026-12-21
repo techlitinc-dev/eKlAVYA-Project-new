@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/config/app_config.dart';
+import '../../../../core/motion/haptics.dart';
 import '../../../../core/design_system/components/glass_button.dart';
 import '../../../../core/design_system/components/glass_card.dart';
 import '../../../../core/design_system/components/glass_dialog.dart';
@@ -442,6 +443,26 @@ class ParentSettingsPage extends ConsumerWidget {
                         const _StudentDeviceSwitchingCard(),
                         const SizedBox(height: DesignTokens.spacing20),
                       ],
+
+                      // Haptics / Vibration Toggle (Task 14.2)
+                      GlassCard(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: DesignTokens.spacing12,
+                          vertical: DesignTokens.spacing4,
+                        ),
+                        child: SwitchListTile(
+                          key: const Key('settings_vibration_switch'),
+                          title: const Text('Vibration'),
+                          subtitle: const Text(
+                            'Haptic feedback on palette, chip, and submit taps',
+                          ),
+                          value: ref.watch(vibrationEnabledProvider),
+                          onChanged: (v) => ref
+                              .read(vibrationEnabledProvider.notifier)
+                              .setEnabled(v),
+                        ),
+                      ),
+                      const SizedBox(height: DesignTokens.spacing20),
 
                       // Sign Out Button
                       GlassButton(

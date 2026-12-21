@@ -6,6 +6,7 @@ import 'package:eklavya_app/core/network/api_result.dart';
 import 'package:eklavya_app/features/revision/data/dtos/revision_dtos.dart';
 import 'package:eklavya_app/features/revision/domain/repositories/revision_repository.dart';
 import 'package:eklavya_app/features/revision/presentation/controllers/revision_controller.dart';
+import 'package:eklavya_app/features/revision/presentation/pages/notebook_questions_page.dart';
 import 'package:eklavya_app/features/revision/presentation/pages/revision_hub_page.dart';
 import 'package:eklavya_app/features/revision/presentation/providers/revision_providers.dart';
 
@@ -280,6 +281,197 @@ void main() {
       expect(find.text('Physics Formulas'), findsOneWidget);
       expect(find.textContaining('3 saved questions'), findsOneWidget);
       expect(find.text('New Notebook'), findsOneWidget);
+    });
+  });
+
+  group('Task 12.2 FlashcardRunner & spaced-repetition ordering', () {
+    test('loadDeck sorts unseen/needs_revision before mastered cards', () async {
+      repo.mockDeck = const RfcDeckDto(
+        totalCards: 3,
+        masteredCount: 1,
+        needsRevisionCount: 1,
+        cards: [
+          RfcCardDto(
+            cardId: 'c_mastered',
+            subjectId: 'physics',
+            chapterId: 'rot',
+            chapterName: 'Rotational Motion',
+            topicName: 'MI',
+            title: 'Mastered Card',
+            frontText: 'Front M',
+            backFormulaHtml: 'Back M',
+            keyTakeaways: '',
+            userMasteryLevel: 'mastered',
+          ),
+          RfcCardDto(
+            cardId: 'c_rev',
+            subjectId: 'physics',
+            chapterId: 'rot',
+            chapterName: 'Rotational Motion',
+            topicName: 'Torque',
+            title: 'Revision Card',
+            frontText: 'Front R',
+            backFormulaHtml: 'Back R',
+            keyTakeaways: '',
+            userMasteryLevel: 'needs_revision',
+          ),
+          RfcCardDto(
+            cardId: 'c_unseen',
+            subjectId: 'physics',
+            chapterId: 'rot',
+            chapterName: 'Rotational Motion',
+            topicName: 'Angular',
+            title: 'Unseen Card',
+            frontText: 'Front U',
+            backFormulaHtml: 'Back U',
+            keyTakeaways: '',
+            userMasteryLevel: 'unseen',
+          ),
+        ],
+      );
+
+      final controller = RevisionController(repository: repo);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(
+        controller.state.deck!.cards.map((c) => c.cardId).toList(),
+        ['c_rev', 'c_unseen', 'c_mastered'],
+      );
+    });
+
+    testWidgets(
+        'flip animation reaches 180° and Know it / Still learning buttons call mastery API',
+        (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            revisionRepositoryProvider.overrideWithValue(repo),
+          ],
+          child: const MaterialApp(home: RevisionHubPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Deck card with mastery ring and mastery chips
+      expect(find.byKey(const Key('flashcard_deck_card')), findsOneWidget);
+      expect(find.byKey(const Key('flashcard_mastery_ring')), findsOneWidget);
+      expect(find.byKey(const Key('deck_mastered_chip')), findsOneWidget);
+      expect(find.byKey(const Key('deck_revision_chip')), findsOneWidget);
+
+      // Front face visible initially
+      expect(find.byKey(const Key('card_front_c1')), findsOneWidget);
+      expect(find.byKey(const Key('card_back_c1')), findsNothing);
+
+      // Tap card -> flip animation completes 180° and reveals back face
+      await tester.tap(find.byKey(const Key('flip_gesture_c1')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('card_back_c1')), findsOneWidget);
+      expect(find.textContaining('Key takeaways:'), findsOneWidget);
+
+      // Tap "Know it" -> calls markCardMastery with cardId and 'mastered'
+      await tester.drag(find.byType(ListView).first, const Offset(0, -250));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('know_it_btn_c1')));
+      await tester.pumpAndSettle();
+
+      expect(repo.lastMasteryCardId, 'c1');
+      expect(repo.lastMasteryLevel, 'mastered');
+    });
+  });
+
+  group('Task 12.3 Smart Notebooks detail & GAP-048 info', () {
+    testWidgets(
+        'Notebooks tab displays GAP-048 internal-only notes notice',
+        (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            revisionRepositoryProvider.overrideWithValue(repo),
+          ],
+          child: const MaterialApp(home: RevisionHubPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Notebooks'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('notebooks_gap048_info')), findsOneWidget);
+      expect(
+        find.textContaining('Freeform rich notes are internal-only'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+        'NotebookQuestionsPage renders question, note, Practice this, and Remove updates list',
+        (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            revisionRepositoryProvider.overrideWithValue(repo),
+          ],
+          child: const MaterialApp(
+            home: NotebookQuestionsPage(
+              notebookId: 'nb_1',
+              title: 'Physics Formulas',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Note: revise before mocks'), findsOneWidget);
+      expect(find.byKey(const Key('nb_practice_q1')), findsOneWidget);
+      expect(find.byKey(const Key('nb_remove_q1')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('nb_remove_q1')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No saved questions'), findsOneWidget);
+    });
+  });
+
+  group('Task 12.4 Error Notebook source chips, re-attempt, resolve & empty state',
+      () {
+    testWidgets(
+        'source chips filter errors, Re-attempt opens check, and Resolve removes entry',
+        (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            revisionRepositoryProvider.overrideWithValue(repo),
+          ],
+          child: const MaterialApp(home: RevisionHubPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Errors'));
+      await tester.pumpAndSettle();
+
+      // Source chips filter: Diagnostic hides CPYQB Practice Mode entry
+      await tester.tap(find.byKey(const Key('err_source_diagnostic')));
+      await tester.pumpAndSettle();
+      expect(find.text('Wrong answers collect here automatically.'), findsOneWidget);
+
+      // Switch back to Practice -> entry returns
+      await tester.tap(find.byKey(const Key('err_source_practice')));
+      await tester.pumpAndSettle();
+      expect(find.text('CONCEPTUAL'), findsOneWidget);
+
+      // Re-attempt opens inline prompt
+      await tester.tap(find.byKey(const Key('err_reattempt_err_1')));
+      await tester.pumpAndSettle();
+      expect(find.text('Hide Re-attempt'), findsOneWidget);
+
+      // Resolve calls API and removes entry -> empty state appears
+      await tester.tap(find.byKey(const Key('err_resolve_err_1')));
+      await tester.pumpAndSettle();
+
+      expect(repo.resolvedErrorId, 'err_1');
+      expect(find.text('Wrong answers collect here automatically.'), findsOneWidget);
     });
   });
 }

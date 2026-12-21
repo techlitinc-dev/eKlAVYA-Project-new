@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../../motion/fade_rise_entrance.dart';
 import '../tokens/colors.dart';
 import '../tokens/shapes.dart';
 import '../tokens/spacing.dart';
@@ -26,48 +27,50 @@ class EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(EklavyaSpacing.s6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: <Widget>[
-            GlassCard(
-              variant: GlassCardVariant.soft3d,
-              borderRadius: EklavyaShapes.borderRadiusM,
-              padding: const EdgeInsets.all(EklavyaSpacing.s4),
-              child: Icon(
-                icon,
-                size: 32,
-                color: EklavyaColors.primaryStrong,
+    return FadeRiseEntrance(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(EklavyaSpacing.s6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              GlassCard(
+                variant: GlassCardVariant.soft3d,
+                borderRadius: EklavyaShapes.borderRadiusM,
+                padding: const EdgeInsets.all(EklavyaSpacing.s4),
+                child: Icon(
+                  icon,
+                  size: 32,
+                  color: EklavyaColors.primaryStrong,
+                ),
               ),
-            ),
-            const SizedBox(height: EklavyaSpacing.s4),
-            Text(
-              title,
-              style: EklavyaTypography.h2.copyWith(
-                color: EklavyaColors.textPrimary,
+              const SizedBox(height: EklavyaSpacing.s4),
+              Text(
+                title,
+                style: EklavyaTypography.h2.copyWith(
+                  color: EklavyaColors.textPrimary,
+                ),
+                textAlign: TextAlign.center,
               ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: EklavyaSpacing.s2),
-            Text(
-              message,
-              style: EklavyaTypography.body.copyWith(
-                color: EklavyaColors.textSecondary,
+              const SizedBox(height: EklavyaSpacing.s2),
+              Text(
+                message,
+                style: EklavyaTypography.body.copyWith(
+                  color: EklavyaColors.textSecondary,
+                ),
+                textAlign: TextAlign.center,
               ),
-              textAlign: TextAlign.center,
-            ),
-            if (actionLabel != null && onAction != null) ...<Widget>[
-              const SizedBox(height: EklavyaSpacing.s6),
-              GlassButton(
-                label: actionLabel!,
-                onPressed: onAction,
-                kind: GlassButtonKind.primary,
-              ),
+              if (actionLabel != null && onAction != null) ...<Widget>[
+                const SizedBox(height: EklavyaSpacing.s6),
+                GlassButton(
+                  label: actionLabel!,
+                  onPressed: onAction,
+                  kind: GlassButtonKind.primary,
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

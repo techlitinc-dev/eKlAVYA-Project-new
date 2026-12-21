@@ -1,8 +1,10 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/design_system/components/empty_state.dart';
 import '../../../../core/design_system/components/error_state.dart';
+import '../../../../core/design_system/components/glass_button.dart';
 import '../../../../core/design_system/components/glass_card.dart';
 import '../../../../core/design_system/components/latex_renderer.dart';
 import '../../../../core/design_system/components/skeleton_loader.dart';
@@ -10,9 +12,10 @@ import '../../../../core/design_system/glass_background.dart';
 import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
+import '../../../../router/routes.dart';
 import '../providers/revision_providers.dart';
 
-/// Bookmarked questions inside one smart notebook (task.md 15.5).
+/// Bookmarked questions inside one smart notebook (`Task 12.3`).
 class NotebookQuestionsPage extends ConsumerStatefulWidget {
   const NotebookQuestionsPage({
     super.key,
@@ -43,6 +46,7 @@ class _NotebookQuestionsPageState
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(revisionControllerProvider);
+    final controller = ref.read(revisionControllerProvider.notifier);
 
     return Scaffold(
       appBar: AppBar(
@@ -61,9 +65,7 @@ class _NotebookQuestionsPageState
                   ? ErrorState(
                       title: 'Could not load questions',
                       message: state.notebookQuestionsError!,
-                      onRetry: () => ref
-                          .read(revisionControllerProvider.notifier)
-                          .openNotebook(widget.notebookId),
+                      onRetry: () => controller.openNotebook(widget.notebookId),
                     )
                   : state.notebookQuestions.isEmpty
                       ? const EmptyState(
@@ -110,6 +112,34 @@ class _NotebookQuestionsPageState
                                                 color: EklavyaColors.warning),
                                       ),
                                     ],
+                                    const SizedBox(height: EklavyaSpacing.space2),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: GlassButton(
+                                            key: Key(
+                                                'nb_practice_${q.questionId}'),
+                                            text: 'Practice this',
+                                            variant:
+                                                GlassButtonVariant.secondary,
+                                            onPressed: () => context
+                                                .push(AppRoutes.childPyq),
+                                          ),
+                                        ),
+                                        const SizedBox(
+                                            width: EklavyaSpacing.space2),
+                                        GlassButton(
+                                          key: Key('nb_remove_${q.questionId}'),
+                                          text: 'Remove',
+                                          variant: GlassButtonVariant.ghost,
+                                          onPressed: () => controller
+                                              .removeQuestionFromNotebook(
+                                            notebookId: widget.notebookId,
+                                            questionId: q.questionId,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ],
                                 ),
                               ),

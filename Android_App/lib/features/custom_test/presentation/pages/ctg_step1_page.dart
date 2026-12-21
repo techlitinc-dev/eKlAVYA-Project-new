@@ -1,6 +1,6 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/design_system/components/error_state.dart';
 import '../../../../core/design_system/components/glass_button.dart';
@@ -8,14 +8,15 @@ import '../../../../core/design_system/components/glass_card.dart';
 import '../../../../core/design_system/components/glass_chip.dart';
 import '../../../../core/design_system/components/skeleton_loader.dart';
 import '../../../../core/design_system/glass_background.dart';
-import '../../../../core/design_system/tokens/design_tokens.dart';
+import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
+import '../../../../core/design_system/tokens/typography.dart';
 import '../../../../router/routes.dart';
 import '../../data/dtos/ctg_dtos.dart';
 import '../providers/custom_test_providers.dart';
 
-/// Step 1 of the Custom Test Generator: target exam + subject selection
-/// (task.md 13.4). Options come from GET `/api/custom-test/build/step1`.
+/// Step 1 of the Custom Test Generator: target exam + multi-select subject
+/// cards from `GET /api/custom-test/build/step1` (`Task 11.2`).
 class CtgStep1Page extends ConsumerStatefulWidget {
   const CtgStep1Page({super.key});
 
@@ -28,7 +29,6 @@ class _CtgStep1PageState extends ConsumerState<CtgStep1Page> {
   Widget build(BuildContext context) {
     final state = ref.watch(ctgControllerProvider);
     final controller = ref.read(ctgControllerProvider.notifier);
-    final textTheme = Theme.of(context).textTheme;
 
     CtgExamOptionDto? selectedExam;
     for (final e in state.exams) {
@@ -68,27 +68,28 @@ class _CtgStep1PageState extends ConsumerState<CtgStep1Page> {
                       children: [
                         Text(
                           'Select Target Examination',
-                          style: textTheme.titleLarge?.copyWith(
+                          style: EklavyaTypography.h2.copyWith(
                             fontWeight: FontWeight.bold,
-                            color: DesignTokens.textPrimaryDark,
+                            color: EklavyaColors.textPrimary,
                           ),
                         ),
-                        const SizedBox(height: DesignTokens.spacing8),
+                        const SizedBox(height: EklavyaSpacing.space2),
                         Text(
                           'Choose the exam pattern and subjects. The NTA engine will synthesize a full-length mock with authentic +4 / −1 marking.',
-                          style: textTheme.bodySmall?.copyWith(
-                            color: DesignTokens.textSecondaryDark,
+                          style: EklavyaTypography.bodySmall.copyWith(
+                            color: EklavyaColors.textSecondary,
                           ),
                         ),
-                        const SizedBox(height: DesignTokens.spacing16),
+                        const SizedBox(height: EklavyaSpacing.space4),
 
-                        // Exam cards
+                        // Exam selector
                         Wrap(
-                          spacing: DesignTokens.spacing8,
-                          runSpacing: DesignTokens.spacing8,
+                          spacing: EklavyaSpacing.space2,
+                          runSpacing: EklavyaSpacing.space2,
                           children: [
                             for (final exam in state.exams)
                               GlassChip(
+                                key: Key('ctg_exam_${exam.id}'),
                                 label: exam.name,
                                 isSelected: state.selectedExamId == exam.id,
                                 onSelected: (_) =>
@@ -96,47 +97,65 @@ class _CtgStep1PageState extends ConsumerState<CtgStep1Page> {
                               ),
                           ],
                         ),
-                        const SizedBox(height: DesignTokens.spacing16),
+                        const SizedBox(height: EklavyaSpacing.space4),
 
-                        // Subject multi-select with available counts
-                        GlassCard(
-                          padding: const EdgeInsets.all(DesignTokens.spacing16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Include Subjects (+4 / −1 NTA Marking)',
-                                style: textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                  color: DesignTokens.textPrimaryDark,
-                                ),
-                              ),
-                              const SizedBox(height: DesignTokens.spacing12),
-                              Wrap(
-                                spacing: DesignTokens.spacing8,
-                                runSpacing: DesignTokens.spacing8,
-                                children: [
-                                  for (final s in (selectedExam?.subjects ??
-                                      const []))
-                                    GlassChip(
-                                      label:
-                                          '${s.name} (${s.availableQuestions})',
-                                      isSelected: state.selectedSubjectIds
-                                          .contains(s.id),
-                                      onSelected: (_) =>
-                                          controller.toggleSubject(s.id),
-                                    ),
-                                ],
-                              ),
-                            ],
+                        Text(
+                          'Include Subjects (+4 / −1 NTA Marking)',
+                          style: EklavyaTypography.body.copyWith(
+                            fontWeight: FontWeight.bold,
+                            color: EklavyaColors.textPrimary,
                           ),
                         ),
-                        const SizedBox(height: DesignTokens.spacing24),
+                        const SizedBox(height: EklavyaSpacing.space2),
+
+                        // Subject cards with availableQuestions counts (multi-select)
+                        for (final s
+                            in (selectedExam?.subjects ?? const <CtgSubjectOptionDto>[]))
+                          Padding(
+                            padding: const EdgeInsets.only(
+                                bottom: EklavyaSpacing.space2),
+                            child: GestureDetector(
+                              key: Key('ctg_subject_${s.id}'),
+                              onTap: () => controller.toggleSubject(s.id),
+                              child: GlassCard(
+                                padding: const EdgeInsets.all(
+                                    EklavyaSpacing.space3),
+                                borderColor: state.selectedSubjectIds
+                                        .contains(s.id)
+                                    ? EklavyaColors.primaryStrong
+                                    : null,
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      state.selectedSubjectIds.contains(s.id)
+                                          ? Icons.check_box_rounded
+                                          : Icons.check_box_outline_blank_rounded,
+                                      color: state.selectedSubjectIds
+                                              .contains(s.id)
+                                          ? EklavyaColors.primaryStrong
+                                          : EklavyaColors.textMuted,
+                                    ),
+                                    const SizedBox(width: EklavyaSpacing.space3),
+                                    Expanded(
+                                      child: Text(
+                                        '${s.name} (${s.availableQuestions})',
+                                        style: EklavyaTypography.body.copyWith(
+                                          fontWeight: FontWeight.w600,
+                                          color: EklavyaColors.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: EklavyaSpacing.space4),
 
                         if (state.chaptersError != null)
                           Padding(
                             padding: const EdgeInsets.only(
-                                bottom: DesignTokens.spacing12),
+                                bottom: EklavyaSpacing.space3),
                             child: ErrorState(
                               title: 'Cannot continue',
                               message: state.chaptersError!,
@@ -145,6 +164,7 @@ class _CtgStep1PageState extends ConsumerState<CtgStep1Page> {
                           ),
 
                         GlassButton(
+                          key: const Key('ctg_next_step2_btn'),
                           text: state.isLoadingChapters
                               ? 'Loading chapters…'
                               : 'Next — Choose Chapters',

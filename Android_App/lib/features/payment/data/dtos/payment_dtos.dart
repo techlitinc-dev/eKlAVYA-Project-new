@@ -1,8 +1,11 @@
-/// DTOs for the Phase 17 payment feature (FR-J10-3/4).
+/// DTOs for the Phase 13 payment & subscription feature (`Task 13.2`).
 ///
-/// Contracts verified live in Phase 06:
-/// - `GET /api/payment/plans`         → raw list of [PaymentPlanDto]
-/// - `POST /api/payment/create-order` → [PaymentOrderDto]
+/// Contracts verified against `Backend/models/payment_models.py` & `payment_router.py`:
+/// - `GET /api/payment/plans`                  → list of [PaymentPlanDto]
+/// - `POST /api/payment/create-order`          → [PaymentOrderDto]
+/// - `POST /api/payment/verify`                → [VerifyRequestDto]
+/// - `GET /api/payment/subscription/{id}`      → [SubscriptionStatusDto]
+/// - `GET /api/payment/transactions/{id}`      → list of [PaymentTransactionDto]
 library;
 
 int _toInt(dynamic v) {
@@ -63,6 +66,7 @@ class PaymentOrderDto {
     required this.currency,
     required this.receipt,
     required this.status,
+    this.providerOrderId,
   });
 
   final String orderId;
@@ -70,6 +74,10 @@ class PaymentOrderDto {
   final String currency;
   final String receipt;
   final String status;
+  final String? providerOrderId;
+
+  int get amountInr => amount ~/ 100;
+  String get effectiveProviderOrderId => providerOrderId ?? orderId;
 
   factory PaymentOrderDto.fromJson(Map<String, dynamic> json) =>
       PaymentOrderDto(
@@ -78,5 +86,102 @@ class PaymentOrderDto {
         currency: json['currency']?.toString() ?? 'INR',
         receipt: json['receipt']?.toString() ?? '',
         status: json['status']?.toString() ?? '',
+        providerOrderId: json['provider_order_id']?.toString(),
+      );
+}
+
+/// Request body for POST `/api/payment/verify`.
+class VerifyRequestDto {
+  const VerifyRequestDto({
+    required this.orderId,
+    required this.paymentId,
+    required this.signature,
+  });
+
+  final String orderId;
+  final String paymentId;
+  final String signature;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'order_id': orderId,
+        'payment_id': paymentId,
+        'signature': signature,
+      };
+}
+
+/// Server-authoritative subscription status (`GET /api/payment/subscription/{id}`).
+class SubscriptionStatusDto {
+  const SubscriptionStatusDto({
+    required this.plan,
+    required this.status,
+    this.renewsAt,
+    this.premiumFeatures = const <String>[],
+    this.cancelAtPeriodEnd = false,
+  });
+
+  final String plan;
+  final String status;
+  final String? renewsAt;
+  final List<String> premiumFeatures;
+  final bool cancelAtPeriodEnd;
+
+  bool get isActive => status.toLowerCase() == 'active';
+  bool get isPremium => isActive && plan.toLowerCase() != 'free';
+
+  factory SubscriptionStatusDto.fromJson(Map<String, dynamic> json) {
+    final rawFeatures = json['premium_features'] ?? json['features'];
+    return SubscriptionStatusDto(
+      plan: json['plan']?.toString() ??
+          json['plan_id']?.toString() ??
+          'free',
+      status: json['status']?.toString() ?? 'active',
+      renewsAt: json['renews_at']?.toString() ??
+          json['end_date']?.toString() ??
+          json['renewsAt']?.toString(),
+      premiumFeatures: rawFeatures is List
+          ? rawFeatures.map((e) => e.toString()).toList()
+          : const <String>[],
+      cancelAtPeriodEnd: json['cancel_at_period_end'] == true ||
+          json['cancelAtPeriodEnd'] == true,
+    );
+  }
+}
+
+/// One transaction entry from `GET /api/payment/transactions/{parent_id}`.
+class PaymentTransactionDto {
+  const PaymentTransactionDto({
+    required this.transactionId,
+    required this.orderId,
+    this.paymentId,
+    required this.amountPaise,
+    required this.currency,
+    required this.status,
+    required this.planId,
+    required this.createdAt,
+  });
+
+  final String transactionId;
+  final String orderId;
+  final String? paymentId;
+  final int amountPaise;
+  final String currency;
+  final String status;
+  final String planId;
+  final String createdAt;
+
+  int get amountInr => amountPaise ~/ 100;
+
+  factory PaymentTransactionDto.fromJson(Map<String, dynamic> json) =>
+      PaymentTransactionDto(
+        transactionId: json['transaction_id']?.toString() ??
+            json['id']?.toString() ??
+            '',
+        orderId: json['order_id']?.toString() ?? '',
+        paymentId: json['payment_id']?.toString(),
+        amountPaise: _toInt(json['amount']),
+        currency: json['currency']?.toString() ?? 'INR',
+        status: json['status']?.toString() ?? 'pending',
+        planId: json['plan_id']?.toString() ?? '',
+        createdAt: json['created_at']?.toString() ?? '',
       );
 }

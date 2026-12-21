@@ -12,8 +12,18 @@ import 'package:eklavya_app/features/custom_test/data/datasources/cbt_local_stor
 import 'package:eklavya_app/features/custom_test/data/dtos/ctg_dtos.dart';
 import 'package:eklavya_app/features/custom_test/domain/repositories/custom_test_repository.dart';
 import 'package:eklavya_app/features/custom_test/presentation/controllers/ctg_controller.dart';
+import 'package:eklavya_app/features/analytics/presentation/pages/child_results_page.dart';
+import 'package:eklavya_app/features/custom_test/data/repositories/custom_cbt_submission_gateway.dart';
 import 'package:eklavya_app/features/custom_test/presentation/pages/ctg_step1_page.dart';
+import 'package:eklavya_app/features/custom_test/presentation/pages/ctg_step2_page.dart';
+import 'package:eklavya_app/features/custom_test/presentation/pages/custom_test_runner_page.dart';
+import 'package:eklavya_app/features/custom_test/presentation/pages/homework_join_page.dart';
 import 'package:eklavya_app/features/custom_test/presentation/providers/custom_test_providers.dart';
+import 'package:eklavya_app/features/parent/presentation/pages/homework_builder_page.dart';
+import 'package:eklavya_app/features/test_engine/data/datasources/cbt_local_store.dart'
+    as engine_store;
+import 'package:eklavya_app/features/test_engine/presentation/providers/test_engine_providers.dart';
+import 'package:go_router/go_router.dart';
 
 class MockCustomTestRepository implements CustomTestRepository {
   CtgStep1ResponseDto mockStep1 = const CtgStep1ResponseDto(exams: [
@@ -426,6 +436,285 @@ void main() {
       expect(find.text('Physics (19)'), findsOneWidget);
       expect(find.text('Chemistry (16)'), findsOneWidget);
       expect(find.text('Next — Choose Chapters'), findsOneWidget);
+    });
+  });
+
+  group('Task 11.2 CTG wizard validation & CtgStep2Page', () {
+    test('allocation steppers clamp at chapter totals and validation blocks generate',
+        () async {
+      final controller = buildController();
+      for (var i = 0; i < 50 && controller.state.exams.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      controller.toggleSubject('physics');
+      await controller.goToStep2();
+
+      // Clamps at chapter totalQuestions (8) and 0
+      controller.setAllocation('rotational_motion', 99);
+      expect(controller.state.allocations['rotational_motion'], 8);
+      controller.setAllocation('rotational_motion', -3);
+      expect(controller.state.allocations['rotational_motion'], isNull);
+
+      // Validation blocks generate when totalAllocated == 0
+      final zeroResult = await controller.generateTest();
+      expect(zeroResult, isNull);
+      expect(controller.state.generateError, contains('at least 1 question'));
+
+      // Validation blocks generate when duration is outside 30..180
+      controller.setAllocation('rotational_motion', 2);
+      controller.onDurationChanged(15);
+      final shortResult = await controller.generateTest();
+      expect(shortResult, isNull);
+      expect(controller.state.generateError, contains('30 and 180'));
+    });
+
+    testWidgets('CtgStep2Page steppers clamp, show summary, and navigate on generate',
+        (tester) async {
+      String? navigatedLocation;
+      final router = GoRouter(
+        initialLocation: '/child/tests/custom/step2',
+        routes: [
+          GoRoute(
+            path: '/child/tests/custom/step2',
+            builder: (context, state) => const CtgStep2Page(),
+          ),
+          GoRoute(
+            path: '/child/tests/custom/:testId/runner',
+            builder: (context, state) {
+              navigatedLocation = state.uri.toString();
+              return const Scaffold(body: Text('Runner Placeholder'));
+            },
+          ),
+        ],
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          customTestRepositoryProvider.overrideWithValue(repo),
+          sessionManagerProvider.overrideWithValue(MockSessionManager(
+            session: const Session(
+              token: 'test_token',
+              refreshToken: 'test_refresh',
+              actorId: 'child_test_01',
+              isStudent: true,
+              obtainedAtEpochMs: 0,
+              expiresInSeconds: 3600,
+            ),
+          )),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      final ctrl = container.read(ctgControllerProvider.notifier);
+      ctrl.toggleSubject('physics');
+      await ctrl.goToStep2();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('ctg_summary_strip')), findsOneWidget);
+      expect(find.text('5 questions • 45 min'), findsOneWidget);
+
+      // Increment stepper up to chapter max (8) and verify clamp
+      for (var i = 0; i < 6; i++) {
+        await tester.tap(find.byKey(const Key('ctg_inc_rotational_motion')));
+        await tester.pump();
+      }
+      expect(find.text('8 questions • 45 min'), findsOneWidget);
+
+      // Tap Generate Test -> navigates to runner with testId ct_1
+      await tester.ensureVisible(find.byKey(const Key('ctg_generate_btn')));
+      await tester.tap(find.byKey(const Key('ctg_generate_btn')));
+      await tester.pumpAndSettle();
+
+      expect(navigatedLocation, '/child/tests/custom/ct_1/runner');
+      expect(find.text('Runner Placeholder'), findsOneWidget);
+    });
+  });
+
+  group('Task 11.3 CustomTestRunnerPage (shared TestSessionController)', () {
+    testWidgets(
+        'section tabs filter palette, shows marking banner, and hands off to custom analysis',
+        (tester) async {
+      final prefs = await SharedPreferences.getInstance();
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          cbtLocalStoreProvider.overrideWithValue(
+            engine_store.CbtLocalStoreImpl(preferences: prefs),
+          ),
+          customTestRepositoryProvider.overrideWithValue(repo),
+          sessionManagerProvider.overrideWithValue(MockSessionManager(
+            session: const Session(
+              token: 'test_token',
+              refreshToken: 'test_refresh',
+              actorId: 'child_test_01',
+              isStudent: true,
+              obtainedAtEpochMs: 0,
+              expiresInSeconds: 3600,
+            ),
+          )),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Start shared TestSessionController with custom test payload
+      await container
+          .read(customCbtSessionControllerProvider.notifier)
+          .start(customTestToCbtPayload(repo.mockTest));
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: CustomTestRunnerPage(testId: 'ct_1'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Marking scheme banner (+4 / -1 for JEE Main)
+      expect(find.byKey(const Key('custom_marking_banner')), findsOneWidget);
+      expect(find.text('Marking: +4 / -1'), findsOneWidget);
+
+      // Multi-subject section tabs appear
+      expect(find.byKey(const Key('custom_section_tab_All')), findsOneWidget);
+      expect(find.byKey(const Key('custom_section_tab_Physics')), findsOneWidget);
+      expect(find.byKey(const Key('custom_section_tab_Chemistry')), findsOneWidget);
+
+      // Open palette sheet and filter by Chemistry -> only Q2 visible
+      await tester.tap(find.byKey(const Key('custom_palette_open_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey<String>('palette_tile_1')), findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('palette_tile_2')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('custom_palette_tab_Chemistry')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey<String>('palette_tile_1')), findsNothing);
+      expect(find.byKey(const ValueKey<String>('palette_tile_2')), findsOneWidget);
+
+      // Jump to Q2 and close sheet
+      await tester.tap(find.byKey(const ValueKey<String>('palette_tile_2')));
+      await tester.pumpAndSettle();
+
+      // Answer Q1/Q2 -> Submit -> Confirm -> Analysis hand-off to ChildResultsPage
+      await tester.tap(find.byKey(const Key('custom_submit_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('Submit Custom Test?'), findsOneWidget);
+
+      await tester.tap(find.text('Submit Now'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ChildResultsPage), findsOneWidget);
+    });
+  });
+
+  group('Task 11.4 HomeworkJoinPage & GAP-015 restricted creation', () {
+    testWidgets(
+        'join lookup success shows summary, Start Assignment launches timed runner, submit shows score + rank',
+        (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            customTestRepositoryProvider.overrideWithValue(repo),
+            sessionManagerProvider.overrideWithValue(MockSessionManager(
+              session: const Session(
+                token: 'test_token',
+                refreshToken: 'test_refresh',
+                actorId: 'child_test_01',
+                isStudent: true,
+                obtainedAtEpochMs: 0,
+                expiresInSeconds: 3600,
+              ),
+            )),
+          ],
+          child: const MaterialApp(home: HomeworkJoinPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Lookup 6-char code -> summary card with Start Assignment
+      await tester.enterText(
+          find.byKey(const Key('hw_join_code_input')), 'ABC123');
+      await tester.tap(find.byKey(const Key('hw_fetch_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('hw_summary_card')), findsOneWidget);
+      expect(find.text('HW'), findsOneWidget);
+      expect(find.byKey(const Key('hw_start_assignment_btn')), findsOneWidget);
+
+      // Start Assignment -> timed runner (answered / not answered only)
+      await tester.tap(find.byKey(const Key('hw_start_assignment_btn')));
+      await tester.pump();
+
+      expect(find.byKey(const Key('hw_runner_header')), findsOneWidget);
+      expect(find.byKey(const Key('hw_timer_pill')), findsOneWidget);
+      expect(find.text('Answered: 0 • Not Answered: 1'), findsOneWidget);
+
+      // Answer and submit -> score + rank card
+      await tester.tap(find.text('A. '));
+      await tester.pump();
+      expect(find.text('Answered: 1 • Not Answered: 0'), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(const Key('hw_submit_btn')));
+      await tester.tap(find.byKey(const Key('hw_submit_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Assignment Graded!'), findsOneWidget);
+      expect(find.text('#1 of 1'), findsOneWidget);
+    });
+
+    testWidgets('join lookup not-found / malformed code shows error state',
+        (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            customTestRepositoryProvider.overrideWithValue(repo),
+            sessionManagerProvider.overrideWithValue(MockSessionManager(
+              session: const Session(
+                token: 'test_token',
+                refreshToken: 'test_refresh',
+                actorId: 'child_test_01',
+                isStudent: true,
+                obtainedAtEpochMs: 0,
+                expiresInSeconds: 3600,
+              ),
+            )),
+          ],
+          child: const MaterialApp(home: HomeworkJoinPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+          find.byKey(const Key('hw_join_code_input')), 'BAD');
+      await tester.tap(find.byKey(const Key('hw_fetch_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('hw_error_state')), findsOneWidget);
+    });
+
+    testWidgets('HomeworkBuilderPage surfaces GAP-015 restricted creation notice',
+        (tester) async {
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(home: HomeworkBuilderPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Assignment creation has moved'), findsOneWidget);
+      expect(
+        find.textContaining('Parent accounts cannot create assignments'),
+        findsOneWidget,
+      );
     });
   });
 }

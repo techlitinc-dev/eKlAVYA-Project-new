@@ -242,5 +242,37 @@ void main() {
       expect(find.text('Out of Range'), findsOneWidget);
       expect(find.text('NIRF #3'), findsOneWidget);
     });
+
+    testWidgets(
+        'Task 12.5 OMR backend notice, predictor confidence + explore CTA, and cutoff search + GAP-044 year label',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1080, 2400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(buildPage());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // OMR honest backend-pending notice
+      expect(find.byKey(const Key('omr_backend_notice')), findsOneWidget);
+
+      // Predictor confidence badge & Explore colleges CTA switches to Cutoffs tab
+      await tester.tap(find.text('Rank Predictor'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Predict All-India Rank'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('predictor_confidence_badge')), findsOneWidget);
+      expect(find.byKey(const Key('explore_colleges_btn')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('explore_colleges_btn')));
+      await tester.pumpAndSettle();
+
+      // Cutoffs tab: GAP-044 year label + search filter
+      expect(find.byKey(const Key('cutoff_year_label')), findsOneWidget);
+      await tester.enterText(
+          find.byKey(const Key('cutoff_search_input')), 'NonExistentCollege');
+      await tester.pumpAndSettle();
+      expect(find.text('No institutes found'), findsOneWidget);
+    });
   });
 }

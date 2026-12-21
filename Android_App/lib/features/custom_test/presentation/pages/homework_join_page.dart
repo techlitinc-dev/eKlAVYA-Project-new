@@ -1,5 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/design_system/components/error_state.dart';
 import '../../../../core/design_system/components/glass_button.dart';
@@ -28,11 +30,37 @@ class HomeworkJoinPage extends ConsumerStatefulWidget {
 
 class _HomeworkJoinPageState extends ConsumerState<HomeworkJoinPage> {
   final _codeController = TextEditingController();
+  bool _runnerStarted = false;
+  int _secondsLeft = 0;
+  Timer? _timer;
 
   @override
   void dispose() {
+    _timer?.cancel();
     _codeController.dispose();
     super.dispose();
+  }
+
+  void _startRunner(int timeLimitMinutes) {
+    _timer?.cancel();
+    setState(() {
+      _runnerStarted = true;
+      _secondsLeft = timeLimitMinutes > 0 ? timeLimitMinutes * 60 : 600;
+    });
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      if (_secondsLeft > 0) {
+        setState(() => _secondsLeft -= 1);
+      } else {
+        _timer?.cancel();
+      }
+    });
+  }
+
+  String _formatClock(int seconds) {
+    final m = (seconds ~/ 60).toString().padLeft(2, '0');
+    final s = (seconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
   }
 
   @override
@@ -73,6 +101,7 @@ class _HomeworkJoinPageState extends ConsumerState<HomeworkJoinPage> {
                       children: [
                         Expanded(
                           child: GlassTextField(
+                            key: const Key('hw_join_code_input'),
                             controller: _codeController,
                             label: 'Join Code',
                             hint: 'ABC123',
@@ -83,6 +112,7 @@ class _HomeworkJoinPageState extends ConsumerState<HomeworkJoinPage> {
                         ),
                         const SizedBox(width: EklavyaSpacing.space2),
                         GlassButton(
+                          key: const Key('hw_fetch_btn'),
                           text: 'Fetch',
                           variant: GlassButtonVariant.primary,
                           isLoading: state.isLoadingHomework,
@@ -102,6 +132,7 @@ class _HomeworkJoinPageState extends ConsumerState<HomeworkJoinPage> {
                   padding:
                       const EdgeInsets.only(bottom: EklavyaSpacing.space3),
                   child: ErrorState(
+                    key: const Key('hw_error_state'),
                     title: 'Could not join assignment',
                     message: state.homeworkError!,
                     onRetry: () => _fetch(controller),
@@ -111,8 +142,17 @@ class _HomeworkJoinPageState extends ConsumerState<HomeworkJoinPage> {
               // Result card (after submit)
               if (state.homeworkResult != null)
                 _HomeworkResultCard(result: state.homeworkResult!)
-              else if (state.homework != null)
-                _HomeworkQuestions(assignment: state.homework!),
+              else if (state.homework != null && !_runnerStarted)
+                _HomeworkSummaryCard(
+                  assignment: state.homework!,
+                  onStart: () =>
+                      _startRunner(state.homework!.timeLimitMinutes),
+                )
+              else if (state.homework != null && _runnerStarted)
+                _HomeworkQuestions(
+                  assignment: state.homework!,
+                  timerLabel: _formatClock(_secondsLeft),
+                ),
             ],
           ),
         ),
@@ -121,24 +161,98 @@ class _HomeworkJoinPageState extends ConsumerState<HomeworkJoinPage> {
   }
 
   Future<void> _fetch(CtgController controller) async {
+    _timer?.cancel();
+    setState(() => _runnerStarted = false);
     await controller.loadHomework(_codeController.text);
   }
 }
 
-class _HomeworkQuestions extends ConsumerWidget {
-  const _HomeworkQuestions({required this.assignment});
+class _HomeworkSummaryCard extends StatelessWidget {
+  const _HomeworkSummaryCard({
+    required this.assignment,
+    required this.onStart,
+  });
 
   final HomeworkAssignmentDto assignment;
+  final VoidCallback onStart;
+
+  @override
+  Widget build(BuildContext context) {
+    final subjects = assignment.questions
+        .map((q) => q.subject.trim())
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .join(', ');
+
+    return GlassCard(
+      key: const Key('hw_summary_card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  assignment.title,
+                  style: EklavyaTypography.h2.copyWith(
+                    color: EklavyaColors.textPrimary,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              StatusPill(
+                label: assignment.joinCode,
+                type: StatusPillType.info,
+              ),
+            ],
+          ),
+          const SizedBox(height: EklavyaSpacing.space2),
+          Text(
+            'Subject: ${subjects.isEmpty ? 'Mixed' : subjects}',
+            style: EklavyaTypography.bodySmall
+                .copyWith(color: EklavyaColors.textSecondary),
+          ),
+          Text(
+            '${assignment.totalQuestions} questions • ${assignment.timeLimitMinutes} min • Due ${assignment.dueDate}',
+            style: EklavyaTypography.bodySmall
+                .copyWith(color: EklavyaColors.textSecondary),
+          ),
+          const SizedBox(height: EklavyaSpacing.space4),
+          GlassButton(
+            key: const Key('hw_start_assignment_btn'),
+            text: 'Start Assignment',
+            variant: GlassButtonVariant.primary,
+            fullWidth: true,
+            onPressed: onStart,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HomeworkQuestions extends ConsumerWidget {
+  const _HomeworkQuestions({
+    required this.assignment,
+    required this.timerLabel,
+  });
+
+  final HomeworkAssignmentDto assignment;
+  final String timerLabel;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(ctgControllerProvider);
     final controller = ref.read(ctgControllerProvider.notifier);
+    final answeredCount = assignment.questions
+        .where((q) => (state.answers[q.id] ?? '').trim().isNotEmpty)
+        .length;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         GlassCard(
+          key: const Key('hw_runner_header'),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -154,14 +268,15 @@ class _HomeworkQuestions extends ConsumerWidget {
                     ),
                   ),
                   StatusPill(
-                    label: assignment.joinCode,
+                    key: const Key('hw_timer_pill'),
+                    label: timerLabel,
                     type: StatusPillType.info,
                   ),
                 ],
               ),
               const SizedBox(height: EklavyaSpacing.space1),
               Text(
-                '${assignment.totalQuestions} questions • ${assignment.timeLimitMinutes} min • due ${assignment.dueDate}',
+                'Answered: $answeredCount • Not Answered: ${assignment.questions.length - answeredCount}',
                 style: EklavyaTypography.bodySmall
                     .copyWith(color: EklavyaColors.textSecondary),
               ),
@@ -180,6 +295,7 @@ class _HomeworkQuestions extends ConsumerWidget {
           ),
         const SizedBox(height: EklavyaSpacing.space3),
         GlassButton(
+          key: const Key('hw_submit_btn'),
           text: 'Submit Assignment',
           variant: GlassButtonVariant.primary,
           fullWidth: true,

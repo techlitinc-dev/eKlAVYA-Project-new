@@ -1,6 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/design_system/components/error_state.dart';
 import '../../../../core/design_system/components/glass_button.dart';
@@ -8,13 +9,16 @@ import '../../../../core/design_system/components/glass_card.dart';
 import '../../../../core/design_system/components/glass_chip.dart';
 import '../../../../core/design_system/components/skeleton_loader.dart';
 import '../../../../core/design_system/glass_background.dart';
-import '../../../../core/design_system/tokens/design_tokens.dart';
+import '../../../../core/design_system/tokens/colors.dart';
+import '../../../../core/design_system/tokens/spacing.dart';
+import '../../../../core/design_system/tokens/typography.dart';
 import '../../../../router/routes.dart';
 import '../controllers/ctg_controller.dart';
 import '../providers/custom_test_providers.dart';
 
-/// Step 2 of the Custom Test Generator: per-chapter question allocation,
-/// duration, and difficulty (task.md 13.5).
+/// Step 2 of the Custom Test Generator: per-chapter question allocation
+/// steppers, suggested + custom duration (30–180 min), summary strip, and
+/// `POST /api/custom-test/generate` (`Task 11.2`).
 class CtgStep2Page extends ConsumerStatefulWidget {
   const CtgStep2Page({super.key});
 
@@ -24,12 +28,19 @@ class CtgStep2Page extends ConsumerStatefulWidget {
 
 class _CtgStep2PageState extends ConsumerState<CtgStep2Page> {
   static const _difficulties = ['easy', 'mixed', 'medium', 'hard'];
+  final TextEditingController _customDurationController =
+      TextEditingController();
+
+  @override
+  void dispose() {
+    _customDurationController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(ctgControllerProvider);
     final controller = ref.read(ctgControllerProvider.notifier);
-    final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
       appBar: AppBar(
@@ -47,112 +58,173 @@ class _CtgStep2PageState extends ConsumerState<CtgStep2Page> {
       body: GlassBackground(
         child: SafeArea(
           child: ListView(
-            padding: const EdgeInsets.all(DesignTokens.spacing16),
+            padding: const EdgeInsets.all(EklavyaSpacing.space4),
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Chapter Allocation',
-                    style: textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: DesignTokens.textPrimaryDark,
+              // Summary strip (total questions + total time)
+              GlassCard(
+                key: const Key('ctg_summary_strip'),
+                padding: const EdgeInsets.all(EklavyaSpacing.space3),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Summary',
+                          style: EklavyaTypography.caption.copyWith(
+                            color: EklavyaColors.textSecondary,
+                          ),
+                        ),
+                        Text(
+                          '${state.totalAllocated} questions • ${state.durationMinutes} min',
+                          style: EklavyaTypography.body.copyWith(
+                            fontWeight: FontWeight.bold,
+                            color: EklavyaColors.primaryStrong,
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  Text(
-                    '${state.totalAllocated} questions',
-                    style: textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: DesignTokens.electricCyan,
+                    Text(
+                      state.difficulty.toUpperCase(),
+                      style: EklavyaTypography.caption.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: EklavyaColors.textSecondary,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              const SizedBox(height: DesignTokens.spacing8),
+              const SizedBox(height: EklavyaSpacing.space4),
+
+              Text(
+                'Chapter Allocation',
+                style: EklavyaTypography.h2.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: EklavyaColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: EklavyaSpacing.space2),
               if (state.chapters.isEmpty)
                 const Padding(
-                  padding: EdgeInsets.all(DesignTokens.spacing24),
+                  padding: EdgeInsets.all(EklavyaSpacing.space6),
                   child: SkeletonLoader(height: 96, width: double.infinity),
                 )
               else
                 for (final c in state.chapters)
                   Padding(
                     padding:
-                        const EdgeInsets.only(bottom: DesignTokens.spacing8),
+                        const EdgeInsets.only(bottom: EklavyaSpacing.space2),
                     child: GlassCard(
-                      padding: const EdgeInsets.all(DesignTokens.spacing12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      padding: const EdgeInsets.all(EklavyaSpacing.space3),
+                      child: Row(
                         children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
                                   c.name,
-                                  style: textTheme.bodySmall?.copyWith(
+                                  style: EklavyaTypography.bodySmall.copyWith(
                                     fontWeight: FontWeight.bold,
-                                    color: DesignTokens.textPrimaryDark,
+                                    color: EklavyaColors.textPrimary,
                                   ),
                                 ),
-                              ),
-                              Text(
-                                '${c.subject} • ${c.totalQuestions} available',
-                                style: textTheme.bodySmall?.copyWith(
-                                  color: DesignTokens.textSecondaryDark,
+                                Text(
+                                  '${c.subject} • ${c.totalQuestions} available',
+                                  style: EklavyaTypography.caption.copyWith(
+                                    color: EklavyaColors.textSecondary,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                          Slider.adaptive(
-                            value: (state.allocations[c.id] ?? 0).toDouble(),
-                            min: 0,
-                            max: c.totalQuestions.clamp(0, 20).toDouble(),
-                            divisions: c.totalQuestions.clamp(0, 20),
-                            label: '${state.allocations[c.id] ?? 0} Qs',
-                            onChanged: (v) => controller.setAllocation(
-                                c.id, v.round()),
+                          IconButton(
+                            key: Key('ctg_dec_${c.id}'),
+                            icon: const Icon(Icons.remove_circle_outline_rounded),
+                            onPressed: (state.allocations[c.id] ?? 0) > 0
+                                ? () => controller.decrementAllocation(c.id)
+                                : null,
+                          ),
+                          Text(
+                            '${state.allocations[c.id] ?? 0}',
+                            key: Key('ctg_count_${c.id}'),
+                            style: EklavyaTypography.body.copyWith(
+                              fontWeight: FontWeight.bold,
+                              color: EklavyaColors.textPrimary,
+                            ),
+                          ),
+                          IconButton(
+                            key: Key('ctg_inc_${c.id}'),
+                            icon: const Icon(Icons.add_circle_outline_rounded),
+                            onPressed: (state.allocations[c.id] ?? 0) <
+                                    c.totalQuestions
+                                ? () => controller.incrementAllocation(c.id)
+                                : null,
                           ),
                         ],
                       ),
                     ),
                   ),
-              const SizedBox(height: DesignTokens.spacing8),
+              const SizedBox(height: EklavyaSpacing.space3),
 
-              // Duration selector
+              // Duration selector: suggested chips + custom minutes (30-180)
               Text(
-                'Test Duration (minutes)',
-                style: textTheme.titleSmall?.copyWith(
+                'Test Duration (30–180 minutes)',
+                style: EklavyaTypography.body.copyWith(
                   fontWeight: FontWeight.bold,
-                  color: DesignTokens.textPrimaryDark,
+                  color: EklavyaColors.textPrimary,
                 ),
               ),
-              const SizedBox(height: DesignTokens.spacing8),
+              const SizedBox(height: EklavyaSpacing.space2),
               Wrap(
-                spacing: DesignTokens.spacing8,
-                runSpacing: DesignTokens.spacing8,
+                spacing: EklavyaSpacing.space2,
+                runSpacing: EklavyaSpacing.space2,
                 children: [
                   for (final d in state.suggestedDurations)
                     GlassChip(
+                      key: Key('ctg_duration_$d'),
                       label: '$d min',
                       isSelected: state.durationMinutes == d,
-                      onSelected: (_) => controller.onDurationChanged(d),
+                      onSelected: (_) {
+                        _customDurationController.clear();
+                        controller.onDurationChanged(d);
+                      },
                     ),
                 ],
               ),
-              const SizedBox(height: DesignTokens.spacing16),
+              const SizedBox(height: EklavyaSpacing.space2),
+              TextField(
+                key: const Key('ctg_custom_duration_input'),
+                controller: _customDurationController,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: 'Custom duration (30–180 min)',
+                  hintText: 'e.g. 75',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (val) {
+                  final parsed = int.tryParse(val.trim());
+                  if (parsed != null) {
+                    controller.onDurationChanged(parsed);
+                  }
+                },
+              ),
+              const SizedBox(height: EklavyaSpacing.space4),
 
               // Difficulty selector
               Text(
                 'Difficulty Mix',
-                style: textTheme.titleSmall?.copyWith(
+                style: EklavyaTypography.body.copyWith(
                   fontWeight: FontWeight.bold,
-                  color: DesignTokens.textPrimaryDark,
+                  color: EklavyaColors.textPrimary,
                 ),
               ),
-              const SizedBox(height: DesignTokens.spacing8),
+              const SizedBox(height: EklavyaSpacing.space2),
               Wrap(
-                spacing: DesignTokens.spacing8,
-                runSpacing: DesignTokens.spacing8,
+                spacing: EklavyaSpacing.space2,
+                runSpacing: EklavyaSpacing.space2,
                 children: [
                   for (final d in _difficulties)
                     GlassChip(
@@ -162,13 +234,14 @@ class _CtgStep2PageState extends ConsumerState<CtgStep2Page> {
                     ),
                 ],
               ),
-              const SizedBox(height: DesignTokens.spacing24),
+              const SizedBox(height: EklavyaSpacing.space5),
 
               if (state.generateError != null)
                 Padding(
                   padding:
-                      const EdgeInsets.only(bottom: DesignTokens.spacing12),
+                      const EdgeInsets.only(bottom: EklavyaSpacing.space3),
                   child: ErrorState(
+                    key: const Key('ctg_generate_error'),
                     title: 'Could not generate test',
                     message: state.generateError!,
                     onRetry: () => _generate(context, controller),
@@ -176,13 +249,12 @@ class _CtgStep2PageState extends ConsumerState<CtgStep2Page> {
                 ),
 
               GlassButton(
-                text: state.isGenerating
-                    ? 'Generating…'
-                    : 'Generate NTA CBT Test',
+                key: const Key('ctg_generate_btn'),
+                text: state.isGenerating ? 'Generating…' : 'Generate Test',
                 variant: GlassButtonVariant.primary,
                 fullWidth: true,
                 isLoading: state.isGenerating,
-                onPressed: state.isGenerating || state.totalAllocated == 0
+                onPressed: state.isGenerating
                     ? null
                     : () => _generate(context, controller),
               ),
@@ -196,7 +268,7 @@ class _CtgStep2PageState extends ConsumerState<CtgStep2Page> {
   Future<void> _generate(BuildContext context, CtgController controller) async {
     final test = await controller.generateTest();
     if (test != null && context.mounted) {
-      await context.push('${AppRoutes.childCustomRunner}?testId=${test.testId}');
+      await context.push(AppRoutes.childCustomRunnerPath(test.testId));
     }
   }
 }

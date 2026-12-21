@@ -20,9 +20,10 @@ class RazorpaySuccess extends RazorpayOutcome {
 }
 
 class RazorpayFailure extends RazorpayOutcome {
-  const RazorpayFailure(this.message);
+  const RazorpayFailure(this.message, {this.code});
 
   final String message;
+  final int? code;
 }
 
 class RazorpayCancelled extends RazorpayOutcome {
@@ -42,6 +43,8 @@ abstract interface class RazorpayGateway {
     required String name,
     required String description,
     String? keyId,
+    String? prefillEmail,
+    String? prefillContact,
   });
 }
 
@@ -59,6 +62,8 @@ class RazorpayGatewayImpl implements RazorpayGateway {
     required String name,
     required String description,
     String? keyId,
+    String? prefillEmail,
+    String? prefillContact,
   }) async {
     // GAP-039: never fall back to a demo key. Missing or placeholder keys
     // fail deliberately before opening checkout.
@@ -78,10 +83,14 @@ class RazorpayGatewayImpl implements RazorpayGateway {
             signature: r.signature ?? '',
           ),
         );
-    void onFailure(PaymentFailureResponse r) =>
-        completer.complete(RazorpayFailure(r.message ?? 'Payment failed'));
+    void onFailure(PaymentFailureResponse r) => completer.complete(
+          RazorpayFailure(r.message ?? 'Payment failed', code: r.code),
+        );
+    void onExternalWallet(ExternalWalletResponse r) =>
+        completer.complete(const RazorpayCancelled());
     _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, onSuccess);
     _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, onFailure);
+    _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, onExternalWallet);
 
     try {
       _razorpay.open({
@@ -91,7 +100,10 @@ class RazorpayGatewayImpl implements RazorpayGateway {
         'currency': currency,
         'name': name,
         'description': description,
-        'prefill': const {'contact': '', 'email': ''},
+        'prefill': {
+          'contact': prefillContact ?? '',
+          'email': prefillEmail ?? '',
+        },
       });
     } catch (e) {
       completer.complete(RazorpayFailure(e.toString()));
