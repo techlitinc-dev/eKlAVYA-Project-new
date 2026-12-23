@@ -275,15 +275,20 @@ class CtgController extends StateNotifier<CtgState> {
           wizardStep: 2,
           chapters: data.chapters,
           suggestedDurations: data.suggestedTimeDurations,
-          // Default: 5 questions for the first chapter of each subject.
+          // Default: up to 5 questions for the first 3 available chapters,
+          // clamped to each chapter's totalQuestions so validateWizard() passes.
           allocations: {
-            for (final c in data.chapters.take(3)) c.id: 5,
+            for (final c
+                in data.chapters.where((c) => c.totalQuestions > 0).take(3))
+              c.id: c.totalQuestions < 5 ? c.totalQuestions : 5,
           },
-          durationMinutes:
-              data.suggestedTimeDurations.isNotEmpty
-                  ? data.suggestedTimeDurations[1]
-                  : 60,
+          durationMinutes: data.suggestedTimeDurations.length > 1
+              ? data.suggestedTimeDurations[1]
+              : (data.suggestedTimeDurations.isNotEmpty
+                  ? data.suggestedTimeDurations.first
+                  : 60),
           chaptersError: () => null,
+          generateError: () => null,
         );
         return true;
       case ApiFailure(:final error):

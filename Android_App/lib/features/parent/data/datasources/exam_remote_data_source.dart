@@ -40,6 +40,12 @@ abstract interface class ExamRemoteDataSource {
     int limit = 10,
     int offset = 0,
   });
+
+  /// Update scheduled date of a pending/scheduled diagnostic test.
+  Future<void> rescheduleDiagnosticTest({
+    required String testId,
+    required String scheduledDate,
+  });
 }
 
 /// Concrete Dio implementation of [ExamRemoteDataSource].
@@ -146,5 +152,16 @@ class ExamRemoteDataSourceImpl implements ExamRemoteDataSource {
           .toList();
     }
     return const [];
+  }
+
+  @override
+  Future<void> rescheduleDiagnosticTest({
+    required String testId,
+    required String scheduledDate,
+  }) async {
+    await dio.patch<Map<String, dynamic>>(
+      '/api/diagnostic-test/$testId/schedule',
+      data: {'scheduled_date': scheduledDate},
+    );
   }
 }

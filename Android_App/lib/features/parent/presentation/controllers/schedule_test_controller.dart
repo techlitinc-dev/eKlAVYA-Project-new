@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../../../core/network/api_result.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../../core/session/session_providers.dart';
+import '../../../../core/session/session_scope.dart';
 import '../../data/dto/exam_dtos.dart';
 import '../../domain/exam_validators.dart';
 import '../../domain/repositories/exam_repository.dart';
@@ -44,12 +46,37 @@ class ScheduleTestState {
   bool get canSubmit {
     if (isSubmitting || isLoading) return false;
     if (selectedExamType == null) return false;
+    if (ExamValidators.validateExamType(selectedExamType) != null) return false;
     if (!isWeightValid) return false;
     if (!isEditMode) {
       if (selectedDate == null) return false;
       if (ExamValidators.validateExamDate(selectedDate) != null) return false;
     }
     return true;
+  }
+
+  /// Live inline validation message for form feedback.
+  String? get validationError {
+    if (isLoading) return null;
+    if (selectedExamType == null) {
+      return 'Please select an entrance exam.';
+    }
+    final typeErr = ExamValidators.validateExamType(selectedExamType);
+    if (typeErr != null) return typeErr;
+    if (!isEditMode) {
+      if (selectedDate == null) {
+        return 'Please select a target exam date (at least 30 days ahead).';
+      }
+      final dateErr = ExamValidators.validateExamDate(selectedDate);
+      if (dateErr != null) return dateErr;
+    }
+    if (totalWeight < 100) {
+      return 'Subject weightages total $totalWeight% — add ${100 - totalWeight}% more to reach 100%.';
+    }
+    if (totalWeight > 100) {
+      return 'Subject weightages total $totalWeight% — reduce by ${totalWeight - 100}% to equal 100%.';
+    }
+    return null;
   }
 
   AvailableExam? get selectedExam {
@@ -146,45 +173,85 @@ class ScheduleTestController extends StateNotifier<ScheduleTestState> {
         subjectWeights: Map<String, int>.from(existing.subjectPreferences),
       );
     } else {
-      // Create mode
+      // Create mode: pre-fill balanced weights and first valid future date (>= 30d)
       final defaultExam = catalog.isNotEmpty ? catalog.first.examType : 'JEE_MAIN';
-      final subjects = ExamValidators.getSubjectsForExam(defaultExam);
-      final initialWeights = <String, int>{};
-      for (final s in subjects) {
-        initialWeights[s] = 0;
-      }
+      final subjects = _subjectsForExam(defaultExam, catalog);
+      final initialWeights = _balancedWeights(subjects);
+      final initialDate = _firstValidFutureDate(defaultExam, catalog);
 
       state = state.copyWith(
         isLoading: false,
         availableExams: catalog,
         isEditMode: false,
         selectedExamType: () => defaultExam,
+        selectedDate: () => initialDate,
         subjectWeights: initialWeights,
       );
     }
   }
 
+  List<String> _subjectsForExam(String examType, List<AvailableExam> catalog) {
+    final canonical = ExamValidators.getSubjectsForExam(examType);
+    if (canonical.isNotEmpty) return canonical;
+    for (final exam in catalog) {
+      if (exam.examType == examType && exam.subjects.isNotEmpty) {
+        return exam.subjects;
+      }
+    }
+    return const ['Physics', 'Chemistry', 'Mathematics'];
+  }
+
+  Map<String, int> _balancedWeights(List<String> subjects) {
+    if (subjects.isEmpty) return const {};
+    final base = 100 ~/ subjects.length;
+    var remainder = 100 - (base * subjects.length);
+    final weights = <String, int>{};
+    for (final subject in subjects) {
+      final extra = remainder > 0 ? 1 : 0;
+      if (remainder > 0) remainder--;
+      weights[subject] = base + extra;
+    }
+    return weights;
+  }
+
+  DateTime? _firstValidFutureDate(String examType, List<AvailableExam> catalog) {
+    for (final exam in catalog) {
+      if (exam.examType != examType) continue;
+      for (final raw in exam.availableDates) {
+        final parsed = DateTime.tryParse(raw);
+        if (parsed != null && ExamValidators.validateExamDate(parsed) == null) {
+          return parsed;
+        }
+      }
+    }
+    return null;
+  }
+
   /// Changes selected exam type.
-  /// Carries over common subjects (Physics, Chemistry) and resets incompatible ones.
+  /// Carries over common subjects (Physics, Chemistry) or balances to 100%.
   void selectExamType(String examType) {
     if (state.isEditMode) return; // Cannot change exam type once scheduled
     if (state.selectedExamType == examType) return;
 
-    final newSubjects = ExamValidators.getSubjectsForExam(examType);
+    final newSubjects = _subjectsForExam(examType, state.availableExams);
     final newWeights = <String, int>{};
 
     for (final subject in newSubjects) {
-      // Carry over Physics and Chemistry if previously entered
       if (state.subjectWeights.containsKey(subject)) {
         newWeights[subject] = state.subjectWeights[subject]!;
       } else {
         newWeights[subject] = 0;
       }
     }
+    final total = newWeights.values.fold<int>(0, (s, v) => s + v);
+    final resolvedWeights = total == 100 ? newWeights : _balancedWeights(newSubjects);
+    final nextDate =
+        _firstValidFutureDate(examType, state.availableExams) ?? state.selectedDate;
 
     state = state.copyWith(
       selectedExamType: () => examType,
-      subjectWeights: newWeights,
+      selectedDate: () => nextDate,
+      subjectWeights: resolvedWeights,
       errorMessage: () => null,
     );
   }
@@ -212,83 +279,101 @@ class ScheduleTestController extends StateNotifier<ScheduleTestState> {
 
   /// Submits selection (POST S2 in create mode, or PUT S4 in edit mode).
   Future<ExamSelectionResponse?> submit() async {
-    if (!state.canSubmit) return null;
+    if (state.isSubmitting || state.isLoading) return null;
+    final validationErr = state.validationError;
+    if (validationErr != null) {
+      debugPrint('[ScheduleTest] WARN: Invalid submission blocked: $validationErr');
+      state = state.copyWith(errorMessage: () => validationErr);
+      return null;
+    }
 
-    final parentSession = _sessionManager.currentSession;
+    final parentSession = (await _sessionManager.getSession(Role.parent)) ??
+        (_sessionManager.currentSession?.role == Role.parent
+            ? _sessionManager.currentSession
+            : null);
     final parentId = parentSession?.actorId;
 
     if (parentId == null || parentId.isEmpty) {
-      state = state.copyWith(
-        errorMessage: () => 'Parent session not found. Please log in again.',
-      );
+      const msg = 'Parent session not found. Please log in again.';
+      debugPrint('[ScheduleTest] WARN: $msg');
+      state = state.copyWith(errorMessage: () => msg);
       return null;
     }
 
     final childId = _childId;
     if (childId == null || childId.isEmpty) {
-      state = state.copyWith(
-        errorMessage: () => 'Child profile not found. Please create a child profile first.',
-      );
+      const msg = 'Child profile not found. Please create a child profile first.';
+      debugPrint('[ScheduleTest] WARN: $msg');
+      state = state.copyWith(errorMessage: () => msg);
       return null;
     }
 
     state = state.copyWith(isSubmitting: true, errorMessage: () => null);
 
-    if (state.isEditMode) {
-      // Update weights via PUT S4
-      final result = await _examRepo.updateExamPreferences(
-        parentId: parentId,
-        childId: childId,
-        examType: state.selectedExamType!,
-        preferences: state.subjectWeights,
-      );
-
-      if (result is ApiSuccess<ExamSelectionResponse>) {
-        final response = result.data;
-        state = state.copyWith(
-          isSubmitting: false,
-          scheduledResponse: () => response,
-          existingSelection: () => response,
+    try {
+      if (state.isEditMode) {
+        final result = await _examRepo.updateExamPreferences(
+          parentId: parentId,
+          childId: childId,
+          examType: state.selectedExamType!,
+          preferences: state.subjectWeights,
         );
-        return response;
+
+        if (result is ApiSuccess<ExamSelectionResponse>) {
+          final response = result.data;
+          state = state.copyWith(
+            isSubmitting: false,
+            scheduledResponse: () => response,
+            existingSelection: () => response,
+          );
+          return response;
+        } else {
+          final error = (result as ApiFailure<ExamSelectionResponse>).error;
+          debugPrint('[ScheduleTest] ERROR: updateExamPreferences failed: ${error.message}');
+          state = state.copyWith(
+            isSubmitting: false,
+            errorMessage: () => error.message,
+          );
+          return null;
+        }
       } else {
-        final error = (result as ApiFailure<ExamSelectionResponse>).error;
-        state = state.copyWith(
-          isSubmitting: false,
-          errorMessage: () => error.message,
+        final isoDate = state.selectedDate!.toIso8601String();
+        final request = ExamSelectionRequest(
+          examType: state.selectedExamType!,
+          examDate: isoDate,
+          subjectPreferences: state.subjectWeights,
         );
-        return null;
-      }
-    } else {
-      // Create selection via POST S2
-      final isoDate = state.selectedDate!.toIso8601String();
-      final request = ExamSelectionRequest(
-        examType: state.selectedExamType!,
-        examDate: isoDate,
-        subjectPreferences: state.subjectWeights,
-      );
 
-      final result = await _examRepo.selectExam(
-        parentId: parentId,
-        childId: childId,
-        request: request,
-      );
+        final result = await _examRepo.selectExam(
+          parentId: parentId,
+          childId: childId,
+          request: request,
+        );
 
-      if (result is ApiSuccess<ExamSelectionResponse>) {
-        final response = result.data;
-        state = state.copyWith(
-          isSubmitting: false,
-          scheduledResponse: () => response,
-        );
-        return response;
-      } else {
-        final error = (result as ApiFailure<ExamSelectionResponse>).error;
-        state = state.copyWith(
-          isSubmitting: false,
-          errorMessage: () => error.message,
-        );
-        return null;
+        if (result is ApiSuccess<ExamSelectionResponse>) {
+          final response = result.data;
+          state = state.copyWith(
+            isSubmitting: false,
+            scheduledResponse: () => response,
+          );
+          return response;
+        } else {
+          final error = (result as ApiFailure<ExamSelectionResponse>).error;
+          debugPrint('[ScheduleTest] ERROR: selectExam failed: ${error.message}');
+          state = state.copyWith(
+            isSubmitting: false,
+            errorMessage: () => error.message,
+          );
+          return null;
+        }
       }
+    } catch (e, st) {
+      debugPrint('[ScheduleTest] ERROR: Unexpected exception during submit: $e\n$st');
+      state = state.copyWith(
+        isSubmitting: false,
+        errorMessage: () => 'Failed to schedule diagnostic test: $e',
+      );
+      return null;
     }
   }
 }

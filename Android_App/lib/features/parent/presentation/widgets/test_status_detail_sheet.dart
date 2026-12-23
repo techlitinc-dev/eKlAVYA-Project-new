@@ -8,17 +8,29 @@ import '../../../../core/design_system/components/status_pill.dart';
 import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
+import '../../../../core/utils/text_formatter.dart';
 import '../../../../router/routes.dart';
 import '../../../child/data/dto/child_home_dtos.dart';
 
 /// Modal bottom sheet displaying detailed metadata and actions for a selected test (Phase 08 text.md §9.2).
-class TestStatusDetailSheet extends StatelessWidget {
+class TestStatusDetailSheet extends StatefulWidget {
   const TestStatusDetailSheet({
     super.key,
     required this.test,
+    this.onReschedule,
   });
 
   final TestMetadata test;
+  final Future<String?> Function(DateTime newDate)? onReschedule;
+
+  @override
+  State<TestStatusDetailSheet> createState() => _TestStatusDetailSheetState();
+}
+
+class _TestStatusDetailSheetState extends State<TestStatusDetailSheet> {
+  bool _isSavingDate = false;
+
+  TestMetadata get test => widget.test;
 
   StatusPillType _resolvePillType(String status) {
     return switch (status.toLowerCase().trim()) {
@@ -81,7 +93,7 @@ class TestStatusDetailSheet extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      '${test.examType} Diagnostic Test',
+                      '${EklavyaTextFormatter.formatExam(test.examType)} Diagnostic Test',
                       style: EklavyaTypography.h2.copyWith(
                         color: EklavyaColors.textPrimary,
                         fontWeight: FontWeight.bold,
@@ -109,23 +121,38 @@ class TestStatusDetailSheet extends StatelessWidget {
                       context: context,
                     ),
                     const Divider(color: EklavyaColors.glassBorder, height: 16),
-                    _buildRow(label: 'Exam Track', value: test.examType),
-                    if (test.generationDate != null) ...[
+                    _buildRow(
+                      label: 'Exam Track',
+                      value: EklavyaTextFormatter.formatExam(test.examType),
+                    ),
+                    if ((test.scheduledDate ?? test.generationDate) != null) ...[
                       const Divider(color: EklavyaColors.glassBorder, height: 16),
                       _buildRow(
                         label: 'Scheduled',
-                        value: test.generationDate!,
+                        value: EklavyaTextFormatter.formatDate(
+                          test.scheduledDate ?? test.generationDate,
+                          includeTime: true,
+                        ),
                       ),
                     ],
                     if (test.startDate != null) ...[
                       const Divider(color: EklavyaColors.glassBorder, height: 16),
-                      _buildRow(label: 'Started At', value: test.startDate!),
+                      _buildRow(
+                        label: 'Started At',
+                        value: EklavyaTextFormatter.formatDate(
+                          test.startDate,
+                          includeTime: true,
+                        ),
+                      ),
                     ],
                     if (test.submissionDate != null) ...[
                       const Divider(color: EklavyaColors.glassBorder, height: 16),
                       _buildRow(
                         label: 'Submitted At',
-                        value: test.submissionDate!,
+                        value: EklavyaTextFormatter.formatDate(
+                          test.submissionDate,
+                          includeTime: true,
+                        ),
                       ),
                     ],
                   ],
@@ -174,6 +201,21 @@ class TestStatusDetailSheet extends StatelessWidget {
               ],
 
               // Actions
+              if ((test.normalizedStatus == 'scheduled' ||
+                      test.normalizedStatus == 'pending') &&
+                  widget.onReschedule != null) ...[
+                GlassButton(
+                  key: const Key('edit_scheduled_date_btn'),
+                  text: _isSavingDate
+                      ? 'Updating Date…'
+                      : 'Edit Scheduled Date',
+                  variant: GlassButtonVariant.secondary,
+                  icon: Icons.edit_calendar_rounded,
+                  isLoading: _isSavingDate,
+                  onPressed: _isSavingDate ? null : _pickAndSaveDate,
+                ),
+                const SizedBox(height: EklavyaSpacing.space2),
+              ],
               if (isCompleted)
                 GlassButton(
                   text: 'View results',
@@ -200,6 +242,44 @@ class TestStatusDetailSheet extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _pickAndSaveDate() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final rawCurrent = test.scheduledDate ?? test.generationDate;
+    final parsed = rawCurrent != null ? DateTime.tryParse(rawCurrent) : null;
+    final initial = parsed != null && !parsed.isBefore(today)
+        ? DateTime(parsed.year, parsed.month, parsed.day)
+        : today.add(const Duration(days: 1));
+
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: today,
+      lastDate: today.add(const Duration(days: 365)),
+    );
+    if (picked == null || !mounted) return;
+
+    setState(() => _isSavingDate = true);
+    final err = await widget.onReschedule!(picked);
+    if (!mounted) return;
+    setState(() => _isSavingDate = false);
+
+    if (err == null) {
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Diagnostic test rescheduled to ${EklavyaTextFormatter.formatDate(picked.toIso8601String())}',
+          ),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(err)),
+      );
+    }
   }
 
   Widget _buildRow({

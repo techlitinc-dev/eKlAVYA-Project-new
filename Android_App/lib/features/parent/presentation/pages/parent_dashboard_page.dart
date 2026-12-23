@@ -13,6 +13,7 @@ import '../../../../core/design_system/components/glass_dialog.dart';
 import '../../../../core/design_system/components/glass_text_field.dart';
 import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/network/api_result.dart';
+import '../../../../core/utils/text_formatter.dart';
 import '../../../../router/routes.dart';
 import '../controllers/parent_dashboard_controller.dart';
 
@@ -30,7 +31,7 @@ class ParentDashboardPage extends ConsumerWidget {
 
   String _formatStatusLabel(String? status) {
     if (status == null) return 'On Track';
-    return status.replaceAll('_', ' ').toUpperCase();
+    return EklavyaTextFormatter.formatStatus(status);
   }
 
   @override

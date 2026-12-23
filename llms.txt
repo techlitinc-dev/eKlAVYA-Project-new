@@ -1,0 +1,26 @@
+# Razorpay
+
+- [India (1474 pages)](https://razorpay.com/docs/_llms/india.txt): Home, Payments, Engage, POS, Banking Plus, Payroll, Partners, API Reference, Developer Tools.
+- [Singapore (427 pages)](https://razorpay.com/docs/_llms/singapore.txt): Home, Payments, API Reference, Developer Tools.
+- [United States (279 pages)](https://razorpay.com/docs/_llms/united-states.txt): Home, Payments, API Reference, Developer Tools.
+- [Malaysia (548 pages)](https://razorpay.com/docs/_llms/malaysia.txt): Home, Payments, Payouts, API Reference, Developer Tools.
+
+> The links below point to documentation indexes. Follow each `/_llms/` index recursively until you reach documentation pages.
+
+## Indexes
+
+- [India (1474 pages)](https://razorpay.com/docs/_llms/india.txt): Home, Payments, Engage, POS, Banking Plus, Payroll, Partners, API Reference, Developer Tools.
+- [India / Payments (763 pages)](https://razorpay.com/docs/_llms/india/payments.txt): Solutions by Industry, Sign Up, Dashboard, Customers, Orders, Payments, International Payments, Payment Methods, Settlements, Refunds, Disputes, Payment Gateway, Widgets, Magic Checkout, Razorpay - Payments on WhatsApp, Payment Links, Payment Button, Payment Pages, Webstore, Invoices, QR Codes, Offers, EMI², Subscriptions, Recurring Payments, Smart Collect, Optimizer, Route, Razorpay Reviews, Third-Party Validation, Payments Mobile App.
+- [India / Payments / Payment Methods (64 pages)](https://razorpay.com/docs/_llms/india/payments/payment-methods.txt): Apple Pay, Cards, EMI, Instalments, MOTO, UPI, Wallets, Transaction Limits.
+- [India / Payments / Payment Gateway (168 pages)](https://razorpay.com/docs/_llms/india/payments/payment-gateway.txt): Features, Web Integration, Android Integration, iOS Integration, React Native, Cordova & Ionic, Flutter Plugin, Capacitor Integration, Quick Integration, Server Integration, PACB Import - Web Standard Integration, Ecommerce Plugins.
+- [India / Payments / Magic Checkout (51 pages)](https://razorpay.com/docs/_llms/india/payments/magic-checkout.txt): Features, Web, Mobile SDKs, Ecommerce Plugins, Login With Razorpay (SSO), RTO Reduction, Order Settings, Analytics.
+- [India / Banking Plus (131 pages)](https://razorpay.com/docs/_llms/india/banking-plus.txt): Solutions by Industry, Account Types, Dashboard, Account Statement, Contacts, Fund Accounts, Payouts, Vendor Payments, Tax Payments, Accounting, Payout Links, Capital, APIs and Webhooks.
+- [India / API Reference (312 pages)](https://razorpay.com/docs/_llms/india/api-reference.txt): Introduction, Payments, Bills, POS, Partners, Payout APIs.
+- [Singapore (427 pages)](https://razorpay.com/docs/_llms/singapore.txt): Home, Payments, API Reference, Developer Tools.
+- [Singapore / Payments (245 pages)](https://razorpay.com/docs/_llms/singapore/payments.txt): Solutions by Industry, Sign Up, Dashboard, Customers, Orders, Payments, International Payments, Payment Methods, Settlements, Refunds, Payment Gateway, Ecommerce Plugins, Payment Links, Payment Pages, Offers, Subscriptions.
+- [Singapore / API Reference (151 pages)](https://razorpay.com/docs/_llms/singapore/api-reference.txt): Introduction, Payments.
+- [United States (279 pages)](https://razorpay.com/docs/_llms/united-states.txt): Home, Payments, API Reference, Developer Tools.
+- [United States / Payments (152 pages)](https://razorpay.com/docs/_llms/united-states/payments.txt): Sign Up, Dashboard, Customers, Orders, Payments, International Payments, Payment Methods, Settlements, Refunds, Payment Gateway, Ecommerce Plugins, Invoicing & Billing Integrations, Payment Links, Payment Pages, Subscriptions.
+- [Malaysia (548 pages)](https://razorpay.com/docs/_llms/malaysia.txt): Home, Payments, Payouts, API Reference, Developer Tools.
+- [Malaysia / Payments (327 pages)](https://razorpay.com/docs/_llms/malaysia/payments.txt): Solutions by Industry, Sign Up, Dashboard, Customers, Orders, Payments, International Payments, Payment Methods, Settlements, Refunds, Payment Gateway, Ecommerce Plugins, Payment Links, Payment Button, Payment Pages, Invoices, Subscriptions, Route, Payments Mobile App.
+- [Malaysia / API Reference (152 pages)](https://razorpay.com/docs/_llms/malaysia/api-reference.txt): Introduction, Payments, Payout APIs.

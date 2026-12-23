@@ -38,6 +38,7 @@ Example Usage:
 
 import os
 import json
+import inspect
 import time
 import logging
 import re
@@ -189,8 +190,14 @@ class GeminiAnalyticsService:
         self.model = genai.GenerativeModel(model_name)
         logger.info(f"Gemini model initialized: {model_name}")
         
-        # Generation configuration
-        self.generation_config = GenerationConfig(**GENERATION_CONFIG)
+        # Generation configuration (filter keys unsupported by older SDKs)
+        supported_cfg_keys = set(
+            inspect.signature(GenerationConfig.__init__).parameters.keys()
+        )
+        safe_cfg = {
+            k: v for k, v in GENERATION_CONFIG.items() if k in supported_cfg_keys
+        }
+        self.generation_config = GenerationConfig(**safe_cfg)
         
         # Request configuration
         self.timeout = timeout

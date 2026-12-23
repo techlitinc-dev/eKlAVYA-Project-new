@@ -13,6 +13,7 @@ import '../../../../core/design_system/components/skeleton_loader.dart';
 import '../../../../core/design_system/components/status_pill.dart';
 import '../../../../core/design_system/glass_background.dart';
 import '../../../../core/design_system/tokens/colors.dart';
+import '../../../../core/utils/text_formatter.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
 import '../../../../router/routes.dart';
@@ -49,23 +50,9 @@ class _RevisionHubPageState extends ConsumerState<RevisionHubPage> {
                 padding: const EdgeInsets.symmetric(
                     horizontal: EklavyaSpacing.space4,
                     vertical: EklavyaSpacing.space2),
-                child: SegmentedButton<int>(
-                  segments: const [
-                    ButtonSegment(
-                        value: 0,
-                        icon: Icon(Icons.style_rounded),
-                        label: Text('Flashcards')),
-                    ButtonSegment(
-                        value: 1,
-                        icon: Icon(Icons.bookmark_rounded),
-                        label: Text('Notebooks')),
-                    ButtonSegment(
-                        value: 2,
-                        icon: Icon(Icons.error_outline_rounded),
-                        label: Text('Errors')),
-                  ],
-                  selected: {state.activeTab},
-                  onSelectionChanged: (s) => controller.onTabChanged(s.first),
+                child: _RevisionHubTabBar(
+                  activeTab: state.activeTab,
+                  onTabChanged: controller.onTabChanged,
                 ),
               ),
               Expanded(
@@ -210,7 +197,7 @@ class _DeckSummaryCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${subject.toUpperCase()} • ${chapter.replaceAll('_', ' ')}',
+                  '${EklavyaTextFormatter.formatLabel(subject)} • ${EklavyaTextFormatter.formatLabel(chapter)}',
                   style: EklavyaTypography.bodySmall.copyWith(
                     fontWeight: FontWeight.bold,
                     color: EklavyaColors.textPrimary,
@@ -507,7 +494,7 @@ class _ErrorsTabState extends ConsumerState<_ErrorsTab> {
           children: [
             for (final t in kMistakeTypes)
               GlassChip(
-                label: t.replaceAll('_', ' '),
+                label: EklavyaTextFormatter.formatLabel(t),
                 isSelected: state.errorMistakeFilter == t,
                 onSelected: (_) => controller.onMistakeFilterChanged(t),
               ),
@@ -612,7 +599,7 @@ class _ErrorCardState extends State<_ErrorCard> {
             Row(
               children: [
                 StatusPill(
-                  label: e.mistakeType.replaceAll('_', ' ').toUpperCase(),
+                  label: EklavyaTextFormatter.formatLabel(e.mistakeType),
                   type: StatusPillType.error,
                 ),
                 const SizedBox(width: EklavyaSpacing.space2),
@@ -715,5 +702,110 @@ class _ErrorCardState extends State<_ErrorCard> {
         ),
       ),
     );
+  }
+}
+
+/// Responsive single-line segmented tab bar for Revision Hub.
+///
+/// Prevents awkward mid-word wrapping ("Flashca/rds", "Noteboo/ks") on
+/// standard mobile widths while preserving the Soft Glass Violet styling.
+class _RevisionHubTabBar extends StatelessWidget {
+  const _RevisionHubTabBar({
+    required this.activeTab,
+    required this.onTabChanged,
+  });
+
+  final int activeTab;
+  final ValueChanged<int> onTabChanged;
+
+  static const _tabs = <({int index, String label, IconData icon})>[
+    (index: 0, label: 'Flashcards', icon: Icons.style_rounded),
+    (index: 1, label: 'Notebooks', icon: Icons.bookmark_rounded),
+    (index: 2, label: 'Errors', icon: Icons.error_outline_rounded),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: EklavyaColors.glassSurfaceStrong,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: EklavyaColors.glassBorder),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isCompact = constraints.maxWidth < 330;
+          final items = [
+            for (final tab in _tabs)
+              _buildTab(
+                tab: tab,
+                selected: activeTab == tab.index,
+                expand: !isCompact,
+              ),
+          ];
+          if (isCompact) {
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: items),
+            );
+          }
+          return Row(children: items);
+        },
+      ),
+    );
+  }
+
+  Widget _buildTab({
+    required ({int index, String label, IconData icon}) tab,
+    required bool selected,
+    required bool expand,
+  }) {
+    final color =
+        selected ? EklavyaColors.primaryDeep : EklavyaColors.textSecondary;
+    final child = InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => onTabChanged(tab.index),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected
+              ? EklavyaColors.primary.withValues(alpha: 0.16)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected
+                ? EklavyaColors.primaryStrong.withValues(alpha: 0.35)
+                : Colors.transparent,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(tab.icon, size: 16, color: color),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                tab.label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.fade,
+                style: EklavyaTypography.button.copyWith(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!expand) return child;
+    // Give Flashcards/Notebooks slightly more flex than Errors so all 3 fit on 1 line.
+    final flex = tab.index == 2 ? 8 : 11;
+    return Expanded(flex: flex, child: child);
   }
 }

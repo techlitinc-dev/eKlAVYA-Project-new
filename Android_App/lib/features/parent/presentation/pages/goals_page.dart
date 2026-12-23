@@ -12,10 +12,12 @@ import '../../../../core/design_system/components/glass_text_field.dart';
 import '../../../../core/design_system/components/skeleton_loader.dart';
 import '../../../../core/design_system/components/status_pill.dart';
 import '../../../../core/design_system/glass_background.dart';
+import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/design_tokens.dart';
 import '../../../../core/network/api_result.dart';
 import '../../data/dto/parent_dtos.dart';
 import '../../domain/repositories/parent_repository.dart';
+import '../controllers/parent_dashboard_controller.dart';
 import '../providers/parent_providers.dart';
 
 /// Supported goal types matching backend parent_models.py:211.
@@ -90,6 +92,13 @@ class GoalsController extends StateNotifier<GoalsUiState> {
   GoalsUiState get currentUiState => state;
 
   Future<void> loadGoals() async {
+    if (state.childId.trim().isEmpty) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: () => 'Select a child profile to view and manage goals.',
+      );
+      return;
+    }
     state = state.copyWith(isLoading: true, errorMessage: () => null);
 
     final result = await _repository.getGoals(state.childId);
@@ -115,6 +124,13 @@ class GoalsController extends StateNotifier<GoalsUiState> {
     required double targetValue,
     String? deadline,
   }) async {
+    if (state.childId.trim().isEmpty) {
+      state = state.copyWith(
+        isSaving: false,
+        errorMessage: () => 'Child profile not found. Please select a child first.',
+      );
+      return false;
+    }
     state = state.copyWith(isSaving: true, errorMessage: () => null);
 
     final req = GoalRequest(
@@ -215,13 +231,17 @@ class GoalsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(goalsControllerProvider(childId));
-    final controller = ref.read(goalsControllerProvider(childId).notifier);
+    final dashboardChildId = ref.watch(parentDashboardControllerProvider).childId;
+    final effectiveChildId =
+        childId.trim().isNotEmpty ? childId.trim() : (dashboardChildId ?? '');
+    final state = ref.watch(goalsControllerProvider(effectiveChildId));
+    final controller = ref.read(goalsControllerProvider(effectiveChildId).notifier);
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Goals & Targets'),
         backgroundColor: Colors.transparent,
+        foregroundColor: EklavyaColors.textPrimary,
         elevation: 0,
         actions: [
           IconButton(
@@ -344,7 +364,7 @@ class _OfflineBanner extends StatelessWidget {
           const Expanded(
             child: Text(
               'You are offline. Showing last cached goals.',
-              style: TextStyle(color: Colors.white, fontSize: 13),
+              style: TextStyle(color: EklavyaColors.textPrimary, fontSize: 13),
             ),
           ),
           TextButton(
@@ -401,7 +421,7 @@ class _GoalCard extends StatelessWidget {
                   typeOption.label,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.bold,
-                        color: Colors.white,
+                        color: EklavyaColors.textPrimary,
                       ),
                 ),
               ),
@@ -411,7 +431,7 @@ class _GoalCard extends StatelessWidget {
               ),
               const SizedBox(width: DesignTokens.spacing4),
               PopupMenuButton<String>(
-                icon: const Icon(Icons.more_vert_rounded, color: Colors.white70),
+                icon: const Icon(Icons.more_vert_rounded, color: EklavyaColors.textSecondary),
                 onSelected: (value) {
                   if (value == 'edit') {
                     onEdit();
@@ -446,7 +466,7 @@ class _GoalCard extends StatelessWidget {
                     value: 'edit',
                     child: Row(
                       children: [
-                        Icon(Icons.edit_outlined, color: Colors.white70, size: 20),
+                        Icon(Icons.edit_outlined, color: EklavyaColors.textSecondary, size: 20),
                         SizedBox(width: 8),
                         Text('Edit Target'),
                       ],
@@ -468,7 +488,7 @@ class _GoalCard extends StatelessWidget {
               Text(
                 '${goal.currentValue.toStringAsFixed(1)} / ${goal.targetValue.toStringAsFixed(1)} ${typeOption.unit}',
                 style: const TextStyle(
-                  color: Colors.white70,
+                  color: EklavyaColors.textSecondary,
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
                 ),
@@ -477,7 +497,7 @@ class _GoalCard extends StatelessWidget {
                 Text(
                   'Due: ${goal.deadline}',
                   style: const TextStyle(
-                    color: Colors.white54,
+                    color: EklavyaColors.textMuted,
                     fontSize: 12,
                   ),
                 )
@@ -485,7 +505,7 @@ class _GoalCard extends StatelessWidget {
                 const Text(
                   'No deadline',
                   style: TextStyle(
-                    color: Colors.white38,
+                    color: EklavyaColors.textMuted,
                     fontSize: 12,
                   ),
                 ),
@@ -618,7 +638,7 @@ class _GoalFormSheetState extends State<_GoalFormSheet> {
             const Text(
               'Select Goal Type',
               style: TextStyle(
-                color: Colors.white70,
+                color: EklavyaColors.textSecondary,
                 fontSize: 14,
                 fontWeight: FontWeight.w500,
               ),

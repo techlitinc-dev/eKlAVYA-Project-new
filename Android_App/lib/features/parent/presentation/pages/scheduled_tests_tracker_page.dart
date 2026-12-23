@@ -11,6 +11,7 @@ import '../../../../core/design_system/glass_background.dart';
 import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
+import '../../../../core/utils/text_formatter.dart';
 import '../../../../router/routes.dart';
 import '../../../schedule/presentation/widgets/parent_child_switcher.dart';
 import '../controllers/parent_dashboard_controller.dart';
@@ -156,8 +157,14 @@ class _ScheduledTestsTrackerPageState
                                           context: context,
                                           backgroundColor: Colors.transparent,
                                           isScrollControlled: true,
-                                          builder: (_) =>
-                                              TestStatusDetailSheet(test: test),
+                                          builder: (_) => TestStatusDetailSheet(
+                                            test: test,
+                                            onReschedule: (newDate) =>
+                                                controller.rescheduleTest(
+                                              testId: test.testId,
+                                              newDate: newDate,
+                                            ),
+                                          ),
                                         );
                                       },
                                       child: GlassCard(
@@ -210,11 +217,12 @@ class _ScheduledTestsTrackerPageState
                                                           .textSecondary,
                                                     ),
                                                   ),
-                                                  if (test.generationDate !=
+                                                  if ((test.scheduledDate ??
+                                                          test.generationDate) !=
                                                       null) ...[
                                                     const SizedBox(height: 2),
                                                     Text(
-                                                      'Scheduled: ${test.generationDate}',
+                                                      'Scheduled: ${EklavyaTextFormatter.formatDate(test.scheduledDate ?? test.generationDate)}',
                                                       style: EklavyaTypography
                                                           .bodySmall
                                                           .copyWith(

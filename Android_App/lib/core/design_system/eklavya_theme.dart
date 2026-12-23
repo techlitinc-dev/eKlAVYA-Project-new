@@ -313,6 +313,23 @@ abstract final class EklavyaTheme {
         bodySmall: EklavyaTypography.caption,
         labelLarge: EklavyaTypography.button,
       ),
+      appBarTheme: AppBarTheme(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        foregroundColor: EklavyaColors.textPrimary,
+        titleTextStyle: EklavyaTypography.h3.copyWith(
+          fontSize: 19.0,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          textStyle: WidgetStatePropertyAll(
+            EklavyaTypography.button.copyWith(fontSize: 13.5),
+          ),
+        ),
+      ),
       extensions: const <ThemeExtension<dynamic>>[
         EklavyaThemeExtension(),
       ],

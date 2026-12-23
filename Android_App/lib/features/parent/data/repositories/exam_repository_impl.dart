@@ -247,4 +247,29 @@ class ExamRepositoryImpl implements ExamRepository {
       );
     }
   }
+
+  @override
+  Future<ApiResult<void>> rescheduleDiagnosticTest({
+    required String testId,
+    required String scheduledDate,
+  }) async {
+    try {
+      await remoteDataSource.rescheduleDiagnosticTest(
+        testId: testId,
+        scheduledDate: scheduledDate,
+      );
+      return const ApiSuccess(null);
+    } on DioException catch (e) {
+      return ApiFailure(ApiErrorMapper.fromDioException(e));
+    } catch (e) {
+      return ApiFailure(
+        ApiError(
+          code: 'INTERNAL_ERROR',
+          message: e.toString(),
+          httpStatus: 500,
+          type: ApiErrorType.unknown,
+        ),
+      );
+    }
+  }
 }

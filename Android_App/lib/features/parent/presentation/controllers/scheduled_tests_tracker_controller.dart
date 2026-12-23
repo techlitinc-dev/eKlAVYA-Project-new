@@ -75,6 +75,26 @@ class ScheduledTestsTrackerController extends StateNotifier<ScheduledTestsTracke
       );
     }
   }
+
+  /// Updates the scheduled date of a pending/scheduled diagnostic test.
+  Future<String?> rescheduleTest({
+    required String testId,
+    required DateTime newDate,
+  }) async {
+    final ymd =
+        '${newDate.year.toString().padLeft(4, '0')}-${newDate.month.toString().padLeft(2, '0')}-${newDate.day.toString().padLeft(2, '0')}';
+    final result = await _examRepo.rescheduleDiagnosticTest(
+      testId: testId,
+      scheduledDate: ymd,
+    );
+    switch (result) {
+      case ApiSuccess():
+        await loadTests();
+        return null;
+      case ApiFailure(:final error):
+        return error.message;
+    }
+  }
 }
 
 /// Provider family for [ScheduledTestsTrackerController] parameterized by studentId.

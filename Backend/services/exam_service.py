@@ -17,7 +17,7 @@ import uuid
 import json
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 from fastapi import HTTPException, status
 from google.cloud.firestore_v1 import SERVER_TIMESTAMP

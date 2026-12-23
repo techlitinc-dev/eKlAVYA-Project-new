@@ -137,6 +137,14 @@ class FlowExamRepository implements ExamRepository {
   }
 
   @override
+  Future<ApiResult<void>> rescheduleDiagnosticTest({
+    required String testId,
+    required String scheduledDate,
+  }) async {
+    return const ApiSuccess(null);
+  }
+
+  @override
   Future<ApiResult<OnboardingStatusResponse>> getOnboardingStatus({required String parentId}) async {
     return const ApiSuccess(
       OnboardingStatusResponse(

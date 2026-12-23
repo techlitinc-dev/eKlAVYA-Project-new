@@ -13,6 +13,7 @@ import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
 import '../../../../core/network/api_result.dart';
+import '../../../../core/utils/text_formatter.dart';
 import '../../../../core/session/session_providers.dart';
 import '../../../../core/session/session_scope.dart';
 import '../../../../router/routes.dart';
@@ -145,7 +146,7 @@ class _ChildTestsHubPageState extends ConsumerState<ChildTestsHubPage> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    t.examType.replaceAll('_', ' '),
+                                    EklavyaTextFormatter.formatExam(t.examType),
                                     style: EklavyaTypography.body.copyWith(
                                       color: EklavyaColors.textPrimary,
                                       fontWeight: FontWeight.bold,
@@ -162,7 +163,7 @@ class _ChildTestsHubPageState extends ConsumerState<ChildTestsHubPage> {
                               ),
                             ),
                             StatusPill(
-                              label: t.status.toUpperCase(),
+                              label: EklavyaTextFormatter.formatStatus(t.status),
                               type: t.isCompleted
                                   ? StatusPillType.success
                                   : t.isUpcoming

@@ -80,6 +80,14 @@ class MockExamRepositoryForTracker implements ExamRepository {
   }) {
     throw UnimplementedError();
   }
+
+  @override
+  Future<ApiResult<void>> rescheduleDiagnosticTest({
+    required String testId,
+    required String scheduledDate,
+  }) async {
+    return const ApiSuccess(null);
+  }
 }
 
 void main() {

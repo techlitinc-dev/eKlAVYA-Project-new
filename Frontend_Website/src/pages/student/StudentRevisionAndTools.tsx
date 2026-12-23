@@ -428,10 +428,10 @@ export const StudentRevisionAndTools: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800">
+        <div className="flex flex-wrap gap-1.5 bg-slate-900 p-1.5 rounded-xl border border-slate-800">
           <button
             onClick={() => setActiveTab('due')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            className={`px-3.5 py-2 rounded-lg text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'due' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -439,7 +439,7 @@ export const StudentRevisionAndTools: React.FC = () => {
           </button>
           <button
             onClick={() => setActiveTab('flashcards')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            className={`px-3.5 py-2 rounded-lg text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'flashcards' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -447,7 +447,7 @@ export const StudentRevisionAndTools: React.FC = () => {
           </button>
           <button
             onClick={() => setActiveTab('notebooks')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            className={`px-3.5 py-2 rounded-lg text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'notebooks' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -455,7 +455,7 @@ export const StudentRevisionAndTools: React.FC = () => {
           </button>
           <button
             onClick={() => setActiveTab('errors')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            className={`px-3.5 py-2 rounded-lg text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'errors' ? 'bg-rose-600 text-white' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -463,7 +463,7 @@ export const StudentRevisionAndTools: React.FC = () => {
           </button>
           <button
             onClick={() => setActiveTab('predictor')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            className={`px-3.5 py-2 rounded-lg text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'predictor' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -471,7 +471,7 @@ export const StudentRevisionAndTools: React.FC = () => {
           </button>
           <button
             onClick={() => setActiveTab('colleges')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            className={`px-3.5 py-2 rounded-lg text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'colleges' ? 'bg-purple-600 text-white' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -479,7 +479,7 @@ export const StudentRevisionAndTools: React.FC = () => {
           </button>
           <button
             onClick={() => setActiveTab('schedule')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            className={`px-3.5 py-2 rounded-lg text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'schedule' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
             }`}
           >

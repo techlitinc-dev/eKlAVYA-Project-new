@@ -81,9 +81,12 @@ class GlassChip extends StatelessWidget {
               ],
               Text(
                 label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
                 style: EklavyaTypography.bodySmall.copyWith(
                   color: textColor,
-                  fontWeight: sel ? FontWeight.w600 : FontWeight.w400,
+                  fontWeight: sel ? FontWeight.w600 : FontWeight.w500,
                 ),
               ),
               if (onDeleted != null) ...<Widget>[

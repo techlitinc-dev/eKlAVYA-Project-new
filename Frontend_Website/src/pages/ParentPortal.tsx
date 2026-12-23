@@ -178,6 +178,10 @@ export const ParentPortal: React.FC = () => {
   const [diagFilterStatus, setDiagFilterStatus] = useState<string>('all');
   const [diagFilterExam, setDiagFilterExam] = useState<string>('all');
   const [selectedTestForDetail, setSelectedTestForDetail] = useState<any | null>(null);
+  const [editingTestDate, setEditingTestDate] = useState(false);
+  const [newTestDate, setNewTestDate] = useState('');
+  const [savingTestDate, setSavingTestDate] = useState(false);
+  const [testDateError, setTestDateError] = useState<string | null>(null);
 
   // Schedule Test Modal State (Step 3 & Step 4)
   const [showScheduleModal, setShowScheduleModal] = useState(false);
@@ -3033,14 +3037,92 @@ export const ParentPortal: React.FC = () => {
                 <span className="text-slate-400">Target Exam:</span>
                 <span className="font-bold text-white">{selectedTestForDetail.exam_type}</span>
               </div>
-              <div className="flex justify-between py-2 border-b border-slate-800">
-                <span className="text-slate-400">Scheduled Date:</span>
-                <span className="font-bold text-white">
-                  {new Date(selectedTestForDetail.scheduled_date || selectedTestForDetail.generation_date).toLocaleDateString(
-                    'en-IN',
-                    { day: 'numeric', month: 'long', year: 'numeric' }
-                  )}
-                </span>
+              <div className="py-2 border-b border-slate-800 space-y-2">
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-400">Scheduled Date:</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-white">
+                      {new Date(selectedTestForDetail.scheduled_date || selectedTestForDetail.generation_date).toLocaleDateString(
+                        'en-IN',
+                        { day: 'numeric', month: 'long', year: 'numeric' }
+                      )}
+                    </span>
+                    {['scheduled', 'pending'].includes((selectedTestForDetail.status || '').toLowerCase()) && !editingTestDate && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const base = selectedTestForDetail.scheduled_date || selectedTestForDetail.generation_date || '';
+                          setNewTestDate(base ? String(base).slice(0, 10) : new Date().toISOString().slice(0, 10));
+                          setTestDateError(null);
+                          setEditingTestDate(true);
+                        }}
+                        className="px-2 py-0.5 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Edit Date
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {editingTestDate && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <input
+                      type="date"
+                      value={newTestDate}
+                      min={new Date().toISOString().slice(0, 10)}
+                      onChange={(e) => setNewTestDate(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingTestDate || !newTestDate}
+                      onClick={async () => {
+                        setSavingTestDate(true);
+                        setTestDateError(null);
+                        try {
+                          const updated = await apiFetch(
+                            `/api/diagnostic-test/${encodeURIComponent(selectedTestForDetail.test_id)}/schedule`,
+                            {
+                              method: 'PATCH',
+                              body: JSON.stringify({ scheduled_date: newTestDate }),
+                            }
+                          );
+                          const updatedDate = updated?.scheduled_date || `${newTestDate}T09:00:00Z`;
+                          setSelectedTestForDetail((prev: any) =>
+                            prev ? { ...prev, scheduled_date: updatedDate } : prev
+                          );
+                          setDiagnosticTests((prev) =>
+                            prev.map((t) =>
+                              t.test_id === selectedTestForDetail.test_id
+                                ? { ...t, scheduled_date: updatedDate }
+                                : t
+                            )
+                          );
+                          setEditingTestDate(false);
+                        } catch (err: any) {
+                          setTestDateError(err?.message || 'Failed to update scheduled date.');
+                        } finally {
+                          setSavingTestDate(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                    >
+                      {savingTestDate ? 'Saving…' : 'Save Date'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTestDate(false);
+                        setTestDateError(null);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    {testDateError && (
+                      <div className="w-full text-[11px] text-rose-400">{testDateError}</div>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="flex justify-between py-2 border-b border-slate-800">
                 <span className="text-slate-400">Duration &amp; Size:</span>
@@ -3062,7 +3144,11 @@ export const ParentPortal: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => setSelectedTestForDetail(null)}
+              onClick={() => {
+                setSelectedTestForDetail(null);
+                setEditingTestDate(false);
+                setTestDateError(null);
+              }}
               className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold cursor-pointer"
             >
               Close Details

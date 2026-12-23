@@ -47,32 +47,39 @@ class ChildDashboardRemoteDataSourceImpl
         '/api/diagnostic-test/assigned',
         queryParameters: {'student_id': studentId},
       );
-      return _decodeTestList(response.data);
+      return _decodeTestList(response.data, fallbackStudentId: studentId);
     } on DioException catch (e) {
       if (e.response?.statusCode == 404 || e.response?.statusCode == 501) {
         final fallback = await _dio.get<dynamic>(
           '/api/diagnostic-test/student/$studentId',
         );
-        return _decodeTestList(fallback.data);
+        return _decodeTestList(fallback.data, fallbackStudentId: studentId);
       }
       rethrow;
     }
   }
 
-  List<TestMetadata> _decodeTestList(dynamic data) {
+  List<TestMetadata> _decodeTestList(
+    dynamic data, {
+    required String fallbackStudentId,
+  }) {
+    List<TestMetadata> parseList(List<dynamic> items) => items
+        .whereType<Map<String, dynamic>>()
+        .map(
+          (item) => TestMetadata.fromJson({
+            'student_id': fallbackStudentId,
+            ...item,
+          }),
+        )
+        .toList();
+
     if (data is List) {
-      return data
-          .whereType<Map<String, dynamic>>()
-          .map(TestMetadata.fromJson)
-          .toList();
+      return parseList(data);
     }
     if (data is Map<String, dynamic>) {
       final raw = data['tests'] ?? data['assigned'] ?? data['data'];
       if (raw is List) {
-        return raw
-            .whereType<Map<String, dynamic>>()
-            .map(TestMetadata.fromJson)
-            .toList();
+        return parseList(raw);
       }
     }
     return const <TestMetadata>[];

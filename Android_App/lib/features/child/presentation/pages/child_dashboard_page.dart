@@ -11,6 +11,7 @@ import '../../../../core/design_system/glass_background.dart';
 import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
+import '../../../../core/utils/text_formatter.dart';
 import '../../../../router/routes.dart';
 import '../../data/dto/child_home_dtos.dart';
 import '../controllers/child_dashboard_controller.dart';
@@ -120,7 +121,7 @@ class ChildDashboardPage extends ConsumerWidget {
                     ExamCountdownCard(
                       daysUntilExam: state.today!.daysUntilExam,
                       examLabel:
-                          'Target: ${state.today!.examScope.isNotEmpty ? state.today!.examScope.first.replaceAll('_', ' ') : 'JEE / NEET'} • ${state.today!.chatDailyCap - state.today!.chatTurnsToday} Hermes turns left today',
+                          'Target: ${state.today!.examScope.isNotEmpty ? EklavyaTextFormatter.formatExam(state.today!.examScope.first) : 'JEE / NEET'} • ${state.today!.chatDailyCap - state.today!.chatTurnsToday} Hermes turns left today',
                     ),
                     const SizedBox(height: EklavyaSpacing.space4),
                   ],
@@ -330,14 +331,20 @@ class ChildDashboardPage extends ConsumerWidget {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text(
-                                state.schedule!.examType ?? 'JEE / NEET Prep',
+                                EklavyaTextFormatter.formatExam(
+                                  state.schedule!.examType,
+                                  fallback: 'JEE / NEET Prep',
+                                ),
                                 style: EklavyaTypography.h2.copyWith(
                                   color: EklavyaColors.textPrimary,
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
                               StatusPill(
-                                label: (state.schedule!.status ?? 'ACTIVE').toUpperCase(),
+                                label: EklavyaTextFormatter.formatStatus(
+                                  state.schedule!.status,
+                                  fallback: 'Active',
+                                ),
                                 type: StatusPillType.success,
                               ),
                             ],
@@ -467,7 +474,7 @@ class _TestCard extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: EklavyaSpacing.space2),
       child: Semantics(
         button: isTappable,
-        label: '${test.examType} test, status ${_formatStatusLabel(test.status)}',
+        label: '${EklavyaTextFormatter.formatExam(test.examType)} test, status ${_formatStatusLabel(test.status)}',
         child: GestureDetector(
           onTap: isTappable ? onTap : null,
           child: GlassCard(
@@ -479,7 +486,7 @@ class _TestCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        test.examType.replaceAll('_', ' '),
+                        EklavyaTextFormatter.formatExam(test.examType),
                         style: EklavyaTypography.body.copyWith(
                           fontWeight: FontWeight.bold,
                           color: EklavyaColors.textPrimary,

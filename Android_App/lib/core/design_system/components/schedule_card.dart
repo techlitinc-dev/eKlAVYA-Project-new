@@ -79,28 +79,33 @@ class ScheduleCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Day $dayNumber',
-                    style: EklavyaTypography.h2.copyWith(
-                      color: EklavyaColors.textPrimary,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Day $dayNumber',
+                      style: EklavyaTypography.h2.copyWith(
+                        color: EklavyaColors.textPrimary,
+                      ),
                     ),
-                  ),
-                  Text(
-                    date,
-                    style: EklavyaTypography.caption.copyWith(
-                      color: EklavyaColors.textSecondary,
+                    Text(
+                      date,
+                      overflow: TextOverflow.ellipsis,
+                      style: EklavyaTypography.caption.copyWith(
+                        color: EklavyaColors.textSecondary,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              if (status != null)
+              if (status != null) ...[
+                const SizedBox(width: EklavyaSpacing.space2),
                 StatusPill(
                   status: _mapScheduleStatus(status),
                   label: status!.toUpperCase(),
                 ),
+              ],
             ],
           ),
           const SizedBox(height: EklavyaSpacing.space3),

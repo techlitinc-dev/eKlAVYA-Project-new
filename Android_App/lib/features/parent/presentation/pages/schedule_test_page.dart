@@ -527,23 +527,29 @@ class _ScheduleTestPageState extends ConsumerState<ScheduleTestPage> {
                                 ),
                               ),
 
-                              // Error Message Banner
-                              if (state.errorMessage != null) ...[
+                              // Inline Validation / Error Message Banner
+                              if (state.errorMessage != null || state.validationError != null) ...[
                                 const SizedBox(height: EklavyaSpacing.space3),
                                 GlassCard(
                                   padding: const EdgeInsets.all(EklavyaSpacing.space3),
                                   child: Row(
                                     children: [
-                                      const Icon(
-                                        Icons.error_outline_rounded,
-                                        color: EklavyaColors.error,
+                                      Icon(
+                                        state.errorMessage != null
+                                            ? Icons.error_outline_rounded
+                                            : Icons.info_outline_rounded,
+                                        color: state.errorMessage != null
+                                            ? EklavyaColors.error
+                                            : EklavyaColors.warning,
                                       ),
                                       const SizedBox(width: EklavyaSpacing.space2),
                                       Expanded(
                                         child: Text(
-                                          state.errorMessage!,
+                                          state.errorMessage ?? state.validationError!,
                                           style: EklavyaTypography.body.copyWith(
-                                            color: EklavyaColors.error,
+                                            color: state.errorMessage != null
+                                                ? EklavyaColors.error
+                                                : EklavyaColors.warning,
                                           ),
                                         ),
                                       ),
@@ -563,6 +569,7 @@ class _ScheduleTestPageState extends ConsumerState<ScheduleTestPage> {
                                 icon: state.isEditMode
                                     ? Icons.tune_rounded
                                     : Icons.check_circle_rounded,
+                                isEnabled: state.canSubmit,
                                 isLoading: state.isSubmitting,
                                 onPressed: state.canSubmit
                                     ? () async {

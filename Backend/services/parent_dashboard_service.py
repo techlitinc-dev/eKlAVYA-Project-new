@@ -439,7 +439,9 @@ class ParentDashboardService:
                 created_at=datetime.utcnow()
             )
             
-            self.db.collection("goals").document(goal_id).set(goal.model_dump())
+            self.db.collection("goals").document(goal_id).set(
+                goal.model_dump(mode="json")
+            )
             
             logger.info(f"Goal created: {goal_id}")
             return goal
@@ -492,14 +494,14 @@ class ParentDashboardService:
             
             goal_data = doc.to_dict()
             
-            # Apply updates
-            update_dict = updates.model_dump(exclude_none=True)
+            # Apply updates (use JSON mode so datetime.date serializes as ISO str for Firestore)
+            update_dict = updates.model_dump(mode="json", exclude_none=True)
             goal_data.update(update_dict)
-            
+
             # If status changed to completed, set completion timestamp
             if updates.status == "completed" and goal_data.get("status") != "completed":
-                goal_data["completed_at"] = datetime.utcnow()
-            
+                goal_data["completed_at"] = datetime.utcnow().isoformat()
+
             doc_ref.update(goal_data)
             
             logger.info(f"Goal updated: {goal_id}")

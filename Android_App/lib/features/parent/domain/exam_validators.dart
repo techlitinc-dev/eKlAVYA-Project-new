@@ -8,6 +8,7 @@ class ExamValidators {
     'JEE_ADVANCED': ['Physics', 'Chemistry', 'Mathematics'],
     'JEE_COMBO': ['Physics', 'Chemistry', 'Mathematics'],
     'NEET': ['Physics', 'Chemistry', 'Biology'],
+    'MHT_CET': ['Physics', 'Chemistry', 'Mathematics'],
   };
 
   /// Returns canonical subjects for the given exam type.

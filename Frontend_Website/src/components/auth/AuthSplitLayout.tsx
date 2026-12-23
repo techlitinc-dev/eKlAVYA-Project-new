@@ -49,13 +49,13 @@ const LearningIllustration: React.FC = () => (
     {/* Floating formula chips */}
     <g filter="url(#authSoftShadow)">
       <rect x="36" y="66" width="84" height="34" rx="12" fill="#FFFFFF" stroke="#DDD6FE" />
-      <text x="78" y="88" textAnchor="middle" fontFamily="Inter, sans-serif" fontSize="13" fontWeight="700" fill="#6D45C6">E = mc²</text>
+      <text x="78" y="88" textAnchor="middle" fontFamily="Manrope, sans-serif" fontSize="13" fontWeight="700" fill="#6D45C6">E = mc²</text>
 
       <rect x="300" y="58" width="80" height="34" rx="12" fill="#FFFFFF" stroke="#DDD6FE" />
-      <text x="340" y="80" textAnchor="middle" fontFamily="Inter, sans-serif" fontSize="13" fontWeight="700" fill="#9333EA">πr²</text>
+      <text x="340" y="80" textAnchor="middle" fontFamily="Manrope, sans-serif" fontSize="13" fontWeight="700" fill="#9333EA">πr²</text>
 
       <rect x="312" y="132" width="84" height="32" rx="12" fill="#FFFFFF" stroke="#DDD6FE" />
-      <text x="354" y="153" textAnchor="middle" fontFamily="Inter, sans-serif" fontSize="12" fontWeight="700" fill="#6D45C6">F = ma</text>
+      <text x="354" y="153" textAnchor="middle" fontFamily="Manrope, sans-serif" fontSize="12" fontWeight="700" fill="#6D45C6">F = ma</text>
     </g>
 
     {/* Ambient soft accents */}

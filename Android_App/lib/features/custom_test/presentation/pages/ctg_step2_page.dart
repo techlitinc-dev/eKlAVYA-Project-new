@@ -12,6 +12,7 @@ import '../../../../core/design_system/glass_background.dart';
 import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
+import '../../../../core/utils/text_formatter.dart';
 import '../../../../router/routes.dart';
 import '../controllers/ctg_controller.dart';
 import '../providers/custom_test_providers.dart';
@@ -86,7 +87,7 @@ class _CtgStep2PageState extends ConsumerState<CtgStep2Page> {
                       ],
                     ),
                     Text(
-                      state.difficulty.toUpperCase(),
+                      EklavyaTextFormatter.formatLabel(state.difficulty),
                       style: EklavyaTypography.caption.copyWith(
                         fontWeight: FontWeight.bold,
                         color: EklavyaColors.textSecondary,
@@ -228,7 +229,7 @@ class _CtgStep2PageState extends ConsumerState<CtgStep2Page> {
                 children: [
                   for (final d in _difficulties)
                     GlassChip(
-                      label: d,
+                      label: EklavyaTextFormatter.formatLabel(d),
                       isSelected: state.difficulty == d,
                       onSelected: (_) => controller.onDifficultyChanged(d),
                     ),

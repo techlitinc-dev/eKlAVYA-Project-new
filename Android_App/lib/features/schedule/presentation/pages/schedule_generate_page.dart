@@ -12,6 +12,7 @@ import '../../../../core/design_system/glass_background.dart';
 import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
+import '../../../../core/utils/text_formatter.dart';
 import '../../../../router/routes.dart';
 import '../controllers/schedule_generate_controller.dart';
 import '../providers/schedule_providers.dart';
@@ -339,7 +340,9 @@ class _ScheduleGeneratePageState extends ConsumerState<ScheduleGeneratePage> {
             if (state.selectedAnalytics != null)
               StatusPill(
                 status: EklavyaStatus.completed,
-                label: state.selectedAnalytics!.overview.examType,
+                label: EklavyaTextFormatter.formatExam(
+                  state.selectedAnalytics!.overview.examType,
+                ),
               ),
           ],
         ),

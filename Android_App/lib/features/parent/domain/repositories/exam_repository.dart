@@ -42,4 +42,10 @@ abstract interface class ExamRepository {
     int limit = 10,
     int offset = 0,
   });
+
+  /// Update scheduled date of a pending/scheduled diagnostic test.
+  Future<ApiResult<void>> rescheduleDiagnosticTest({
+    required String testId,
+    required String scheduledDate,
+  });
 }

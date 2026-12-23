@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Header, status
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 # Import models
 from models.diagnostic_test_models import (
@@ -582,6 +583,7 @@ async def get_assigned_diagnostic_tests(
 
         test_obj = {
             "test_id": data.get("test_id") or doc.id,
+            "student_id": doc_sid or target_sid,
             "title": f"{data.get('exam_type', 'JEE Main').replace('_', ' ')} Diagnostic Test",
             "exam_type": data.get("exam_type", "JEE_MAIN"),
             "scheduled_date": sched_dt.isoformat() if sched_dt else now.isoformat(),
@@ -1262,6 +1264,127 @@ async def get_test_status(
         "exam_type": test_data.get("exam_type", "JEE_MAIN"),
         "analytics_id": test_data.get("analytics_id"),
         "score": (test_data.get("results") or {}).get("percentage"),
+    }
+
+
+class RescheduleTestRequest(BaseModel):
+    """Request body for updating a scheduled diagnostic test date."""
+
+    scheduled_date: str = Field(..., description="New scheduled date (YYYY-MM-DD or ISO-8601)")
+
+
+@router.patch(
+    "/{test_id}/schedule",
+    response_model=dict,
+    summary="Update Diagnostic Test Scheduled Date",
+    description="Allows an authenticated parent to reschedule a pending or scheduled diagnostic test.",
+)
+async def reschedule_diagnostic_test(
+    test_id: str,
+    request: RescheduleTestRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    user_parent_id = current_user.get("parent_id")
+    is_student = current_user.get("is_student", False)
+    if is_student or not user_parent_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only parents can reschedule diagnostic tests.",
+        )
+
+    db = get_firestore_client()
+    doc_ref = db.collection("diagnostic_tests").document(test_id)
+    doc = doc_ref.get()
+    if not doc.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Diagnostic test not found: {test_id}",
+        )
+
+    test_data = doc.to_dict() or {}
+    student_id = test_data.get("student_id") or test_data.get("child_id") or ""
+    doc_pid = test_data.get("parent_id")
+
+    if doc_pid and doc_pid != user_parent_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Parent does not have access to this diagnostic test.",
+        )
+    if student_id:
+        from services.child_service import ChildService
+        try:
+            child = ChildService.get_child_by_id(student_id)
+            if child and child.parent_id != user_parent_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Parent does not have access to this student's test.",
+                )
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+
+    doc_status = (test_data.get("status") or "scheduled").lower().strip()
+    if doc_status not in ("scheduled", "pending"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot reschedule a test with status '{doc_status}'.",
+        )
+
+    raw_date = (request.scheduled_date or "").strip()
+    if not raw_date:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="scheduled_date is required.",
+        )
+
+    try:
+        parsed_dt = parse_datetime_flexible(raw_date)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid scheduled_date format. Use YYYY-MM-DD or ISO-8601.",
+        )
+
+    today_utc = datetime.now(timezone.utc).date()
+    if parsed_dt.date() < today_utc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Scheduled date cannot be in the past.",
+        )
+
+    # Preserve YYYY-MM-DD at 09:00:00Z if date-only was sent
+    if len(raw_date) == 10:
+        scheduled_iso = f"{raw_date}T09:00:00Z"
+    else:
+        scheduled_iso = parsed_dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    doc_ref.update({
+        "scheduled_date": scheduled_iso,
+        "updated_at": now_iso,
+    })
+
+    if student_id:
+        try:
+            sel_ref = db.collection("exam_selections").document(student_id)
+            sel_doc = sel_ref.get()
+            if sel_doc.exists:
+                sel_data = sel_doc.to_dict() or {}
+                if not sel_data.get("diagnostic_test_id") or sel_data.get("diagnostic_test_id") == test_id:
+                    sel_ref.update({
+                        "exam_date": parsed_dt.date().isoformat(),
+                        "updated_at": now_iso,
+                    })
+        except Exception as exc:
+            logger.warning(f"Failed to sync exam_selections date for {student_id}: {exc}")
+
+    logger.info(f"Rescheduled test {test_id} to {scheduled_iso} by parent {user_parent_id}")
+    return {
+        "test_id": test_id,
+        "scheduled_date": scheduled_iso,
+        "status": doc_status,
+        "message": "Diagnostic test scheduled date updated successfully",
     }
 
 

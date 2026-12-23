@@ -264,7 +264,7 @@ void main() {
       await tester.tap(find.text('Errors'));
       await tester.pumpAndSettle();
 
-      expect(find.text('CONCEPTUAL'), findsOneWidget);
+      expect(find.text('Conceptual'), findsNWidgets(2));
       expect(find.textContaining('Your answer: A'), findsOneWidget);
       expect(find.text('+10 pts — Mark Mastered'), findsOneWidget);
     });
@@ -459,7 +459,7 @@ void main() {
       // Switch back to Practice -> entry returns
       await tester.tap(find.byKey(const Key('err_source_practice')));
       await tester.pumpAndSettle();
-      expect(find.text('CONCEPTUAL'), findsOneWidget);
+      expect(find.text('Conceptual'), findsNWidgets(2));
 
       // Re-attempt opens inline prompt
       await tester.tap(find.byKey(const Key('err_reattempt_err_1')));

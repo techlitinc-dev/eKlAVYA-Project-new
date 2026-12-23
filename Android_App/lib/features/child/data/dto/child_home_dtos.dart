@@ -32,6 +32,7 @@ class TestMetadata {
     required this.examType,
     required this.studentId,
     this.generationDate,
+    this.scheduledDate,
     this.startDate,
     this.submissionDate,
     required this.status,
@@ -48,6 +49,9 @@ class TestMetadata {
 
   @JsonKey(name: 'generation_date', fromJson: _dateToString)
   final String? generationDate;
+
+  @JsonKey(name: 'scheduled_date', fromJson: _dateToString)
+  final String? scheduledDate;
 
   @JsonKey(name: 'start_date', fromJson: _dateToString)
   final String? startDate;

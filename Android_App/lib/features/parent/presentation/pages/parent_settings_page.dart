@@ -6,13 +6,12 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/config/app_config.dart';
 import '../../../../core/motion/haptics.dart';
 import '../../../../core/design_system/components/glass_button.dart';
-import '../../../../core/design_system/components/glass_card.dart';
 import '../../../../core/design_system/components/glass_dialog.dart';
 import '../../../../core/design_system/components/skeleton_loader.dart';
 import '../../../../core/design_system/components/status_pill.dart';
-import '../../../../core/design_system/glass_background.dart';
 import '../../../../core/design_system/tokens/colors.dart';
 import '../../../../core/design_system/tokens/design_tokens.dart';
+import '../../../../core/design_system/tokens/elevation.dart';
 import '../../../../core/network/api_result.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../../core/session/session_providers.dart';
@@ -384,20 +383,28 @@ class ParentSettingsPage extends ConsumerWidget {
     });
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: Text(role == Role.child ? 'Student Settings' : 'Parent Settings'),
-        backgroundColor: Colors.transparent,
+        title: Text(
+          role == Role.child ? 'Student Settings' : 'Parent Settings',
+          style: const TextStyle(
+            color: Colors.black,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        backgroundColor: EklavyaColors.pearl,
+        foregroundColor: Colors.black,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh_rounded),
+            icon: const Icon(Icons.refresh_rounded, color: Colors.black),
             tooltip: 'Refresh',
             onPressed: state.loading ? null : controller.loadSettings,
           ),
         ],
       ),
-      body: GlassBackground(
-        child: SafeArea(
+      body: SafeArea(
           child: state.loading
               ? const Padding(
                   padding: EdgeInsets.all(DesignTokens.spacing16),
@@ -445,16 +452,27 @@ class ParentSettingsPage extends ConsumerWidget {
                       ],
 
                       // Haptics / Vibration Toggle (Task 14.2)
-                      GlassCard(
+                      _SolidSettingsCard(
                         padding: const EdgeInsets.symmetric(
                           horizontal: DesignTokens.spacing12,
                           vertical: DesignTokens.spacing4,
                         ),
                         child: SwitchListTile(
                           key: const Key('settings_vibration_switch'),
-                          title: const Text('Vibration'),
+                          title: const Text(
+                            'Vibration',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.black,
+                            ),
+                          ),
                           subtitle: const Text(
                             'Haptic feedback on palette, chip, and submit taps',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.black54,
+                            ),
                           ),
                           value: ref.watch(vibrationEnabledProvider),
                           onChanged: (v) => ref
@@ -483,7 +501,6 @@ class ParentSettingsPage extends ConsumerWidget {
                     ],
                   ),
                 ),
-        ),
       ),
     );
   }
@@ -514,6 +531,38 @@ class ParentSettingsPage extends ConsumerWidget {
   }
 }
 
+class _SolidSettingsCard extends StatelessWidget {
+  const _SolidSettingsCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(DesignTokens.spacing16),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(20);
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        border: Border.all(color: EklavyaColors.glassBorder, width: 1),
+        boxShadow: EklavyaElevation.smShadow,
+      ),
+      child: Material(
+        color: EklavyaColors.pearl,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: padding,
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
 class _ProfileCard extends StatelessWidget {
   const _ProfileCard({
     required this.role,
@@ -532,7 +581,7 @@ class _ProfileCard extends StatelessWidget {
     final isStudent = role == Role.child;
     final name = displayName ?? (isStudent ? 'Student Account' : 'Parent Account');
 
-    return GlassCard(
+    return _SolidSettingsCard(
       child: Row(
         children: [
           CircleAvatar(
@@ -560,7 +609,7 @@ class _ProfileCard extends StatelessWidget {
                         style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
-                          color: Colors.white,
+                          color: Colors.black,
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -576,12 +625,12 @@ class _ProfileCard extends StatelessWidget {
                   const SizedBox(height: DesignTokens.spacing4),
                   Row(
                     children: [
-                      const Icon(Icons.email_outlined, size: 14, color: Colors.white60),
+                      const Icon(Icons.email_outlined, size: 14, color: Colors.black87),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
                           email!,
-                          style: const TextStyle(color: Colors.white70, fontSize: 13),
+                          style: const TextStyle(color: Colors.black87, fontSize: 13),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
@@ -592,11 +641,11 @@ class _ProfileCard extends StatelessWidget {
                   const SizedBox(height: DesignTokens.spacing4),
                   Row(
                     children: [
-                      const Icon(Icons.phone_outlined, size: 14, color: Colors.white60),
+                      const Icon(Icons.phone_outlined, size: 14, color: Colors.black87),
                       const SizedBox(width: 6),
                       Text(
                         phone!,
-                        style: const TextStyle(color: Colors.white70, fontSize: 13),
+                        style: const TextStyle(color: Colors.black87, fontSize: 13),
                       ),
                     ],
                   ),
@@ -621,7 +670,7 @@ class _NotificationPreferencesCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GlassCard(
+    return _SolidSettingsCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -636,7 +685,7 @@ class _NotificationPreferencesCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
-                    color: Colors.white,
+                    color: Colors.black,
                   ),
                 ),
               ),
@@ -653,9 +702,9 @@ class _NotificationPreferencesCard extends StatelessWidget {
           const SizedBox(height: DesignTokens.spacing4),
           const Text(
             'Configure real-time alerts and report deliveries.',
-            style: TextStyle(fontSize: 12, color: Colors.white54),
+            style: TextStyle(fontSize: 12, color: Colors.black54),
           ),
-          const Divider(color: Colors.white12, height: 24),
+          const Divider(color: EklavyaColors.glassBorder, height: 24),
           _ToggleItem(
             label: 'Missed Study Days Alert',
             subtitle: 'Notify when child misses a scheduled study session',
@@ -698,7 +747,7 @@ class _NotificationPreferencesCard extends StatelessWidget {
             value: state.achievementNotifications,
             onChanged: (v) => onToggle('achievementNotifications', v),
           ),
-          const Divider(color: Colors.white12, height: 16),
+          const Divider(color: EklavyaColors.glassBorder, height: 16),
           _ToggleItem(
             label: 'Email Notifications',
             subtitle: 'Send alerts to your registered email address',
@@ -751,14 +800,14 @@ class _ToggleItem extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w500,
-                    color: enabled ? Colors.white : Colors.white38,
+                    color: enabled ? Colors.black : Colors.black38,
                   ),
                 ),
                 Text(
                   subtitle,
                   style: const TextStyle(
                     fontSize: 12,
-                    color: Colors.white54,
+                    color: Colors.black54,
                   ),
                 ),
               ],
@@ -782,7 +831,7 @@ class _QuickActionsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GlassCard(
+    return _SolidSettingsCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -791,10 +840,32 @@ class _QuickActionsCard extends StatelessWidget {
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.bold,
-              color: Colors.white,
+              color: Colors.black,
             ),
           ),
           const SizedBox(height: DesignTokens.spacing12),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: EklavyaColors.primaryStrong.withAlpha(0x26),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Icon(Icons.workspace_premium_rounded,
+                  color: EklavyaColors.primaryStrong),
+            ),
+            title: const Text('Subscription & Billing',
+                style: TextStyle(color: Colors.black)),
+            subtitle: const Text(
+              'Manage plans, upgrade to Premium, and view invoices',
+              style: TextStyle(color: Colors.black54, fontSize: 12),
+            ),
+            trailing:
+                const Icon(Icons.chevron_right_rounded, color: Colors.black87),
+            onTap: () => context.push(AppRoutes.parentSubscription),
+          ),
+          const Divider(color: EklavyaColors.glassBorder, height: 16),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: Container(
@@ -805,12 +876,12 @@ class _QuickActionsCard extends StatelessWidget {
               ),
               child: const Icon(Icons.bar_chart_rounded, color: EklavyaColors.secondary),
             ),
-            title: const Text('Weekly Progress Report', style: TextStyle(color: Colors.white)),
+            title: const Text('Weekly Progress Report', style: TextStyle(color: Colors.black)),
             subtitle: const Text(
               'View detailed weekly performance and subject breakdowns',
-              style: TextStyle(color: Colors.white54, fontSize: 12),
+              style: TextStyle(color: Colors.black54, fontSize: 12),
             ),
-            trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+            trailing: const Icon(Icons.chevron_right_rounded, color: Colors.black87),
             onTap: () {
               if (childId != null && childId!.isNotEmpty) {
                 context.push(AppRoutes.parentReportsPath(childId!));
@@ -819,7 +890,7 @@ class _QuickActionsCard extends StatelessWidget {
               }
             },
           ),
-          const Divider(color: Colors.white12, height: 16),
+          const Divider(color: EklavyaColors.glassBorder, height: 16),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: Container(
@@ -830,12 +901,12 @@ class _QuickActionsCard extends StatelessWidget {
               ),
               child: const Icon(Icons.swap_horiz_rounded, color: Colors.blueAccent),
             ),
-            title: const Text('Switch to Child Mode', style: TextStyle(color: Colors.white)),
+            title: const Text('Switch to Child Mode', style: TextStyle(color: Colors.black)),
             subtitle: const Text(
               'Switch to child student login (isolated sessions)',
-              style: TextStyle(color: Colors.white54, fontSize: 12),
+              style: TextStyle(color: Colors.black54, fontSize: 12),
             ),
-            trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+            trailing: const Icon(Icons.chevron_right_rounded, color: Colors.black87),
             onTap: () {
               context.push(AppRoutes.loginChild);
             },
@@ -851,7 +922,7 @@ class _StudentDeviceSwitchingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GlassCard(
+    return _SolidSettingsCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -864,7 +935,7 @@ class _StudentDeviceSwitchingCard extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
-                  color: Colors.white,
+                  color: Colors.black,
                 ),
               ),
             ],
@@ -872,21 +943,21 @@ class _StudentDeviceSwitchingCard extends StatelessWidget {
           const SizedBox(height: DesignTokens.spacing8),
           const Text(
             'Multiple children on one device use isolated sessions. To switch students, sign out here first and sign in with another student account.',
-            style: TextStyle(fontSize: 12, color: Colors.white70),
+            style: TextStyle(fontSize: 12, color: Colors.black87),
           ),
-          const Divider(color: Colors.white12, height: 24),
+          const Divider(color: EklavyaColors.glassBorder, height: 24),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.family_restroom_rounded,
                 color: EklavyaColors.primary),
             title: const Text('Switch to Parent Mode',
-                style: TextStyle(color: Colors.white)),
+                style: TextStyle(color: Colors.black)),
             subtitle: const Text(
               'Open parent login without disturbing your student session',
-              style: TextStyle(color: Colors.white54, fontSize: 12),
+              style: TextStyle(color: Colors.black54, fontSize: 12),
             ),
             trailing:
-                const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+                const Icon(Icons.chevron_right_rounded, color: Colors.black87),
             onTap: () => context.push(AppRoutes.parentLogin),
           ),
         ],
@@ -908,7 +979,7 @@ class _EnvironmentFooterCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GlassCard(
+    return _SolidSettingsCard(
       key: const Key('settings_env_footer'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -918,18 +989,18 @@ class _EnvironmentFooterCard extends StatelessWidget {
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.bold,
-              color: Colors.white,
+              color: Colors.black,
             ),
           ),
           const SizedBox(height: DesignTokens.spacing4),
           const Text(
             'eKlAVYA Android v1.0.0+1',
-            style: TextStyle(fontSize: 12, color: Colors.white70),
+            style: TextStyle(fontSize: 12, color: Colors.black87),
           ),
           const SizedBox(height: DesignTokens.spacing4),
           Text(
             'Mode: $_buildMode • API: ${appConfig.baseUrl}',
-            style: const TextStyle(fontSize: 12, color: Colors.white54),
+            style: const TextStyle(fontSize: 12, color: Colors.black54),
           ),
         ],
       ),

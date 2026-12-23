@@ -129,13 +129,17 @@ class _GlassProgressState extends State<GlassProgress>
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
-                Text(
-                  widget.label!,
-                  style: EklavyaTypography.caption.copyWith(
-                    color: EklavyaColors.textSecondary,
+                Expanded(
+                  child: Text(
+                    widget.label!,
+                    overflow: TextOverflow.ellipsis,
+                    style: EklavyaTypography.caption.copyWith(
+                      color: EklavyaColors.textSecondary,
+                    ),
                   ),
                 ),
-                if (percentInt != null)
+                if (percentInt != null) ...<Widget>[
+                  const SizedBox(width: EklavyaSpacing.s2),
                   Text(
                     '$percentInt%',
                     style: EklavyaTypography.caption.copyWith(
@@ -143,6 +147,7 @@ class _GlassProgressState extends State<GlassProgress>
                       fontWeight: FontWeight.w600,
                     ),
                   ),
+                ],
               ],
             ),
             const SizedBox(height: EklavyaSpacing.s1),

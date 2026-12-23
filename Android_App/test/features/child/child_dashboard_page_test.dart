@@ -303,7 +303,7 @@ void main() {
 
       // Section independence: Schedule still loads and displays!
       expect(find.text('My Study Schedule'), findsOneWidget);
-      expect(find.text('JEE MAIN'), findsOneWidget);
+      expect(find.text('JEE Main'), findsOneWidget);
       expect(find.text('60 study days planned'), findsOneWidget);
     });
 

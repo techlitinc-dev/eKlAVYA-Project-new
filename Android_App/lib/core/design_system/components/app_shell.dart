@@ -184,9 +184,10 @@ class EklavyaAppShell extends StatelessWidget {
                               Text(
                                 item.label,
                                 maxLines: 1,
+                                softWrap: false,
                                 overflow: TextOverflow.ellipsis,
                                 style: EklavyaTypography.caption.copyWith(
-                                  fontSize: 11.0,
+                                  fontSize: 12.0,
                                   fontWeight: selected
                                       ? FontWeight.w600
                                       : FontWeight.w500,

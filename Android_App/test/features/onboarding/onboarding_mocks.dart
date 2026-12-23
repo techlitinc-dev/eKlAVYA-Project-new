@@ -106,6 +106,13 @@ class MockExamRepository implements ExamRepository {
       throw UnimplementedError();
 
   @override
+  Future<ApiResult<void>> rescheduleDiagnosticTest({
+    required String testId,
+    required String scheduledDate,
+  }) async =>
+      const ApiSuccess(null);
+
+  @override
   Future<ApiResult<OnboardingStatusResponse>> getOnboardingStatus({required String parentId}) async =>
       throw UnimplementedError();
 

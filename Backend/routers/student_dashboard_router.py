@@ -9,7 +9,7 @@ Version: 1.0.0
 """
 
 import logging
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query, status
 

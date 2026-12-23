@@ -74,6 +74,14 @@ class MockExamRepository implements ExamRepository {
   }
 
   @override
+  Future<ApiResult<void>> rescheduleDiagnosticTest({
+    required String testId,
+    required String scheduledDate,
+  }) async {
+    return const ApiSuccess(null);
+  }
+
+  @override
   Future<ApiResult<ExamSelectionResponse>> updateExamPreferences({
     required String parentId,
     required String childId,
@@ -244,22 +252,31 @@ void main() {
       await tester.pumpWidget(buildTestWidget());
       await tester.pumpAndSettle();
 
-      // Initially weights are 0, remaining is 100% left
-      expect(find.text('100% left'), findsOneWidget);
+      // Initially balanced weights sum to 100%
+      expect(find.text('Total: 100%'), findsOneWidget);
 
-      // Increase Physics weight by tapping + button (+5 multiple times)
+      final subButtons = find.byTooltip('Decrease 5%');
       final addButtons = find.byTooltip('Increase 5%');
+      expect(subButtons, findsWidgets);
       expect(addButtons, findsWidgets);
-      await tester.ensureVisible(addButtons.first);
+      await tester.ensureVisible(subButtons.first);
 
-      // Tap + button 20 times for first subject (Physics) -> 100%
-      for (int i = 0; i < 20; i++) {
-        await tester.tap(addButtons.first);
-        await tester.pump();
-      }
+      // Decrease by 5% -> 5% left
+      await tester.tap(subButtons.first);
       await tester.pumpAndSettle();
+      expect(find.text('5% left'), findsOneWidget);
 
-      // Now total should equal 100%
+      // Increase by 10% -> Over by 5%
+      await tester.ensureVisible(addButtons.first);
+      await tester.tap(addButtons.first);
+      await tester.pump();
+      await tester.tap(addButtons.first);
+      await tester.pumpAndSettle();
+      expect(find.text('Over by 5%'), findsOneWidget);
+
+      // Decrease by 5% -> back to Total: 100%
+      await tester.tap(subButtons.first);
+      await tester.pumpAndSettle();
       expect(find.text('Total: 100%'), findsOneWidget);
     });
 

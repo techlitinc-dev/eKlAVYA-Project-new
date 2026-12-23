@@ -83,6 +83,12 @@ class MockExamRemoteDataSource implements ExamRemoteDataSource {
   }) async {
     return mockDiagnosticTests ?? const [];
   }
+
+  @override
+  Future<void> rescheduleDiagnosticTest({
+    required String testId,
+    required String scheduledDate,
+  }) async {}
 }
 
 void main() {
