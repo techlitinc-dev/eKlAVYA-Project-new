@@ -59,6 +59,7 @@ class ScheduledTestsTrackerController extends StateNotifier<ScheduledTestsTracke
     final result = await _examRepo.getStudentDiagnosticTests(
       studentId: _studentId,
     );
+    if (!mounted) return;
 
     if (result is ApiSuccess<List<TestMetadata>>) {
       final list = result.data;
@@ -76,17 +77,17 @@ class ScheduledTestsTrackerController extends StateNotifier<ScheduledTestsTracke
     }
   }
 
-  /// Updates the scheduled date of a pending/scheduled diagnostic test.
+  /// Updates the scheduled date and time of a pending/scheduled diagnostic test.
   Future<String?> rescheduleTest({
     required String testId,
     required DateTime newDate,
   }) async {
-    final ymd =
-        '${newDate.year.toString().padLeft(4, '0')}-${newDate.month.toString().padLeft(2, '0')}-${newDate.day.toString().padLeft(2, '0')}';
+    final isoDateTime = newDate.toUtc().toIso8601String();
     final result = await _examRepo.rescheduleDiagnosticTest(
       testId: testId,
-      scheduledDate: ymd,
+      scheduledDate: isoDateTime,
     );
+    if (!mounted) return null;
     switch (result) {
       case ApiSuccess():
         await loadTests();

@@ -145,9 +145,9 @@ void main() {
     });
   });
 
-  group('Typography tokens (Inter-equivalent Light Lavender scale)', () {
+  group('Typography tokens (Manrope Light Lavender scale)', () {
     test('font family, sizes, weights, line heights, and textPrimary defaults', () {
-      expect(EklavyaTypography.fontFamily, equals('Inter'));
+      expect(EklavyaTypography.fontFamily, equals('Manrope'));
 
       expect(EklavyaTypography.display.fontSize, equals(32.0));
       expect(EklavyaTypography.display.fontWeight, equals(FontWeight.w700));
@@ -166,27 +166,27 @@ void main() {
 
       expect(EklavyaTypography.h3.fontSize, equals(18.0));
       expect(EklavyaTypography.h3.fontWeight, equals(FontWeight.w600));
-      expect(EklavyaTypography.h3.height, closeTo(26.0 / 18.0, 0.001));
+      expect(EklavyaTypography.h3.height, closeTo(25.0 / 18.0, 0.001));
       expect(EklavyaTypography.h3.color, equals(EklavyaColors.textPrimary));
 
-      expect(EklavyaTypography.body.fontSize, equals(16.0));
+      expect(EklavyaTypography.body.fontSize, equals(15.5));
       expect(EklavyaTypography.body.fontWeight, equals(FontWeight.w400));
-      expect(EklavyaTypography.body.height, closeTo(24.0 / 16.0, 0.001));
+      expect(EklavyaTypography.body.height, closeTo(23.0 / 15.5, 0.001));
       expect(EklavyaTypography.body.color, equals(EklavyaColors.textPrimary));
 
       expect(EklavyaTypography.bodySmall.fontSize, equals(14.0));
-      expect(EklavyaTypography.bodySmall.fontWeight, equals(FontWeight.w400));
+      expect(EklavyaTypography.bodySmall.fontWeight, equals(FontWeight.w500));
       expect(EklavyaTypography.bodySmall.height, closeTo(20.0 / 14.0, 0.001));
       expect(EklavyaTypography.bodySmall.color, equals(EklavyaColors.textPrimary));
 
-      expect(EklavyaTypography.caption.fontSize, equals(12.0));
-      expect(EklavyaTypography.caption.fontWeight, equals(FontWeight.w500));
-      expect(EklavyaTypography.caption.height, closeTo(16.0 / 12.0, 0.001));
+      expect(EklavyaTypography.caption.fontSize, equals(12.5));
+      expect(EklavyaTypography.caption.fontWeight, equals(FontWeight.w400));
+      expect(EklavyaTypography.caption.height, closeTo(17.0 / 12.5, 0.001));
       expect(EklavyaTypography.caption.color, equals(EklavyaColors.textPrimary));
 
-      expect(EklavyaTypography.button.fontSize, equals(16.0));
+      expect(EklavyaTypography.button.fontSize, equals(15.0));
       expect(EklavyaTypography.button.fontWeight, equals(FontWeight.w600));
-      expect(EklavyaTypography.button.height, closeTo(24.0 / 16.0, 0.001));
+      expect(EklavyaTypography.button.height, closeTo(20.0 / 15.0, 0.001));
       expect(EklavyaTypography.button.color, equals(EklavyaColors.textPrimary));
     });
   });

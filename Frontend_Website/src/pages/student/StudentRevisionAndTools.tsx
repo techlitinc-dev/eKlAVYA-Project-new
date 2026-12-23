@@ -366,6 +366,7 @@ export const StudentRevisionAndTools: React.FC = () => {
         }),
       });
       setPredResult(res);
+      setCollegeExam(predExam.toUpperCase());
     } catch (err: any) {
       setPredResult(null);
       const cleanMsg = String(err?.message || '').replace(/^HTTP \d+:\s*/, '');

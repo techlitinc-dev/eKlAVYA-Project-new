@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/legacy.dart';
 import '../../../../core/network/api_error.dart';
 import '../../../../core/network/api_result.dart';
+import '../../../../core/session/session.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../../core/session/session_providers.dart';
+import '../../../../core/session/session_scope.dart';
 import '../../../auth/data/dto/auth_dtos.dart';
 import '../../data/dto/onboarding_dtos.dart';
 import '../../data/datasources/parent_monitoring_remote_data_source.dart';
@@ -141,6 +145,10 @@ class ParentDashboardController extends StateNotifier<ParentDashboardUiState> {
         _sessionManager = sessionManager,
         _monitoring = monitoring,
         super(const ParentDashboardUiState()) {
+    _lastParentActorId = _sessionManager.currentSession?.role == Role.parent
+        ? _sessionManager.currentSession?.actorId
+        : null;
+    _sessionSub = _sessionManager.activeSession.listen(_onSessionChanged);
     loadDashboard();
   }
 
@@ -148,10 +156,41 @@ class ParentDashboardController extends StateNotifier<ParentDashboardUiState> {
   final OnboardingRepository _onboardingRepo;
   final SessionManager _sessionManager;
   final ParentMonitoringRemoteDataSource? _monitoring;
+  StreamSubscription<Session?>? _sessionSub;
+  String? _lastParentActorId;
 
   // Stored in-memory cache for offline fallback per text.md §12
   ChildDashboard? _cachedDashboard;
   bool? _cachedOnboardingComplete;
+
+  Future<void> _onSessionChanged(Session? session) async {
+    if (session != null && session.role == Role.parent) {
+      if (_lastParentActorId != session.actorId) {
+        _lastParentActorId = session.actorId;
+        _cachedDashboard = null;
+        _cachedOnboardingComplete = null;
+        state = const ParentDashboardUiState();
+        await loadDashboard();
+      }
+      return;
+    }
+
+    // Clear cached parent data only if the parent session itself was cleared
+    // (preserves isolated parent state when temporarily switching to child).
+    final storedParent = await _sessionManager.getSession(Role.parent);
+    if (storedParent == null && _lastParentActorId != null) {
+      _lastParentActorId = null;
+      _cachedDashboard = null;
+      _cachedOnboardingComplete = null;
+      state = const ParentDashboardUiState(loading: false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _sessionSub?.cancel();
+    super.dispose();
+  }
 
   Future<void> loadDashboard([String? targetChildId]) async {
     state = state.copyWith(loading: true, error: () => null, isOffline: false);

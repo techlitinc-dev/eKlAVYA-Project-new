@@ -306,16 +306,19 @@ class AIHubAdmissionsService:
         )
         resp = model.generate_content(
             [prompt, {"mime_type": mime, "data": image_bytes}],
-            generation_config={"temperature": 0.0, "response_mime_type": "application/json"},
+            generation_config={"temperature": 0.0},
         )
-        raw = (resp.text or "").strip()
+        from utils.gemini_client import GeminiClient
+
+        raw = GeminiClient._extract_text(resp)
         if not raw:
             return {"readable": False, "confidence": 0.0, "text": ""}
         try:
             parsed = json.loads(raw)
         except json.JSONDecodeError:
-            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
-            parsed = json.loads(cleaned)
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE).strip()
+            match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+            parsed = json.loads(match.group(0) if match else cleaned)
         if not isinstance(parsed, dict):
             raise ValueError("Unexpected OCR response format.")
         return parsed

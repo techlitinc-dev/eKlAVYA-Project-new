@@ -1617,6 +1617,31 @@ async def submit_test(
         "updated_at": now_iso
     })
 
+    # Persist a submission summary document in `test_submissions` so
+    # SuperAdmin monitoring and parent weekly reports see it immediately.
+    try:
+        db.collection("test_submissions").document(f"sub_{test_id}").set({
+            "submission_id": f"sub_{test_id}",
+            "test_id": test_id,
+            "student_id": doc_sid or caller_sid,
+            "parent_id": test_data.get("parent_id"),
+            "exam_type": test_data.get("exam_type"),
+            "total_score": total_score,
+            "total_marks": total_marks,
+            "percentage": percentage,
+            "accuracy": percentage,
+            "correct_count": correct_count,
+            "incorrect_count": incorrect_count,
+            "unattempted_count": unattempted_count,
+            "section_scores": section_scores,
+            "time_taken": results_data["time_taken"],
+            "submitted_at": results_data["submission_time"],
+            "submission_time": results_data["submission_time"],
+            "status": "completed",
+        })
+    except Exception as exc:
+        logger.warning(f"Failed to mirror submission to test_submissions for {test_id}: {exc}")
+
     # Auto-generate the AI analytics report in the background so the Parent
     # Portal's study-plan gate (which lists analytics_reports) sees the
     # completed diagnostic even if the student never visits the analytics

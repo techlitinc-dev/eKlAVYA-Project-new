@@ -16,6 +16,7 @@ import '../../../../core/design_system/tokens/shapes.dart';
 import '../../../../core/design_system/tokens/spacing.dart';
 import '../../../../core/design_system/tokens/typography.dart';
 import '../../../../core/session/session_providers.dart';
+import '../../../../core/utils/text_formatter.dart';
 import '../../../../router/routes.dart';
 import '../../../test_engine/data/datasources/cbt_local_store.dart';
 import '../../../test_engine/data/models/cbt_models.dart';
@@ -323,17 +324,21 @@ class _ChildTestInstructionsPageState
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
-                                (widget.examType ??
-                                        state.metadata?.examType ??
-                                        'DIAGNOSTIC TEST')
-                                    .replaceAll('_', ' '),
-                                style: EklavyaTypography.caption.copyWith(
-                                  color: EklavyaColors.primaryVariant,
-                                  fontWeight: FontWeight.bold,
-                                  letterSpacing: 1.2,
+                              Expanded(
+                                child: Text(
+                                  EklavyaTextFormatter.formatExam(
+                                    widget.examType ?? state.metadata?.examType,
+                                    fallback: 'Diagnostic Test',
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                  style: EklavyaTypography.caption.copyWith(
+                                    color: EklavyaColors.primaryVariant,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 1.0,
+                                  ),
                                 ),
                               ),
+                              const SizedBox(width: EklavyaSpacing.space2),
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: EklavyaSpacing.space2,

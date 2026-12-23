@@ -526,6 +526,7 @@ class _CutoffsTabState extends ConsumerState<_CutoffsTab> {
     (value: 'jee_advanced', label: 'IITs'),
     (value: 'jee_main', label: 'NITs / IIITs'),
     (value: 'neet', label: 'Medical'),
+    (value: 'mht_cet', label: 'MHT-CET'),
   ];
 
   @override

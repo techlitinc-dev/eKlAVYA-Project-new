@@ -6,6 +6,9 @@ abstract interface class PaymentRemoteDataSource {
   /// GET `/api/payment/plans`
   Future<List<PaymentPlanDto>> getPlans();
 
+  /// GET `/api/payment/checkout-config`
+  Future<bool> getCheckoutConfig();
+
   /// POST `/api/payment/create-order` `{parent_id?, plan_id}`
   Future<PaymentOrderDto> createOrder({
     required String planId,
@@ -46,6 +49,13 @@ class PaymentRemoteDataSourceImpl implements PaymentRemoteDataSource {
           .toList();
     }
     return const [];
+  }
+
+  @override
+  Future<bool> getCheckoutConfig() async {
+    final response =
+        await _dio.get<Map<String, dynamic>>('/api/payment/checkout-config');
+    return (response.data?['checkout_enabled'] as bool?) ?? true;
   }
 
   @override

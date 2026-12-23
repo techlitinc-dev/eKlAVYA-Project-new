@@ -10,6 +10,7 @@ import '../../../../core/design_system/glass_background.dart';
 import '../../../../core/design_system/tokens/design_tokens.dart';
 import '../../../../core/network/api_result.dart';
 import '../../data/dto/parent_dtos.dart';
+import '../controllers/parent_dashboard_controller.dart';
 import '../providers/parent_providers.dart';
 
 /// State for the weekly report screen.
@@ -62,10 +63,15 @@ class WeeklyReportController extends StateNotifier<WeeklyReportState> {
   final dynamic _repository;
 
   Future<void> loadReport({String? weekStart}) async {
+    if (state.childId.isEmpty) {
+      state = state.copyWith(isLoading: false, errorMessage: () => null);
+      return;
+    }
     state = state.copyWith(isLoading: true, errorMessage: () => null);
 
     final targetWeek = weekStart ?? state.weekStart;
     final result = await _repository.getWeeklyReport(state.childId, weekStart: targetWeek);
+    if (!mounted) return;
 
     if (result is ApiSuccess<WeeklyReport>) {
       state = state.copyWith(
@@ -120,8 +126,35 @@ class WeeklyReportPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(weeklyReportControllerProvider(childId));
-    final controller = ref.read(weeklyReportControllerProvider(childId).notifier);
+    final effectiveChildId = childId.isNotEmpty
+        ? childId
+        : (ref.watch(parentDashboardControllerProvider).childId ?? '');
+    if (effectiveChildId.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('Weekly Progress Report'),
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+        ),
+        body: const GlassBackground(
+          child: SafeArea(
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.all(DesignTokens.spacing16),
+                child: EmptyState(
+                  title: 'No Child Profile',
+                  message: 'Add a child profile first to view weekly progress reports.',
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final state = ref.watch(weeklyReportControllerProvider(effectiveChildId));
+    final controller =
+        ref.read(weeklyReportControllerProvider(effectiveChildId).notifier);
     final textTheme = Theme.of(context).textTheme;
     final report = state.report;
 

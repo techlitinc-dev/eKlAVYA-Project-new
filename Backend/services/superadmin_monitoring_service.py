@@ -813,11 +813,46 @@ def read_test_submissions(
     wanted_exam = exam_type.strip().lower() if exam_type else None
     wanted_type = submission_type.strip().lower() if submission_type else None
 
+    seen_diag_test_ids: set = set()
     for doc in db.collection("test_submissions").stream():
         data = _doc_dict(doc, "submission_id")
         if "test_id" not in data:
             data["test_id"] = doc.id
         formatted = _format_diagnostic_submission_item(data)
+        if formatted.get("test_id"):
+            seen_diag_test_ids.add(str(formatted["test_id"]))
+        if test_id and formatted.get("test_id") != test_id:
+            continue
+        if wanted_type and wanted_type != "all" and formatted.get("type") != wanted_type:
+            continue
+        if wanted_exam and wanted_exam != "all":
+            if str(formatted.get("exam_type") or "").lower() != wanted_exam:
+                continue
+        submissions.append(formatted)
+
+    # Fallback: include completed `diagnostic_tests` that haven't been mirrored to `test_submissions`
+    for doc in db.collection("diagnostic_tests").stream():
+        dt = _doc_dict(doc, "test_id")
+        tid = str(dt.get("test_id") or doc.id)
+        if tid in seen_diag_test_ids:
+            continue
+        if str(dt.get("status") or "").lower() != "completed":
+            continue
+        res = dt.get("results") if isinstance(dt.get("results"), dict) else {}
+        merged = {
+            "submission_id": f"sub_{tid}",
+            "test_id": tid,
+            "student_id": dt.get("student_id") or dt.get("child_id") or "",
+            "exam_type": dt.get("exam_type") or res.get("exam_type") or "",
+            "total_score": res.get("total_score", 0),
+            "total_marks": res.get("total_marks", 0),
+            "percentage": res.get("percentage"),
+            "accuracy": res.get("percentage"),
+            "submitted_at": dt.get("submission_time") or res.get("submission_time") or dt.get("updated_at"),
+            "submission_time": dt.get("submission_time") or res.get("submission_time") or dt.get("updated_at"),
+            "time_taken": res.get("time_taken"),
+        }
+        formatted = _format_diagnostic_submission_item(merged)
         if test_id and formatted.get("test_id") != test_id:
             continue
         if wanted_type and wanted_type != "all" and formatted.get("type") != wanted_type:

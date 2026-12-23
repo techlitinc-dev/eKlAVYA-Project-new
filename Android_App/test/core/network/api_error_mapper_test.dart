@@ -252,5 +252,26 @@ void main() {
       expect(failOut, equals('err:MAINTENANCE_MODE'));
       expect(fail.errorOrNull?.isMaintenanceMode, isTrue);
     });
+
+    test('falls back to status message when 502/504 body is raw HTML', () {
+      for (final status in [502, 504]) {
+        final req = RequestOptions(path: '/api/probe');
+        final dioEx = DioException(
+          requestOptions: req,
+          type: DioExceptionType.badResponse,
+          response: Response(
+            requestOptions: req,
+            statusCode: status,
+            data: '<!DOCTYPE html><html><body><h1>$status Bad Gateway</h1></body></html>',
+          ),
+        );
+
+        final err = ApiErrorMapper.mapDioException(dioEx);
+        expect(err.type, equals(ApiErrorType.server));
+        expect(err.statusCode, equals(status));
+        expect(err.message.toLowerCase(), isNot(contains('<html')));
+        expect(err.message.toLowerCase(), isNot(contains('<!doctype')));
+      }
+    });
   });
 }

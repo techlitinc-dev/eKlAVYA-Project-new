@@ -207,11 +207,11 @@ class _SnapAndSolveSheetState extends ConsumerState<SnapAndSolveSheet> {
               borderRadius: BorderRadius.circular(12),
               child: Image.file(
                 File(state.selectedImagePath!),
-                height: 160,
+                height: 120,
                 width: double.infinity,
                 fit: BoxFit.cover,
                 errorBuilder: (_, _, _) => Container(
-                  height: 120,
+                  height: 92,
                   color: EklavyaColors.glassSurface,
                   alignment: Alignment.center,
                   child: Text(

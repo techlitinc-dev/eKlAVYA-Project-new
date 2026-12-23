@@ -207,8 +207,8 @@ class _TestStatusDetailSheetState extends State<TestStatusDetailSheet> {
                 GlassButton(
                   key: const Key('edit_scheduled_date_btn'),
                   text: _isSavingDate
-                      ? 'Updating Date…'
-                      : 'Edit Scheduled Date',
+                      ? 'Updating Schedule…'
+                      : 'Edit Scheduled Date & Time',
                   variant: GlassButtonVariant.secondary,
                   icon: Icons.edit_calendar_rounded,
                   isLoading: _isSavingDate,
@@ -248,10 +248,13 @@ class _TestStatusDetailSheetState extends State<TestStatusDetailSheet> {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final rawCurrent = test.scheduledDate ?? test.generationDate;
-    final parsed = rawCurrent != null ? DateTime.tryParse(rawCurrent) : null;
+    final parsed = rawCurrent != null ? DateTime.tryParse(rawCurrent)?.toLocal() : null;
     final initial = parsed != null && !parsed.isBefore(today)
         ? DateTime(parsed.year, parsed.month, parsed.day)
         : today.add(const Duration(days: 1));
+    final initialTime = parsed != null
+        ? TimeOfDay(hour: parsed.hour, minute: parsed.minute)
+        : const TimeOfDay(hour: 9, minute: 0);
 
     final picked = await showDatePicker(
       context: context,
@@ -261,8 +264,22 @@ class _TestStatusDetailSheetState extends State<TestStatusDetailSheet> {
     );
     if (picked == null || !mounted) return;
 
+    final pickedTime = await showTimePicker(
+      context: context,
+      initialTime: initialTime,
+    );
+    if (pickedTime == null || !mounted) return;
+
+    final combined = DateTime(
+      picked.year,
+      picked.month,
+      picked.day,
+      pickedTime.hour,
+      pickedTime.minute,
+    );
+
     setState(() => _isSavingDate = true);
-    final err = await widget.onReschedule!(picked);
+    final err = await widget.onReschedule!(combined);
     if (!mounted) return;
     setState(() => _isSavingDate = false);
 
@@ -271,7 +288,7 @@ class _TestStatusDetailSheetState extends State<TestStatusDetailSheet> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Diagnostic test rescheduled to ${EklavyaTextFormatter.formatDate(picked.toIso8601String())}',
+            'Diagnostic test rescheduled to ${EklavyaTextFormatter.formatDate(combined.toIso8601String(), includeTime: true)}',
           ),
         ),
       );

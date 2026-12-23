@@ -137,6 +137,7 @@ class ScheduleTestController extends StateNotifier<ScheduleTestState> {
 
     // 1. Fetch available exams catalog (S1)
     final examsResult = await _examRepo.getAvailableExams();
+    if (!mounted) return;
     if (examsResult is ApiFailure<AvailableExamsResponse>) {
       state = state.copyWith(
         isLoading: false,
@@ -151,6 +152,7 @@ class ScheduleTestController extends StateNotifier<ScheduleTestState> {
     ExamSelectionResponse? existing;
     if (_childId != null && _childId.isNotEmpty) {
       final prefResult = await _examRepo.getExamPreferences(childId: _childId);
+      if (!mounted) return;
       if (prefResult is ApiSuccess<ExamSelectionResponse?>) {
         existing = prefResult.data;
       }
@@ -291,6 +293,7 @@ class ScheduleTestController extends StateNotifier<ScheduleTestState> {
         (_sessionManager.currentSession?.role == Role.parent
             ? _sessionManager.currentSession
             : null);
+    if (!mounted) return null;
     final parentId = parentSession?.actorId;
 
     if (parentId == null || parentId.isEmpty) {
@@ -318,6 +321,7 @@ class ScheduleTestController extends StateNotifier<ScheduleTestState> {
           examType: state.selectedExamType!,
           preferences: state.subjectWeights,
         );
+        if (!mounted) return null;
 
         if (result is ApiSuccess<ExamSelectionResponse>) {
           final response = result.data;
@@ -349,6 +353,7 @@ class ScheduleTestController extends StateNotifier<ScheduleTestState> {
           childId: childId,
           request: request,
         );
+        if (!mounted) return null;
 
         if (result is ApiSuccess<ExamSelectionResponse>) {
           final response = result.data;

@@ -572,15 +572,34 @@ class ParentDashboardPage extends ConsumerWidget {
                             ],
                           ),
                           const SizedBox(height: DesignTokens.spacing12),
-                          GlassButton(
-                            key: const Key('parent_dashboard_children_tile'),
-                            text: 'Children',
-                            variant: GlassButtonVariant.ghost,
-                            icon: Icons.family_restroom_rounded,
-                            fullWidth: true,
-                            onPressed: () {
-                              context.go(AppRoutes.parentChildren);
-                            },
+                          Row(
+                            children: [
+                              Expanded(
+                                child: GlassButton(
+                                  key: const Key('parent_dashboard_study_plan_tile'),
+                                  text: 'Study Plan',
+                                  variant: GlassButtonVariant.ghost,
+                                  icon: Icons.menu_book_rounded,
+                                  onPressed: () {
+                                    context.push(
+                                      AppRoutes.parentSchedulePath(state.childId!),
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: DesignTokens.spacing12),
+                              Expanded(
+                                child: GlassButton(
+                                  key: const Key('parent_dashboard_children_tile'),
+                                  text: 'Children',
+                                  variant: GlassButtonVariant.ghost,
+                                  icon: Icons.family_restroom_rounded,
+                                  onPressed: () {
+                                    context.go(AppRoutes.parentChildren);
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: DesignTokens.spacing24),
                         ],
@@ -1216,7 +1235,7 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Class / Grade', style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600)),
+                          const Text('Class / Grade', style: TextStyle(color: EklavyaColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
                           const SizedBox(height: 6),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1252,7 +1271,7 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Target Exam', style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600)),
+                          const Text('Target Exam', style: TextStyle(color: EklavyaColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
                           const SizedBox(height: 6),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1301,7 +1320,7 @@ class _AddChildModalDialogState extends State<AddChildModalDialog> {
                   suffixIcon: IconButton(
                     icon: Icon(
                       _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                      color: Colors.white60,
+                      color: EklavyaColors.textSecondary,
                       size: 18,
                     ),
                     onPressed: () => setState(() => _obscurePassword = !_obscurePassword),

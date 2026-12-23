@@ -274,6 +274,32 @@ class GeminiClient:
             logger.error(f"Failed to initialize Gemini model: {e}")
             raise
     
+    @staticmethod
+    def _extract_text(response: Any) -> str:
+        """Extract text from single- or multi-part Gemini responses."""
+        if not response:
+            return ""
+        parts = getattr(response, "parts", None)
+        if not parts:
+            candidates = getattr(response, "candidates", None) or []
+            if candidates:
+                content = getattr(candidates[0], "content", None)
+                parts = getattr(content, "parts", None)
+        if parts:
+            texts = []
+            for part in parts:
+                if getattr(part, "thought", False):
+                    continue
+                part_text = getattr(part, "text", None)
+                if part_text:
+                    texts.append(part_text)
+            if texts:
+                return "".join(texts).strip()
+        try:
+            return (response.text or "").strip()
+        except Exception:
+            return ""
+
     @retry_with_backoff(max_retries=MAX_RETRIES, delay=RETRY_DELAY)
     def generate_content(
         self,
@@ -333,15 +359,13 @@ class GeminiClient:
                 prompt,
                 generation_config=generation_config,
                 stream=False,
-                request_options={"timeout": self.request_timeout},
             )
             
-            # Extract text from response
-            if not response or not response.text:
+            # Extract text from response (handles multi-Part responses safely)
+            generated_text = self._extract_text(response)
+            if not generated_text:
                 logger.warning("Empty response from Gemini")
                 raise GeminiClientError("Received empty response from Gemini")
-            
-            generated_text = response.text.strip()
             logger.info(f"Successfully generated {len(generated_text)} characters")
             
             return generated_text
@@ -467,13 +491,13 @@ class GeminiClient:
                 prompt,
                 generation_config=self.generation_config,
                 stream=True,
-                request_options={"timeout": self.request_timeout},
             )
             
             # Yield chunks as they arrive
             for chunk in response_stream:
-                if chunk.text:
-                    yield chunk.text
+                chunk_text = self._extract_text(chunk)
+                if chunk_text:
+                    yield chunk_text
             
             logger.info("Streaming generation completed")
         

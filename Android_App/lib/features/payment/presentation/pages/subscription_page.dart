@@ -61,6 +61,32 @@ class SubscriptionPage extends ConsumerWidget {
                 const SizedBox(height: EklavyaSpacing.space4),
               ],
 
+              if (!state.checkoutEnabled) ...[
+                GlassCard(
+                  key: const Key('payment_checkout_disabled_notice'),
+                  borderColor: EklavyaColors.warning.withAlpha(0x88),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.info_outline_rounded,
+                        size: 18,
+                        color: EklavyaColors.warning,
+                      ),
+                      const SizedBox(width: EklavyaSpacing.space2),
+                      Expanded(
+                        child: Text(
+                          'Online Razorpay checkout is currently disabled on the server. Contact your administrator to configure Razorpay keys.',
+                          style: EklavyaTypography.bodySmall.copyWith(
+                            color: EklavyaColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: EklavyaSpacing.space4),
+              ],
+
               if (state.isLoadingPlans)
                 const Padding(
                   padding: EdgeInsets.all(EklavyaSpacing.space4),
@@ -80,13 +106,15 @@ class SubscriptionPage extends ConsumerWidget {
                     child: _PlanCard(
                       plan: plan,
                       isCheckingOut: state.checkoutPlanId == plan.planId,
-                      onUpgrade: () {
-                        if (plan.pricePaise == 0) {
-                          controller.upgrade(plan);
-                        } else {
-                          showRazorpayCheckoutSheet(context, plan: plan);
-                        }
-                      },
+                      onUpgrade: plan.pricePaise > 0 && !state.checkoutEnabled
+                          ? null
+                          : () {
+                              if (plan.pricePaise == 0) {
+                                controller.upgrade(plan);
+                              } else {
+                                showRazorpayCheckoutSheet(context, plan: plan);
+                              }
+                            },
                     ),
                   ),
 
@@ -308,7 +336,7 @@ class _PlanCard extends StatelessWidget {
 
   final PaymentPlanDto plan;
   final bool isCheckingOut;
-  final VoidCallback onUpgrade;
+  final VoidCallback? onUpgrade;
 
   @override
   Widget build(BuildContext context) {

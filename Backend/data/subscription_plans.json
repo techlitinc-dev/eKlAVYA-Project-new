@@ -21,7 +21,7 @@
       "hermes_weekly_report": false,
       "hermes_monthly_report": false,
       "ai_similar_questions": false,
-      "ai_rank_prediction": false
+      "ai_rank_prediction": true
     },
     "currency": "INR",
     "is_active": true,
@@ -31,7 +31,7 @@
   {
     "plan_id": "premium_monthly",
     "name": "Premium Monthly",
-    "price": 99900,
+    "price": 100,
     "duration_days": 30,
     "features": [
       "Unlimited diagnostic tests",

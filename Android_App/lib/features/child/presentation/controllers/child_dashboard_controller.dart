@@ -214,6 +214,7 @@ class ChildDashboardController extends StateNotifier<ChildDashboardUiState> {
   /// initiated simultaneously (NFR-7), never sequentially.
   Future<void> loadDashboard() async {
     final childSession = await _sessionManager.getSession(Role.child);
+    if (!mounted) return;
     final activeSession = _sessionManager.currentSession;
 
     final studentId = childSession?.actorId ??
@@ -275,12 +276,14 @@ class ChildDashboardController extends StateNotifier<ChildDashboardUiState> {
       _loadHeatmap(month),
       _loadLeague(),
     ]);
+    if (!mounted) return;
 
     state = state.copyWith(isLoading: false);
   }
 
   Future<void> _loadTests(String studentId) async {
     final result = await _childHomeRepository.getStudentTests(studentId);
+    if (!mounted) return;
 
     switch (result) {
       case ApiSuccess(:final data):
@@ -299,6 +302,7 @@ class ChildDashboardController extends StateNotifier<ChildDashboardUiState> {
 
   Future<void> _loadAnalytics(String studentId) async {
     final result = await _childHomeRepository.getStudentAnalytics(studentId);
+    if (!mounted) return;
 
     switch (result) {
       case ApiSuccess(:final data):
@@ -320,6 +324,7 @@ class ChildDashboardController extends StateNotifier<ChildDashboardUiState> {
 
   Future<void> _loadSchedule(String studentId) async {
     final result = await _childHomeRepository.getActiveSchedule(studentId);
+    if (!mounted) return;
 
     switch (result) {
       case ApiSuccess(:final data):
@@ -338,6 +343,7 @@ class ChildDashboardController extends StateNotifier<ChildDashboardUiState> {
 
   Future<void> _loadToday() async {
     final result = await _childHomeRepository.getHermesToday();
+    if (!mounted) return;
     switch (result) {
       case ApiSuccess(:final data):
         state = state.copyWith(
@@ -355,6 +361,7 @@ class ChildDashboardController extends StateNotifier<ChildDashboardUiState> {
 
   Future<void> _loadDailyDose() async {
     final result = await _childHomeRepository.getDailyDose();
+    if (!mounted) return;
     switch (result) {
       case ApiSuccess(:final data):
         state = state.copyWith(
@@ -372,6 +379,7 @@ class ChildDashboardController extends StateNotifier<ChildDashboardUiState> {
 
   Future<void> _loadHeatmap(String month) async {
     final result = await _childHomeRepository.getHeatmap(month);
+    if (!mounted) return;
     switch (result) {
       case ApiSuccess(:final data):
         state = state.copyWith(
@@ -389,6 +397,7 @@ class ChildDashboardController extends StateNotifier<ChildDashboardUiState> {
 
   Future<void> _loadLeague() async {
     final result = await _childHomeRepository.getLeagueStandings();
+    if (!mounted) return;
     switch (result) {
       case ApiSuccess(:final data):
         state = state.copyWith(
@@ -451,6 +460,7 @@ class ChildDashboardController extends StateNotifier<ChildDashboardUiState> {
 
     state = state.copyWith(isSubmittingDose: true, doseSubmitError: () => null);
     final result = await _childHomeRepository.submitDailyDose(responses);
+    if (!mounted) return false;
     switch (result) {
       case ApiSuccess(:final data):
         state = state.copyWith(
@@ -464,6 +474,7 @@ class ChildDashboardController extends StateNotifier<ChildDashboardUiState> {
           _loadToday(),
           _loadLeague(),
         ]);
+        if (!mounted) return true;
         return true;
       case ApiFailure(:final error):
         state = state.copyWith(

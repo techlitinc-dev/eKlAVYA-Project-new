@@ -54,10 +54,15 @@ class MockPaymentRepository implements PaymentRepository {
   String? lastPlanId;
   String? lastVerifyOrderId;
   bool failVerify = false;
+  bool mockCheckoutEnabled = true;
 
   @override
   Future<ApiResult<List<PaymentPlanDto>>> getPlans() async =>
       ApiSuccess(mockPlans);
+
+  @override
+  Future<ApiResult<bool>> getCheckoutConfig() async =>
+      ApiSuccess(mockCheckoutEnabled);
 
   @override
   Future<ApiResult<PaymentOrderDto>> createOrder({
@@ -484,6 +489,39 @@ void main() {
       // No direct payment UI in student role
       expect(find.textContaining('Upgrade via Razorpay'), findsNothing);
       expect(find.textContaining('₹'), findsNothing);
+    });
+  });
+
+  group('Phase 3 checkout-config preflight', () {
+    testWidgets('shows disabled notice when checkout_enabled is false',
+        (tester) async {
+      final repo = MockPaymentRepository()..mockCheckoutEnabled = false;
+      final rzp = FakeRazorpayGateway();
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = SecureSessionStorage(
+        secureStorage: FakeSecureStorage(),
+        preferences: prefs,
+      );
+      final sm = SessionManagerImpl(storage);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            paymentRepositoryProvider.overrideWithValue(repo),
+            razorpayGatewayProvider.overrideWithValue(rzp),
+            sessionManagerProvider.overrideWithValue(sm),
+          ],
+          child: const MaterialApp(home: SubscriptionPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('payment_checkout_disabled_notice')),
+        findsOneWidget,
+      );
+      expect(repo.lastPlanId, isNull);
     });
   });
 }

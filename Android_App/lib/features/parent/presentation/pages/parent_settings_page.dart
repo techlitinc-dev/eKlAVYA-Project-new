@@ -321,6 +321,13 @@ class ParentSettingsController extends StateNotifier<ParentSettingsUiState> {
 
 final parentSettingsControllerProvider =
     StateNotifierProvider<ParentSettingsController, ParentSettingsUiState>((ref) {
+  ref.watch(
+    sessionChangesProvider.select(
+      (async) => async.asData?.value?.role == Role.parent
+          ? async.asData?.value?.actorId
+          : null,
+    ),
+  );
   final sessionRepo = ref.watch(sessionRepositoryProvider);
   final parentRepo = ref.watch(parentRepositoryProvider);
   final onboardingRepo = ref.watch(onboardingRepositoryProvider);

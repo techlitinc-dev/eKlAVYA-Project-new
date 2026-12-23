@@ -60,6 +60,7 @@ class ChildProfileViewController extends StateNotifier<ChildProfileViewState> {
     );
 
     final parentSession = await _sessionManager.getSession(Role.parent);
+    if (!mounted) return;
     final parentId = parentSession?.actorId ?? _sessionManager.currentSession?.actorId;
 
     if (parentId == null || parentId.isEmpty) {
@@ -71,6 +72,7 @@ class ChildProfileViewController extends StateNotifier<ChildProfileViewState> {
     }
 
     final result = await _repository.getChildProfile(parentId: parentId);
+    if (!mounted) return;
 
     switch (result) {
       case ApiSuccess(:final data):

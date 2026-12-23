@@ -507,7 +507,9 @@ class _MaterialRowCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  Row(
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 2,
                     children: [
                       Text(
                         _labelForKind(material.kind),
@@ -515,15 +517,13 @@ class _MaterialRowCard extends StatelessWidget {
                           color: EklavyaColors.textSecondary,
                         ),
                       ),
-                      if (material.durationMin != null) ...[
-                        const SizedBox(width: 6),
+                      if (material.durationMin != null)
                         Text(
                           '• ${material.durationMin} min',
                           style: EklavyaTypography.caption.copyWith(
                             color: EklavyaColors.textSecondary,
                           ),
                         ),
-                      ],
                     ],
                   ),
                 ],

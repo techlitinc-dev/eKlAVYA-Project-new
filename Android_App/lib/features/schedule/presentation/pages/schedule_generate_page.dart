@@ -77,6 +77,7 @@ class _ScheduleGeneratePageState extends ConsumerState<ScheduleGeneratePage> {
       scheduleGenerateControllerProvider(_selectedChildId),
       (previous, next) {
         if (next.generatedSchedule != null && previous?.generatedSchedule == null) {
+          ref.invalidate(activeScheduleProvider(_selectedChildId));
           try {
             context.pushReplacement(AppRoutes.parentSchedulePath(_selectedChildId));
           } catch (_) {

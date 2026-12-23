@@ -160,6 +160,7 @@ class ChildLoginController extends StateNotifier<ChildLoginState> {
   }
 
   Future<bool> submit() async {
+    if (state.isSubmitting) return false;
     if (!validateAll()) {
       return false;
     }
@@ -176,6 +177,7 @@ class ChildLoginController extends StateNotifier<ChildLoginState> {
       state.password,
       name: state.studentName.trim().isEmpty ? null : state.studentName.trim(),
     );
+    if (!mounted) return false;
 
     switch (result) {
       case ApiSuccess<Session>(:final data):

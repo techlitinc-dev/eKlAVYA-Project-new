@@ -203,6 +203,7 @@ class ChildProfileCreateController extends StateNotifier<ChildProfileCreateState
     }
 
     final parentSession = await _sessionManager.getSession(Role.parent);
+    if (!mounted) return false;
     final parentId = parentSession?.actorId ?? _sessionManager.currentSession?.actorId;
 
     if (parentId == null || parentId.isEmpty) {
@@ -231,6 +232,7 @@ class ChildProfileCreateController extends StateNotifier<ChildProfileCreateState
       parentId: parentId,
       request: req,
     );
+    if (!mounted) return false;
 
     switch (result) {
       case ApiSuccess(:final data):

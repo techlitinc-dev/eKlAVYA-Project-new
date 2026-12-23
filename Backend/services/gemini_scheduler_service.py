@@ -381,7 +381,8 @@ def parse_gemini_schedule_response(
     
     # Extract text from response
     try:
-        response_text = response.text
+        from utils.gemini_client import GeminiClient
+        response_text = GeminiClient._extract_text(response)
         logger.debug(f"Response text length: {len(response_text)} chars")
     except Exception as e:
         raise SchedulerParsingError(f"Failed to extract text from response: {str(e)}")
@@ -612,12 +613,12 @@ class GeminiSchedulerService:
                 response = self.model.generate_content(
                     context,
                     generation_config=self.generation_config,
-                    request_options={"timeout": self.timeout}
                 )
                 api_time = time.time() - start_time
                 
                 logger.info(f"Gemini API call completed in {api_time:.2f}s")
-                logger.debug(f"Response preview: {response.text[:500]}...")
+                from utils.gemini_client import GeminiClient
+                logger.debug(f"Response preview: {GeminiClient._extract_text(response)[:500]}...")
                 
                 # Track tokens and cost
                 if hasattr(response, 'usage_metadata'):

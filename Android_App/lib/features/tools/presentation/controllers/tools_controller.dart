@@ -248,8 +248,9 @@ class ToolsController extends StateNotifier<ToolsState> {
         state = state.copyWith(
           isPredicting: false,
           prediction: () => data,
+          cutoffExam: state.predictorExam,
         );
-        // Auto-populate the cutoff explorer with the predicted AIR.
+        // Auto-populate the cutoff explorer with the predicted exam & AIR.
         await loadCutoffs();
         return true;
       case ApiFailure(:final error):

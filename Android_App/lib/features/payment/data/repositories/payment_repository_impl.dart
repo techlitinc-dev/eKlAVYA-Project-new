@@ -27,6 +27,10 @@ class PaymentRepositoryImpl implements PaymentRepository {
       _guard(() => _remote.getPlans());
 
   @override
+  Future<ApiResult<bool>> getCheckoutConfig() =>
+      _guard(() => _remote.getCheckoutConfig());
+
+  @override
   Future<ApiResult<PaymentOrderDto>> createOrder({
     required String planId,
     String? parentId,

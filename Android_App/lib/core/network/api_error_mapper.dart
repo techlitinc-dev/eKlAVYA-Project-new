@@ -277,7 +277,14 @@ class ApiErrorMapper {
         message = map['message']?.toString();
       }
     } else if (data is String && data.trim().isNotEmpty) {
-      message = data.trim();
+      final trimmed = data.trim();
+      final isHtml = RegExp(
+        r'^\s*<(?:!doctype|html|head|body)\b',
+        caseSensitive: false,
+      ).hasMatch(trimmed);
+      if (!isHtml) {
+        message = trimmed;
+      }
     }
 
     final normalizedCode = code?.trim().toUpperCase();

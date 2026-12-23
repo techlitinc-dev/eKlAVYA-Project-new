@@ -197,6 +197,19 @@ class MicroTopicService:
             for doc in query.stream():
                 topic = doc.to_dict() or {}
                 seen[doc.id] = topic
+        if not seen:
+            # Fallback for exams without dedicated syllabus JSONs (e.g. NEET, MHT_CET):
+            # reuse shared Physics/Chemistry (and Mathematics for non-NEET) topics from DEFAULT_EXAM.
+            neet_only = all("NEET" in e for e in exams)
+            allowed_subjects = {"Physics", "Chemistry"} if neet_only else None
+            fallback_query = self.db.collection(TOPICS_COLLECTION).where(
+                "exam_codes", "array_contains", DEFAULT_EXAM
+            )
+            for doc in fallback_query.stream():
+                topic = doc.to_dict() or {}
+                if allowed_subjects and topic.get("subject") not in allowed_subjects:
+                    continue
+                seen[doc.id] = topic
         return list(seen.values())
 
     def get_student_state(self, child_id: str, micro_topic_id: str) -> dict:

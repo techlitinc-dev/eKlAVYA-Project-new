@@ -78,7 +78,6 @@ GENERATION_CONFIG = {
     "top_p": 0.9,
     "top_k": 40,
     "max_output_tokens": 2048,
-    "response_mime_type": "application/json"
 }
 
 # Type definitions
@@ -402,18 +401,17 @@ class GeminiAnalyticsService:
             try:
                 logger.info(f"API call attempt {attempt + 1}/{max_retries}")
                 
-                # Make API call with timeout
+                # Make API call
                 response = self.model.generate_content(
                     prompt,
                     generation_config=self.generation_config,
-                    request_options={"timeout": self.timeout}
                 )
                 
                 # Extract response text
-                if not response.text:
+                from utils.gemini_client import GeminiClient
+                response_text = GeminiClient._extract_text(response)
+                if not response_text:
                     raise AnalyticsAPIError("Empty response from Gemini API")
-                
-                response_text = response.text.strip()
                 
                 # Calculate token usage (estimate if not available)
                 tokens_used = self._calculate_tokens(prompt, response_text, response)
@@ -711,10 +709,10 @@ class GeminiAnalyticsService:
                     temperature=0,
                     max_output_tokens=10
                 ),
-                request_options={"timeout": 10}
             )
             
-            if response.text:
+            from utils.gemini_client import GeminiClient
+            if GeminiClient._extract_text(response):
                 logger.info("Connection test successful")
                 return True
             else:

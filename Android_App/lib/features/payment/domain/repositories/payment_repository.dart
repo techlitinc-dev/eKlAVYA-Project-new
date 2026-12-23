@@ -4,6 +4,7 @@ import '../../data/dtos/payment_dtos.dart';
 /// Domain repository contract for payments & subscriptions (`Task 13.2`).
 abstract interface class PaymentRepository {
   Future<ApiResult<List<PaymentPlanDto>>> getPlans();
+  Future<ApiResult<bool>> getCheckoutConfig();
   Future<ApiResult<PaymentOrderDto>> createOrder({
     required String planId,
     String? parentId,

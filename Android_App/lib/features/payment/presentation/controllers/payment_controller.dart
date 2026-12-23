@@ -23,6 +23,7 @@ class PaymentState {
   const PaymentState({
     this.stage = PaymentFlowStage.plansLoading,
     this.isLoadingPlans = true,
+    this.checkoutEnabled = true,
     this.plans = const [],
     this.plansError,
     this.checkoutPlanId,
@@ -38,6 +39,7 @@ class PaymentState {
 
   final PaymentFlowStage stage;
   final bool isLoadingPlans;
+  final bool checkoutEnabled;
   final List<PaymentPlanDto> plans;
   final String? plansError;
   final String? checkoutPlanId;
@@ -53,6 +55,7 @@ class PaymentState {
   PaymentState copyWith({
     PaymentFlowStage? stage,
     bool? isLoadingPlans,
+    bool? checkoutEnabled,
     List<PaymentPlanDto>? plans,
     String? Function()? plansError,
     String? Function()? checkoutPlanId,
@@ -68,6 +71,7 @@ class PaymentState {
     return PaymentState(
       stage: stage ?? this.stage,
       isLoadingPlans: isLoadingPlans ?? this.isLoadingPlans,
+      checkoutEnabled: checkoutEnabled ?? this.checkoutEnabled,
       plans: plans ?? this.plans,
       plansError: plansError != null ? plansError() : this.plansError,
       checkoutPlanId:
@@ -99,8 +103,16 @@ class PaymentController extends StateNotifier<PaymentState> {
         _sessionManager = sessionManager,
         super(const PaymentState()) {
     loadPlans();
+    loadCheckoutConfig();
     loadSubscriptionStatus();
     loadTransactions();
+  }
+
+  Future<void> loadCheckoutConfig() async {
+    final result = await _repository.getCheckoutConfig();
+    if (result is ApiSuccess<bool>) {
+      state = state.copyWith(checkoutEnabled: result.data);
+    }
   }
 
   final PaymentRepository _repository;
@@ -203,6 +215,14 @@ class PaymentController extends StateNotifier<PaymentState> {
     if (plan.pricePaise == 0) {
       state = state.copyWith(
         checkoutMessage: () => 'The Free plan is already active.',
+      );
+      return;
+    }
+    if (!state.checkoutEnabled) {
+      state = state.copyWith(
+        stage: PaymentFlowStage.failure,
+        checkoutMessage: () =>
+            'Online payment checkout is not configured on the server yet.',
       );
       return;
     }

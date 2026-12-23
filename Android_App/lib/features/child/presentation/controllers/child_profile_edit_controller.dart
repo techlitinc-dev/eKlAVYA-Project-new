@@ -153,6 +153,7 @@ class ChildProfileEditController extends StateNotifier<ChildProfileEditState> {
     }
 
     final parentSession = await _sessionManager.getSession(Role.parent);
+    if (!mounted) return null;
     final parentId = parentSession?.actorId ?? _sessionManager.currentSession?.actorId;
 
     if (parentId == null || parentId.isEmpty) {
@@ -180,6 +181,7 @@ class ChildProfileEditController extends StateNotifier<ChildProfileEditState> {
       childId: state.initialProfile.childId,
       update: update,
     );
+    if (!mounted) return null;
 
     switch (result) {
       case ApiSuccess(:final data):
