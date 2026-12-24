@@ -363,7 +363,7 @@ async def generate_summary(
     gating.require(resolved_child_id, "hermes_daily_summary")
     date_str = date or (request.date if request else None) or today_ist()
     try:
-        return await service.generate(resolved_child_id, date_str)
+        return await service.generate(resolved_child_id, date_str, force=True)
     except AIProviderUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

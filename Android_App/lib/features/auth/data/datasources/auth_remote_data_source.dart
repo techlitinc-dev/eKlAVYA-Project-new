@@ -58,6 +58,16 @@ abstract interface class AuthRemoteDataSource {
   /// POST /api/auth/password/reset
   Future<ResetPasswordResponse> resetPassword(ResetPasswordRequest request);
 
+  /// POST /api/auth/password/forgot/child
+  Future<ForgotPasswordResponse> forgotChildPassword(String username);
+
+  /// POST /api/auth/password/reset/child
+  Future<ResetPasswordResponse> resetChildPassword({
+    required String username,
+    required String code,
+    required String newPassword,
+  });
+
   /// GET /api/auth/me/child
   Future<ChildProfileResponse> getChildProfile({String? explicitToken});
 }
@@ -92,6 +102,8 @@ class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
   static const String _verifyPhoneConfirmPath = '/api/verify/phone/confirm';
   static const String _forgotPasswordPath = '/api/auth/password/forgot';
   static const String _resetPasswordPath = '/api/auth/password/reset';
+  static const String _forgotChildPasswordPath = '/api/auth/password/forgot/child';
+  static const String _resetChildPasswordPath = '/api/auth/password/reset/child';
 
   Options _authOptions(String? explicitToken) {
     if (explicitToken != null && explicitToken.isNotEmpty) {
@@ -252,6 +264,32 @@ class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
     final response = await _dio.post<Map<String, dynamic>>(
       _resetPasswordPath,
       data: request.toJson(),
+    );
+    return ResetPasswordResponse.fromJson(response.data!);
+  }
+
+  @override
+  Future<ForgotPasswordResponse> forgotChildPassword(String username) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      _forgotChildPasswordPath,
+      data: {'username': username},
+    );
+    return ForgotPasswordResponse.fromJson(response.data!);
+  }
+
+  @override
+  Future<ResetPasswordResponse> resetChildPassword({
+    required String username,
+    required String code,
+    required String newPassword,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      _resetChildPasswordPath,
+      data: {
+        'username': username,
+        'code': code,
+        'new_password': newPassword,
+      },
     );
     return ResetPasswordResponse.fromJson(response.data!);
   }

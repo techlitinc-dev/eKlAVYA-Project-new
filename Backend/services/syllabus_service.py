@@ -97,7 +97,9 @@ class ExamType(str, Enum):
     """Supported exam types."""
     JEE_MAIN = "JEE_MAIN"
     JEE_ADVANCED = "JEE_ADVANCED"
+    JEE_COMBO = "JEE_COMBO"
     NEET = "NEET"
+    MHT_CET = "MHT_CET"
 
 
 class SubjectType(str, Enum):
@@ -351,21 +353,22 @@ class SyllabusStats(BaseModel):
 def _get_syllabus_file_path(exam: str, subject: str) -> str:
     """
     Get the file path for syllabus JSON file.
-    
-    Args:
-        exam: Exam type (JEE_MAIN, JEE_ADVANCED, NEET)
-        subject: Subject name (Physics, Chemistry, Mathematics, Biology)
-    
-    Returns:
-        Path to the syllabus JSON file
-    
-    Example:
-        >>> path = _get_syllabus_file_path("JEE_MAIN", "Physics")
-        >>> print(path)
-        data/syllabus/JEE_MAIN_Physics.json
+    Falls back to shared core NCERT science/maths syllabus (JEE_MAIN_{subject}.json)
+    for NEET Physics/Chemistry and MHT_CET / JEE_COMBO when exam-specific files
+    are not separate.
     """
     filename = f"{exam}_{subject}.json"
-    return os.path.join(SYLLABUS_DATA_DIR, filename)
+    primary = os.path.join(SYLLABUS_DATA_DIR, filename)
+    if os.path.exists(primary):
+        return primary
+    if (
+        (exam == "NEET" and subject in ("Physics", "Chemistry"))
+        or (exam in ("MHT_CET", "JEE_COMBO") and subject in ("Physics", "Chemistry", "Mathematics"))
+    ):
+        fallback = os.path.join(SYLLABUS_DATA_DIR, f"JEE_MAIN_{subject}.json")
+        if os.path.exists(fallback):
+            return fallback
+    return primary
 
 
 def _get_cache_key(exam: str, subject: str) -> str:

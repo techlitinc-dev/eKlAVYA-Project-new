@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import '../../../../core/network/api_error.dart';
+import '../../../../core/network/api_error_mapper.dart';
 import '../../../../core/network/api_result.dart';
 import '../../../../core/session/session.dart';
 import '../../../../core/session/session_manager.dart';
@@ -354,9 +356,19 @@ class ParentDashboardController extends StateNotifier<ParentDashboardUiState> {
       );
       return true;
     } catch (e) {
+      String friendlyMsg;
+      if (e is DioException) {
+        final mapped = ApiErrorMapper.fromDioException(e);
+        friendlyMsg = mapped.httpStatus == 403
+            ? 'Daily AI Summaries require a Premium plan. Upgrade in Billing to unlock.'
+            : mapped.message;
+      } else {
+        friendlyMsg = 'Could not generate daily summary. Please try again.';
+      }
+      if (!mounted) return false;
       state = state.copyWith(
         isGeneratingSummary: false,
-        summaryError: () => e.toString(),
+        summaryError: () => friendlyMsg,
       );
       return false;
     }

@@ -76,3 +76,12 @@ final forgotPasswordControllerProvider = StateNotifierProvider.autoDispose<
   );
 });
 
+/// Provider for student forgot-password flow controller.
+final childForgotPasswordControllerProvider = StateNotifierProvider.autoDispose<
+    ForgotPasswordController, ForgotPasswordState>((ref) {
+  return ForgotPasswordController(
+    repository: ref.watch(authRepositoryProvider),
+    isStudent: true,
+  );
+});
+

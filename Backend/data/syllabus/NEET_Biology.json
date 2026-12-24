@@ -1,0 +1,200 @@
+{
+  "exam": "NEET",
+  "subject": "Biology",
+  "version": "2024",
+  "total_chapters": 4,
+  "chapters": [
+    {
+      "chapter_id": "BIO_CH01",
+      "chapter_name": "Diversity in Living World & Structural Organisation",
+      "weightage": 18,
+      "description": "Biological classification, plant & animal kingdoms, cell structure and biomolecules",
+      "topics": [
+        {
+          "topic_id": "BIO_T01",
+          "topic_name": "Cell: The Unit of Life",
+          "difficulty": "medium",
+          "weightage": 8,
+          "description": "Prokaryotic and eukaryotic cell structure, organelles, and cell cycle",
+          "subtopics": [
+            {
+              "subtopic_id": "BIO_ST01",
+              "subtopic_name": "Cell Organelles and Membrane Transport",
+              "content": "Fluid mosaic model, active and passive transport, mitochondria, chloroplasts, ER, Golgi apparatus, lysosomes.",
+              "key_concepts": ["Fluid mosaic model", "Mitochondria", "Chloroplast", "Endomembrane system"],
+              "difficulty": "medium",
+              "formulas": []
+            },
+            {
+              "subtopic_id": "BIO_ST02",
+              "subtopic_name": "Cell Cycle, Mitosis and Meiosis",
+              "content": "Interphase (G1, S, G2), mitotic stages, meiotic prophase I substages, crossing over and significance.",
+              "key_concepts": ["S phase", "Prophase I", "Crossing over", "Cytokinesis"],
+              "difficulty": "medium",
+              "formulas": []
+            }
+          ]
+        },
+        {
+          "topic_id": "BIO_T02",
+          "topic_name": "Biological Classification & Plant Kingdom",
+          "difficulty": "easy",
+          "weightage": 10,
+          "description": "Five kingdom classification, algae, bryophytes, pteridophytes, gymnosperms, angiosperms",
+          "subtopics": [
+            {
+              "subtopic_id": "BIO_ST03",
+              "subtopic_name": "Five Kingdom Classification & Viruses",
+              "content": "Monera, Protista, Fungi, Plantae, Animalia, viruses, viroids, prions, and lichens.",
+              "key_concepts": ["Monera", "Protista", "Fungi", "Lichens"],
+              "difficulty": "easy",
+              "formulas": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "chapter_id": "BIO_CH02",
+      "chapter_name": "Human Physiology",
+      "weightage": 28,
+      "description": "Breathing, circulation, excretion, neural control, and endocrine coordination",
+      "topics": [
+        {
+          "topic_id": "BIO_T03",
+          "topic_name": "Body Fluids and Circulation",
+          "difficulty": "medium",
+          "weightage": 10,
+          "description": "Blood groups, cardiac cycle, ECG, and double circulation",
+          "subtopics": [
+            {
+              "subtopic_id": "BIO_ST04",
+              "subtopic_name": "Cardiac Cycle and ECG",
+              "content": "Atrial systole, ventricular systole, joint diastole, P-QRS-T waves, cardiac output.",
+              "key_concepts": ["SA node", "Cardiac output", "ECG waves", "Double circulation"],
+              "difficulty": "medium",
+              "formulas": ["Cardiac Output = Stroke Volume x Heart Rate"]
+            }
+          ]
+        },
+        {
+          "topic_id": "BIO_T04",
+          "topic_name": "Neural Control and Chemical Coordination",
+          "difficulty": "hard",
+          "weightage": 18,
+          "description": "Nerve impulse conduction, synapse, brain regions, pituitary and endocrine glands",
+          "subtopics": [
+            {
+              "subtopic_id": "BIO_ST05",
+              "subtopic_name": "Generation and Conduction of Nerve Impulse",
+              "content": "Resting membrane potential, depolarization, action potential, synaptic transmission.",
+              "key_concepts": ["Sodium-potassium pump", "Action potential", "Synapse", "Neurotransmitters"],
+              "difficulty": "hard",
+              "formulas": []
+            },
+            {
+              "subtopic_id": "BIO_ST06",
+              "subtopic_name": "Endocrine Glands and Hormones",
+              "content": "Hypothalamus, pituitary, thyroid, adrenal, pancreas hormones and feedback regulation.",
+              "key_concepts": ["Pituitary", "Insulin & Glucagon", "Thyroxine", "Adrenaline"],
+              "difficulty": "medium",
+              "formulas": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "chapter_id": "BIO_CH03",
+      "chapter_name": "Genetics and Evolution",
+      "weightage": 30,
+      "description": "Mendelian inheritance, molecular basis of inheritance, and evolution",
+      "topics": [
+        {
+          "topic_id": "BIO_T05",
+          "topic_name": "Molecular Basis of Inheritance",
+          "difficulty": "hard",
+          "weightage": 18,
+          "description": "DNA replication, transcription, genetic code, translation, lac operon",
+          "subtopics": [
+            {
+              "subtopic_id": "BIO_ST07",
+              "subtopic_name": "DNA Replication and Transcription",
+              "content": "Semiconservative replication, DNA polymerase, RNA polymerase, promoter, splicing.",
+              "key_concepts": ["Leading & lagging strand", "Okazaki fragments", "Transcription unit", "Introns & exons"],
+              "difficulty": "hard",
+              "formulas": []
+            },
+            {
+              "subtopic_id": "BIO_ST08",
+              "subtopic_name": "Genetic Code, Translation and Lac Operon",
+              "content": "Codon properties, tRNA charging, ribosome translation, lac operon regulation.",
+              "key_concepts": ["Start & stop codons", "Wobble hypothesis", "Lac operon", "Repressor"],
+              "difficulty": "medium",
+              "formulas": []
+            }
+          ]
+        },
+        {
+          "topic_id": "BIO_T06",
+          "topic_name": "Principles of Inheritance and Variation",
+          "difficulty": "medium",
+          "weightage": 12,
+          "description": "Mendel's laws, linkage, sex determination, pedigree analysis",
+          "subtopics": [
+            {
+              "subtopic_id": "BIO_ST09",
+              "subtopic_name": "Mendelian Inheritance and Chromosomal Disorders",
+              "content": "Monohybrid/dihybrid crosses, incomplete dominance, codominance, Down/Turner/Klinefelter syndromes.",
+              "key_concepts": ["Law of segregation", "Codominance", "Linkage", "Pedigree analysis"],
+              "difficulty": "medium",
+              "formulas": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "chapter_id": "BIO_CH04",
+      "chapter_name": "Biotechnology and Ecology",
+      "weightage": 24,
+      "description": "Recombinant DNA technology, PCR, ecosystems, and biodiversity conservation",
+      "topics": [
+        {
+          "topic_id": "BIO_T07",
+          "topic_name": "Biotechnology: Principles and Processes",
+          "difficulty": "medium",
+          "weightage": 12,
+          "description": "Restriction enzymes, cloning vectors, PCR, gel electrophoresis",
+          "subtopics": [
+            {
+              "subtopic_id": "BIO_ST10",
+              "subtopic_name": "Restriction Enzymes, Vectors and PCR",
+              "content": "Palindromic sequences, pBR322, selectable markers, denaturation-annealing-extension in PCR.",
+              "key_concepts": ["EcoRI", "pBR322", "Taq polymerase", "Gel electrophoresis"],
+              "difficulty": "medium",
+              "formulas": []
+            }
+          ]
+        },
+        {
+          "topic_id": "BIO_T08",
+          "topic_name": "Ecology and Environment",
+          "difficulty": "easy",
+          "weightage": 12,
+          "description": "Population interactions, ecological pyramids, biodiversity hotspots",
+          "subtopics": [
+            {
+              "subtopic_id": "BIO_ST11",
+              "subtopic_name": "Ecosystems, Energy Flow and Biodiversity",
+              "content": "GPP, NPP, 10% law, mutualism, commensalism, in-situ and ex-situ conservation.",
+              "key_concepts": ["10% energy law", "Population growth models", "Biodiversity hotspots"],
+              "difficulty": "easy",
+              "formulas": ["NPP = GPP - R"]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

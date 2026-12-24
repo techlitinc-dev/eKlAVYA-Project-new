@@ -314,7 +314,7 @@ def load_syllabus_weightages(exam_type: str) -> Dict[Tuple[str, str], Dict[str, 
     # Determine subjects based on exam type
     if exam_type == "NEET":
         subjects = ["Physics", "Chemistry", "Biology"]
-    else:  # JEE_MAIN or JEE_ADVANCED
+    else:  # JEE_MAIN, JEE_ADVANCED, JEE_COMBO, MHT_CET
         subjects = ["Physics", "Chemistry", "Mathematics"]
     
     weightages = {}
@@ -322,6 +322,11 @@ def load_syllabus_weightages(exam_type: str) -> Dict[Tuple[str, str], Dict[str, 
     
     for subject in subjects:
         file_path = data_dir / f"{exam_type}_{subject}.json"
+        if not file_path.exists() and (
+            (exam_type == "NEET" and subject in ("Physics", "Chemistry"))
+            or exam_type in ("MHT_CET", "JEE_COMBO")
+        ):
+            file_path = data_dir / f"JEE_MAIN_{subject}.json"
         
         if not file_path.exists():
             logger.warning(f"Syllabus file not found: {file_path}")
@@ -560,6 +565,31 @@ class ScheduleService:
             
             # Sort by priority score
             priority_topics.sort(key=lambda x: x["priority_score"], reverse=True)
+
+            # Ensure all subjects of the target exam are represented from syllabus weightages
+            seen_keys = {
+                (str(t.get("subject", "")).lower(), str(t.get("topic", "")).lower())
+                for t in priority_topics
+            }
+            syllabus_extras = sorted(
+                weightages.items(),
+                key=lambda kv: float(kv[1].get("weightage", 0.0)),
+                reverse=True,
+            )
+            for (subj, tname), info in syllabus_extras:
+                if not tname or (subj.lower(), tname.lower()) in seen_keys:
+                    continue
+                seen_keys.add((subj.lower(), tname.lower()))
+                w = float(info.get("weightage", 4.0))
+                priority_topics.append({
+                    "topic": tname,
+                    "subject": subj,
+                    "priority_score": round(min(70.0, 30.0 + w * 4.0), 1),
+                    "priority_level": "HIGH" if w >= 6.0 else "MEDIUM",
+                    "current_accuracy": 0.0,
+                    "weightage": w,
+                    "estimated_hours": max(1.5, min(4.0, round(w * 0.4, 1))),
+                })
             logger.info(f"Calculated priorities for {len(priority_topics)} topics")
             
             # Step 7: Calculate time constraints

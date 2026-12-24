@@ -472,6 +472,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.childLogin,
         builder: (context, state) => const ChildLoginPage(),
       ),
+      GoRoute(
+        path: AppRoutes.childForgotPassword,
+        builder: (context, state) =>
+            const ParentForgotPasswordPage(isStudent: true),
+      ),
 
       // Parent Onboarding Wizard (outside bottom-nav shell)
       GoRoute(

@@ -34,6 +34,25 @@ class ParentDashboardPage extends ConsumerWidget {
     return EklavyaTextFormatter.formatStatus(status);
   }
 
+  String _resolveAspirantLabel(ParentDashboardUiState state) {
+    final activeId = state.childId;
+    if (activeId != null) {
+      for (final c in state.children) {
+        final cid = (c['child_id'] ?? c['student_id'] ?? '').toString();
+        if (cid == activeId) {
+          final rawExam = (c['target_exam'] ?? c['exam_type'] ?? '').toString().trim();
+          if (rawExam.isNotEmpty) {
+            final formatted = EklavyaTextFormatter.formatExam(rawExam, fallback: '');
+            if (formatted.isNotEmpty) {
+              return '$formatted Aspirant';
+            }
+          }
+        }
+      }
+    }
+    return 'JEE / NEET Aspirant';
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(parentDashboardControllerProvider);
@@ -214,7 +233,7 @@ class ParentDashboardPage extends ConsumerWidget {
                                           ),
                                           const SizedBox(height: DesignTokens.spacing4),
                                           Text(
-                                            'JEE / NEET Aspirant',
+                                            _resolveAspirantLabel(state),
                                             style: textTheme.bodySmall?.copyWith(
                                               color: DesignTokens.textSecondaryDark,
                                             ),
@@ -531,8 +550,13 @@ class ParentDashboardPage extends ConsumerWidget {
                                   variant: GlassButtonVariant.secondary,
                                   icon: Icons.insights_rounded,
                                   onPressed: () {
+                                    final cid = state.childId;
                                     context.go(
-                                      AppRoutes.parentResultsPath(state.childId),
+                                      cid != null && cid.isNotEmpty
+                                          ? AppRoutes.parentResultsChildPath(
+                                              cid,
+                                            )
+                                          : AppRoutes.parentResults,
                                     );
                                   },
                                 ),

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/design_system/components/empty_state.dart';
 import '../../../../core/design_system/components/error_state.dart';
@@ -92,6 +93,35 @@ class _StudyMaterialsPanelState extends ConsumerState<StudyMaterialsPanel> {
     }
   }
 
+  Future<void> _launchMaterialUrl(BuildContext ctx, String url) async {
+    if (widget.onLaunchUrl != null) {
+      await widget.onLaunchUrl!(url);
+      return;
+    }
+    final uri = Uri.tryParse(url.trim());
+    var launched = false;
+    if (uri != null && uri.hasScheme) {
+      try {
+        launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        if (!launched) {
+          launched = await launchUrl(uri, mode: LaunchMode.platformDefault);
+        }
+      } catch (_) {
+        launched = false;
+      }
+    }
+    if (!launched) {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (ctx.mounted) {
+        ScaffoldMessenger.of(ctx).showSnackBar(
+          const SnackBar(
+            content: Text('Could not open externally — link copied to clipboard.'),
+          ),
+        );
+      }
+    }
+  }
+
   void _showPdfSheet(StudyMaterial material) {
     showModalBottomSheet<void>(
       context: context,
@@ -132,14 +162,10 @@ class _StudyMaterialsPanelState extends ConsumerState<StudyMaterialsPanel> {
                 ),
                 const SizedBox(height: EklavyaSpacing.space3),
                 GlassButton(
-                  label: 'Open / Copy PDF Link',
+                  label: 'Open PDF',
                   variant: GlassButtonVariant.secondary,
                   onPressed: () async {
-                    if (widget.onLaunchUrl != null) {
-                      await widget.onLaunchUrl!(material.url!);
-                    } else {
-                      await Clipboard.setData(ClipboardData(text: material.url!));
-                    }
+                    await _launchMaterialUrl(ctx, material.url!);
                     if (ctx.mounted) Navigator.of(ctx).pop();
                   },
                 ),
@@ -213,11 +239,7 @@ class _StudyMaterialsPanelState extends ConsumerState<StudyMaterialsPanel> {
                   label: 'Watch Video',
                   variant: GlassButtonVariant.secondary,
                   onPressed: () async {
-                    if (widget.onLaunchUrl != null) {
-                      await widget.onLaunchUrl!(material.url!);
-                    } else {
-                      await Clipboard.setData(ClipboardData(text: material.url!));
-                    }
+                    await _launchMaterialUrl(ctx, material.url!);
                   },
                 ),
               ],

@@ -18,10 +18,12 @@ import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../auth/presentation/widgets/auth_debug_banner.dart';
 import '../widgets/otp_code_input.dart';
 
-/// 2-step Parent Forgot Password Page wired to `/api/auth/password/forgot`
-/// and `/api/auth/password/reset` matching the web recovery flow.
+/// 2-step Parent/Student Forgot Password Page wired to `/api/auth/password/forgot`
+/// (and `/forgot/child`) matching the web recovery flow.
 class ParentForgotPasswordPage extends ConsumerStatefulWidget {
-  const ParentForgotPasswordPage({super.key});
+  const ParentForgotPasswordPage({super.key, this.isStudent = false});
+
+  final bool isStudent;
 
   @override
   ConsumerState<ParentForgotPasswordPage> createState() =>
@@ -48,9 +50,15 @@ class _ParentForgotPasswordPageState
     final trimmed = value.trim();
     setState(() {
       _email = trimmed;
-      _emailError = _emailRegExp.hasMatch(trimmed)
-          ? null
-          : 'Please enter a valid email address.';
+      if (widget.isStudent) {
+        _emailError = trimmed.length >= 2
+            ? null
+            : 'Please enter your student username or email.';
+      } else {
+        _emailError = _emailRegExp.hasMatch(trimmed)
+            ? null
+            : 'Please enter a valid email address.';
+      }
     });
   }
 
@@ -109,13 +117,16 @@ class _ParentForgotPasswordPageState
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(forgotPasswordControllerProvider);
-    final controller = ref.read(forgotPasswordControllerProvider.notifier);
+    final provider = widget.isStudent
+        ? childForgotPasswordControllerProvider
+        : forgotPasswordControllerProvider;
+    final state = ref.watch(provider);
+    final controller = ref.read(provider.notifier);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: const Text('Reset Password'),
+        title: Text(widget.isStudent ? 'Reset Student Password' : 'Reset Password'),
         backgroundColor: Colors.transparent,
         elevation: 0,
       ),
@@ -177,7 +188,9 @@ class _ParentForgotPasswordPageState
         ),
         const SizedBox(height: EklavyaSpacing.s2),
         Text(
-          'Enter your registered parent email and we will send a 6-character reset code.',
+          widget.isStudent
+              ? 'Enter your student username or email and we will send a 6-character reset code to your linked parent’s email.'
+              : 'Enter your registered parent email and we will send a 6-character reset code.',
           style: EklavyaTypography.bodySmall.copyWith(
             color: EklavyaColors.textSecondary,
           ),
@@ -192,10 +205,10 @@ class _ParentForgotPasswordPageState
           const SizedBox(height: EklavyaSpacing.s4),
         ],
         GlassTextField(
-          label: 'Email Address',
-          hint: 'e.g. rajesh@example.com',
-          prefixIcon: Icons.email_outlined,
-          keyboardType: TextInputType.emailAddress,
+          label: widget.isStudent ? 'Student Username or Email' : 'Email Address',
+          hint: widget.isStudent ? 'e.g. aarav_jee2026' : 'e.g. rajesh@example.com',
+          prefixIcon: widget.isStudent ? Icons.person_outline_rounded : Icons.email_outlined,
+          keyboardType: widget.isStudent ? TextInputType.text : TextInputType.emailAddress,
           errorText: _emailError,
           onChanged: _onEmailChanged,
           textInputAction: TextInputAction.done,
@@ -213,7 +226,9 @@ class _ParentForgotPasswordPageState
         ),
         const SizedBox(height: EklavyaSpacing.s3),
         TextButton(
-          onPressed: () => context.go(AppRoutes.parentLogin),
+          onPressed: () => context.go(
+            widget.isStudent ? AppRoutes.childLogin : AppRoutes.parentLogin,
+          ),
           child: const Text('Back to Login'),
         ),
       ],
@@ -241,7 +256,9 @@ class _ParentForgotPasswordPageState
         ),
         const SizedBox(height: EklavyaSpacing.s2),
         Text(
-          'Reset code sent to ${state.email}',
+          widget.isStudent
+              ? 'Reset code sent to linked parent email for ${state.email}'
+              : 'Reset code sent to ${state.email}',
           style: EklavyaTypography.bodySmall.copyWith(
             color: EklavyaColors.textSecondary,
           ),
@@ -250,7 +267,7 @@ class _ParentForgotPasswordPageState
         Center(
           child: TextButton(
             onPressed: controller.backToEmailStep,
-            child: const Text('Change email'),
+            child: Text(widget.isStudent ? 'Change username' : 'Change email'),
           ),
         ),
         const SizedBox(height: EklavyaSpacing.s3),
@@ -399,7 +416,9 @@ class _ParentForgotPasswordPageState
           variant: GlassButtonVariant.primary,
           fullWidth: true,
           icon: Icons.login_rounded,
-          onPressed: () => context.go(AppRoutes.parentLogin),
+          onPressed: () => context.go(
+            widget.isStudent ? AppRoutes.childLogin : AppRoutes.parentLogin,
+          ),
         ),
       ],
     );

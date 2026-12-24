@@ -126,6 +126,68 @@ class ChildDashboardPage extends ConsumerWidget {
                     const SizedBox(height: EklavyaSpacing.space4),
                   ],
 
+                  // 2b. Upcoming Test Reminder Banner (within 24h)
+                  ...() {
+                    final now = DateTime.now();
+                    final cutoff = now.add(const Duration(hours: 24));
+                    final upcomingSoon = state.upcomingTests.where((t) {
+                      final raw = t.scheduledDate ?? t.generationDate;
+                      final dt = raw != null ? DateTime.tryParse(raw)?.toLocal() : null;
+                      return dt != null && !dt.isAfter(cutoff);
+                    }).toList();
+                    if (upcomingSoon.isEmpty) return const <Widget>[];
+                    final nextTest = upcomingSoon.first;
+                    final whenText = EklavyaTextFormatter.formatDate(
+                      nextTest.scheduledDate ?? nextTest.generationDate,
+                      includeTime: true,
+                    );
+                    return <Widget>[
+                      GlassCard(
+                        key: const Key('child_upcoming_test_reminder'),
+                        borderColor: EklavyaColors.warning.withAlpha(0x99),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.notifications_active_rounded,
+                              color: EklavyaColors.warning,
+                              size: 24,
+                            ),
+                            const SizedBox(width: EklavyaSpacing.space3),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Upcoming Test Reminder',
+                                    style: EklavyaTypography.body.copyWith(
+                                      fontWeight: FontWeight.bold,
+                                      color: EklavyaColors.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${EklavyaTextFormatter.formatExam(nextTest.examType)} scheduled for $whenText',
+                                    style: EklavyaTypography.caption.copyWith(
+                                      color: EklavyaColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: EklavyaSpacing.space2),
+                            TextButton(
+                              onPressed: () => context.push(
+                                AppRoutes.childTestInstructionsPath(nextTest.testId),
+                              ),
+                              child: const Text('Open'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: EklavyaSpacing.space4),
+                    ];
+                  }(),
+
                   // 3. Concept Wall Alert Banner (J2-4)
                   if (state.conceptWallActive) ...[
                     ConceptWallBanner(

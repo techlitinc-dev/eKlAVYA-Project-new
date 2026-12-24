@@ -309,11 +309,12 @@ class ScheduleGenerateController extends StateNotifier<ScheduleGenerateState> {
       fieldErrors: {},
     );
 
-    // Map exam type: JEE_COMBO -> JEE_MAIN per text.md §2.1
-    final rawExamType = selectedReport!.overview.examType;
-    final mappedExamType = switch (rawExamType.toUpperCase()) {
+    // Map exam type preserving NEET and MHT_CET; JEE_COMBO -> JEE_MAIN per text.md §2.1
+    final rawExamType = selectedReport!.overview.examType.toUpperCase().replaceAll('-', '_');
+    final mappedExamType = switch (rawExamType) {
       'JEE_ADVANCED' => 'JEE_ADVANCED',
-      'NEET' => 'NEET',
+      'NEET' || 'NEET_UG' => 'NEET',
+      'MHT_CET' => 'MHT_CET',
       _ => 'JEE_MAIN',
     };
 

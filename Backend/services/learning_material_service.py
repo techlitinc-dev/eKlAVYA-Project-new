@@ -451,9 +451,14 @@ class LearningMaterialService:
                     "Chemistry": "data/syllabus/JEE_ADVANCED_Chemistry.json",
                     "Mathematics": "data/syllabus/JEE_ADVANCED_Mathematics.json"
                 },
+                "MHT_CET": {
+                    "Physics": "data/syllabus/JEE_MAIN_Physics.json",
+                    "Chemistry": "data/syllabus/JEE_MAIN_Chemistry.json",
+                    "Mathematics": "data/syllabus/JEE_MAIN_Mathematics.json"
+                },
                 "NEET": {
-                    "Physics": "data/syllabus/NEET_Physics.json",
-                    "Chemistry": "data/syllabus/NEET_Chemistry.json",
+                    "Physics": "data/syllabus/JEE_MAIN_Physics.json",
+                    "Chemistry": "data/syllabus/JEE_MAIN_Chemistry.json",
                     "Biology": "data/syllabus/NEET_Biology.json"
                 }
             }

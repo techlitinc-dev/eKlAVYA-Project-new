@@ -180,6 +180,10 @@ def prioritize_remaining_topics(
     # Sort by adjusted priority (descending)
     prioritized.sort(key=lambda x: x["adjusted_priority"], reverse=True)
     
+    if not prioritized:
+        logger.info(f"Reprioritized topics: 0 topics (urgency_factor={urgency_factor:.2f})")
+        return prioritized
+
     logger.info(
         f"Reprioritized topics: urgency_factor={urgency_factor:.2f}, "
         f"top priority={prioritized[0]['adjusted_priority']:.0f}"
@@ -402,6 +406,45 @@ class AdaptiveScheduler:
                         "priority_level": topic.priority.value
                     })
         
+        # Load real syllabus weightages for the schedule's exam (or child's target_exam)
+        from services.schedule_service import load_syllabus_weightages
+        effective_exam = schedule.exam_type.value
+        try:
+            child_doc = self.schedule_service.db.collection("children").document(schedule.student_id).get()
+            if child_doc.exists:
+                raw_exam = str((child_doc.to_dict() or {}).get("target_exam") or "").strip().upper().replace("-", "_")
+                if raw_exam in ("JEE_MAIN", "JEE_ADVANCED", "NEET", "MHT_CET"):
+                    effective_exam = raw_exam
+                    from models.schedule_models import ExamType
+                    schedule.exam_type = ExamType(effective_exam)
+        except Exception:
+            pass
+
+        weightages = load_syllabus_weightages(effective_exam)
+
+        # Ensure incomplete_topics always includes syllabus topics across all exam subjects
+        seen_topic_keys = {
+            (str(t.get("subject", "")).lower(), str(t.get("topic", "")).lower())
+            for t in incomplete_topics
+        }
+        for (subj, tname), info in sorted(
+            weightages.items(),
+            key=lambda kv: float(kv[1].get("weightage", 0.0)),
+            reverse=True,
+        ):
+            if not tname or (subj.lower(), tname.lower()) in seen_topic_keys:
+                continue
+            seen_topic_keys.add((subj.lower(), tname.lower()))
+            w = float(info.get("weightage", 4.0))
+            incomplete_topics.append({
+                "topic": tname,
+                "subject": subj,
+                "priority": "high" if w >= 6.0 else "medium",
+                "estimated_hours": max(1.5, min(4.0, round(w * 0.4, 1))),
+                "priority_score": round(min(90.0, 40.0 + w * 4.0), 1),
+                "priority_level": "high" if w >= 6.0 else "medium",
+            })
+
         # Calculate remaining days
         days_to_exam = (schedule.exam_date - date.today()).days
         remaining_days = max(1, days_to_exam)
@@ -435,9 +478,6 @@ class AdaptiveScheduler:
             "strong_topics": [],
             "weak_topics": prioritized_topics[:10]
         }
-        
-        # Load weightages (dummy for regeneration)
-        weightages = {}
         
         # Calculate constraints
         available_days = calculate_available_days(

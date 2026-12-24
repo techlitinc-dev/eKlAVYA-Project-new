@@ -223,6 +223,38 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
+  Future<ApiResult<VerificationResult>> forgotChildPassword(String username) {
+    final target = username.trim().toLowerCase();
+    return _guard(() async {
+      final res = await _remote.forgotChildPassword(target);
+      return ApiSuccess(
+        VerificationResult(
+          target: target,
+          sent: true,
+          message: res.message,
+          devCode: res.code,
+        ),
+      );
+    });
+  }
+
+  @override
+  Future<ApiResult<String>> resetChildPassword({
+    required String username,
+    required String code,
+    required String newPassword,
+  }) {
+    return _guard(() async {
+      final res = await _remote.resetChildPassword(
+        username: username.trim().toLowerCase(),
+        code: code.trim(),
+        newPassword: newPassword,
+      );
+      return ApiSuccess(res.message ?? 'Student password updated successfully.');
+    });
+  }
+
+  @override
   Future<ApiResult<void>> logoutParent() {
     return _guard(() async {
       final existing = await _sessionManager.getSession(Role.parent);

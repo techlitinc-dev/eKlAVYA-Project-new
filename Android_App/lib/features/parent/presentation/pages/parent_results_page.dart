@@ -534,20 +534,44 @@ class _AnalyticsSummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final overviewRaw = analytics['overview'];
+    final overview = overviewRaw is Map
+        ? Map<String, dynamic>.from(overviewRaw)
+        : const <String, dynamic>{};
+
     final title = analytics['title']?.toString() ??
         analytics['test_name']?.toString() ??
         analytics['exam_type']?.toString() ??
+        overview['exam_type']?.toString() ??
         'Diagnostic Test';
     final rawType = analytics['type']?.toString().toLowerCase() ?? '';
     final typeLabel = rawType == 'custom' ? 'Custom' : 'Diagnostic';
 
     final subject = analytics['subject']?.toString();
-    final score = analytics['score']?.toString() ??
-        analytics['percentage']?.toString() ??
-        analytics['total_score']?.toString();
+    final totalScore = analytics['total_score'] ?? overview['total_score'];
+    final maxScore = analytics['max_score'] ?? overview['max_score'];
+    final pct = analytics['percentage'] ?? overview['percentage'];
+    final String? score;
+    if (analytics['score'] != null) {
+      score = analytics['score'].toString();
+    } else if (totalScore != null && maxScore != null && pct != null) {
+      final pctNum = pct is num ? pct.toDouble() : double.tryParse('$pct');
+      score = pctNum != null
+          ? '$totalScore / $maxScore (${pctNum.toStringAsFixed(1)}%)'
+          : '$totalScore / $maxScore';
+    } else if (pct != null) {
+      final pctNum = pct is num ? pct.toDouble() : double.tryParse('$pct');
+      score = pctNum != null ? '${pctNum.toStringAsFixed(1)}%' : '$pct%';
+    } else if (totalScore != null) {
+      score = totalScore.toString();
+    } else {
+      score = null;
+    }
     final date = analytics['created_at']?.toString() ??
+        analytics['generated_at']?.toString() ??
         analytics['date']?.toString() ??
-        analytics['completed_at']?.toString();
+        analytics['completed_at']?.toString() ??
+        overview['completed_at']?.toString();
     final statusLabel =
         analytics['status']?.toString().trim().isNotEmpty == true
             ? analytics['status'].toString()

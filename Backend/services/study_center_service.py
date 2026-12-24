@@ -369,20 +369,26 @@ class StudyCenterService:
             raise
     
     def _get_student_exam_type(self, student_id: str) -> str:
-        """
-        Get student's exam type from profile.
-        
-        This is a simplified implementation. In production,
-        this would query the student's profile in Firestore.
-        
-        Args:
-            student_id: ID of the student
-        
-        Returns:
-            Exam type (JEE_MAIN, JEE_ADVANCED, NEET)
-        """
-        # Simplified implementation - would query student profile
-        return "JEE_MAIN"  # Default for now
+        """Look up the student's target exam from Firestore (defaults to JEE_MAIN)."""
+        try:
+            doc = self.db.collection("children").document(student_id).get()
+            if doc.exists:
+                data = doc.to_dict() or {}
+                raw = str(data.get("target_exam") or data.get("exam_type") or "").strip().upper()
+                norm = raw.replace("-", "_").replace(" ", "_")
+                if "NEET" in norm:
+                    return "NEET"
+                if "MHT" in norm or "CET" in norm:
+                    return "MHT_CET"
+                if "ADVANCED" in norm:
+                    return "JEE_ADVANCED"
+                if norm == "ALL":
+                    return "ALL"
+                if "JEE" in norm:
+                    return "JEE_MAIN"
+        except Exception as exc:
+            logger.debug(f"Could not resolve target_exam for {student_id}: {exc}")
+        return "JEE_MAIN"
     
     def _load_syllabus_topics(
         self,
@@ -415,17 +421,28 @@ class StudyCenterService:
                     "Chemistry": "data/syllabus/JEE_ADVANCED_Chemistry.json",
                     "Mathematics": "data/syllabus/JEE_ADVANCED_Mathematics.json"
                 },
+                "MHT_CET": {
+                    "Physics": "data/syllabus/JEE_MAIN_Physics.json",
+                    "Chemistry": "data/syllabus/JEE_MAIN_Chemistry.json",
+                    "Mathematics": "data/syllabus/JEE_MAIN_Mathematics.json"
+                },
                 "NEET": {
-                    "Physics": "data/syllabus/NEET_Physics.json",
-                    "Chemistry": "data/syllabus/NEET_Chemistry.json",
+                    "Physics": "data/syllabus/JEE_MAIN_Physics.json",
+                    "Chemistry": "data/syllabus/JEE_MAIN_Chemistry.json",
                     "Biology": "data/syllabus/NEET_Biology.json"
-                }
+                },
+                "ALL": {
+                    "Physics": "data/syllabus/JEE_MAIN_Physics.json",
+                    "Chemistry": "data/syllabus/JEE_MAIN_Chemistry.json",
+                    "Mathematics": "data/syllabus/JEE_MAIN_Mathematics.json",
+                    "Biology": "data/syllabus/NEET_Biology.json"
+                },
             }
             
             all_topics = []
             
             # Load from relevant files
-            files_to_load = subject_files.get(exam_type, {})
+            files_to_load = subject_files.get(exam_type, subject_files["JEE_MAIN"])
             
             for subj_name, file_path in files_to_load.items():
                 if subject and subj_name != subject:

@@ -107,10 +107,18 @@ class ParentDashboardService:
             
             progress_entries = [doc.to_dict() for doc in progress_query]
             
-            # Calculate metrics
-            current_streak = self._calculate_streak(progress_entries)
-            hours_today = self._calculate_hours_today(progress_entries)
-            hours_week = self._calculate_hours_week(progress_entries)
+            # Aggregate real study hours across progress, schedule_progress,
+            # diagnostic_tests, custom_attempts, and hermes_usage.
+            hours_by_date = self._collect_study_hours_by_date(child_id, progress_entries)
+            today_str = date.today().isoformat()
+            week_cutoff = (date.today() - timedelta(days=6)).isoformat()
+
+            current_streak = self._resolve_streak(child_id, progress_entries, hours_by_date)
+            hours_today = round(hours_by_date.get(today_str, 0.0), 2)
+            hours_week = round(
+                sum(h for d, h in hours_by_date.items() if d >= week_cutoff),
+                2,
+            )
             
             # Determine schedule status
             schedule_status = "on_track"
@@ -239,16 +247,43 @@ class ParentDashboardService:
 
             prev_progress_entries = [e for e in all_progress if _in_week(e, prev_week_start, prev_week_end)]
 
-            # Get tests taken this week (same single-equality pattern)
-            all_submissions = [
-                doc.to_dict()
-                for doc in self.db.collection("test_submissions")
+            # Get tests taken this week (test_submissions + completed diagnostic_tests fallback)
+            all_submissions: List[Dict[str, Any]] = []
+            seen_test_ids = set()
+            for doc in (
+                self.db.collection("test_submissions")
                 .where("student_id", "==", child_id)
                 .stream()
-            ]
+            ):
+                d = doc.to_dict() or {}
+                if d.get("test_id"):
+                    seen_test_ids.add(str(d["test_id"]))
+                all_submissions.append(d)
+
+            for doc in (
+                self.db.collection("diagnostic_tests")
+                .where("student_id", "==", child_id)
+                .stream()
+            ):
+                dt = doc.to_dict() or {}
+                tid = str(dt.get("test_id") or doc.id)
+                if tid in seen_test_ids or str(dt.get("status") or "").lower() != "completed":
+                    continue
+                res = dt.get("results") if isinstance(dt.get("results"), dict) else {}
+                all_submissions.append({
+                    "test_id": tid,
+                    "student_id": child_id,
+                    "percentage": res.get("percentage", 0),
+                    "section_scores": res.get("section_scores", {}),
+                    "submission_time": dt.get("submission_time") or res.get("submission_time") or dt.get("updated_at"),
+                })
 
             def _submitted_in_week(entry: Dict, start: date, end: date) -> bool:
-                submitted = entry.get("submission_date")
+                submitted = (
+                    entry.get("submission_date")
+                    or entry.get("submitted_at")
+                    or entry.get("submission_time")
+                )
                 if submitted is None:
                     return False
                 submitted = str(submitted)[:10]
@@ -257,9 +292,21 @@ class ParentDashboardService:
             test_submissions = [t for t in all_submissions if _submitted_in_week(t, week_start, week_end)]
             tests_taken = len(test_submissions)
 
-            # Calculate metrics
-            total_hours = sum(entry.get("hours_studied", 0) for entry in progress_entries)
-            previous_week_hours = sum(entry.get("hours_studied", 0) for entry in prev_progress_entries)
+            # Calculate metrics (merging legacy progress + real test/schedule/hermes activity)
+            hours_by_date = self._collect_study_hours_by_date(child_id, all_progress)
+            w_start_str = week_start.isoformat()
+            w_end_str = week_end.isoformat()
+            pw_start_str = prev_week_start.isoformat()
+            pw_end_str = prev_week_end.isoformat()
+
+            total_hours = round(
+                sum(h for d, h in hours_by_date.items() if w_start_str <= d <= w_end_str),
+                2,
+            )
+            previous_week_hours = round(
+                sum(h for d, h in hours_by_date.items() if pw_start_str <= d <= pw_end_str),
+                2,
+            )
 
             topics_completed = sum(
                 len(entry.get("topics_completed", [])) for entry in progress_entries
@@ -267,15 +314,22 @@ class ParentDashboardService:
 
             average_test_score = None
             if test_submissions:
-                scores = [test.get("percentage", 0) for test in test_submissions]
-                average_test_score = sum(scores) / len(scores)
+                scores = [float(test.get("percentage") or 0) for test in test_submissions]
+                average_test_score = round(sum(scores) / len(scores), 2)
             
             # Calculate attendance rate
-            days_with_activity = len(set(entry.get("date") for entry in progress_entries))
-            attendance_rate = (days_with_activity / 7) * 100
+            active_dates_in_week = {
+                d for d, h in hours_by_date.items() if w_start_str <= d <= w_end_str and h > 0
+            }
+            for t in test_submissions:
+                sub = str(t.get("submission_date") or t.get("submitted_at") or t.get("submission_time") or "")[:10]
+                if w_start_str <= sub <= w_end_str:
+                    active_dates_in_week.add(sub)
+            days_with_activity = len(active_dates_in_week)
+            attendance_rate = round((days_with_activity / 7) * 100, 1)
             
             # Subject breakdown
-            subject_breakdown = {}
+            subject_breakdown: Dict[str, Dict[str, float]] = {}
             for entry in progress_entries:
                 for topic in entry.get("topics_completed", []):
                     subject = topic.get("subject", "Unknown")
@@ -283,12 +337,26 @@ class ParentDashboardService:
                         subject_breakdown[subject] = {"hours": 0.0, "score": 0.0}
                     subject_breakdown[subject]["hours"] += topic.get("hours", 0)
             
-            # Add scores from tests
+            # Add scores from tests (supports both subject_scores floats and section_scores dicts)
             for test in test_submissions:
-                subject_scores = test.get("subject_scores", {})
-                for subject, score in subject_scores.items():
-                    if subject in subject_breakdown:
-                        subject_breakdown[subject]["score"] = score
+                raw_scores = test.get("subject_scores") or test.get("section_scores") or {}
+                if isinstance(raw_scores, dict):
+                    for subject, val in raw_scores.items():
+                        if subject not in subject_breakdown:
+                            subject_breakdown[subject] = {"hours": 0.0, "score": 0.0}
+                        if isinstance(val, dict):
+                            pct = val.get("percentage")
+                            if pct is None and val.get("total_marks"):
+                                pct = round(
+                                    max(0.0, float(val.get("score", 0)))
+                                    / max(1.0, float(val.get("total_marks", 1)))
+                                    * 100,
+                                    2,
+                                )
+                            if pct is not None:
+                                subject_breakdown[subject]["score"] = float(pct)
+                        elif isinstance(val, (int, float)):
+                            subject_breakdown[subject]["score"] = float(val)
             
             # Achievements this week
             achievements = []
@@ -421,22 +489,108 @@ class ParentDashboardService:
             logger.error(f"Error updating notification settings: {e}")
             raise
     
+    def _compute_goal_metrics(self, child_id: str) -> Dict[str, float]:
+        """Compute live student progress metrics for each supported goal_type."""
+        best_score = 0.0
+        completed_test_ids = set()
+        custom_test_count = 0
+
+        try:
+            for doc in self.db.collection("test_submissions").where("student_id", "==", child_id).stream():
+                d = doc.to_dict() or {}
+                tid = str(d.get("test_id") or doc.id)
+                completed_test_ids.add(tid)
+                pct = float(d.get("percentage") or 0)
+                if pct > best_score:
+                    best_score = pct
+        except Exception:
+            pass
+
+        try:
+            for doc in self.db.collection("diagnostic_tests").where("student_id", "==", child_id).stream():
+                d = doc.to_dict() or {}
+                if str(d.get("status") or "").lower() != "completed":
+                    continue
+                tid = str(d.get("test_id") or doc.id)
+                completed_test_ids.add(tid)
+                res = d.get("results") if isinstance(d.get("results"), dict) else {}
+                pct = float(res.get("percentage") or d.get("percentage") or 0)
+                if pct > best_score:
+                    best_score = pct
+        except Exception:
+            pass
+
+        try:
+            for field_name in ("student_id", "overview.student_id"):
+                for doc in self.db.collection("analytics_reports").where(field_name, "==", child_id).stream():
+                    d = doc.to_dict() or {}
+                    ov = d.get("overview") if isinstance(d.get("overview"), dict) else {}
+                    pct = float(ov.get("percentage") or d.get("percentage") or 0)
+                    if pct > best_score:
+                        best_score = pct
+        except Exception:
+            pass
+
+        try:
+            for _ in self.db.collection("custom_attempts").where("studentId", "==", child_id).stream():
+                custom_test_count += 1
+        except Exception:
+            pass
+
+        progress_entries: List[Dict[str, Any]] = []
+        legacy_topics = 0
+        try:
+            for doc in self.db.collection("progress").where("student_id", "==", child_id).stream():
+                d = doc.to_dict() or {}
+                progress_entries.append(d)
+                tc = d.get("topics_completed")
+                if isinstance(tc, list):
+                    legacy_topics += len(tc)
+                elif isinstance(tc, (int, float)):
+                    legacy_topics += int(tc)
+        except Exception:
+            pass
+
+        schedule_topics = 0
+        try:
+            for doc in self.db.collection("schedule_progress").where("student_id", "==", child_id).stream():
+                d = doc.to_dict() or {}
+                if str(d.get("status") or "").lower() == "completed" or d.get("completed") is True:
+                    schedule_topics += 1
+        except Exception:
+            pass
+
+        hours_by_date = self._collect_study_hours_by_date(child_id, progress_entries)
+        today_hours = round(hours_by_date.get(date.today().isoformat(), 0.0), 2)
+
+        return {
+            "target_score": round(best_score, 1),
+            "daily_hours": today_hours,
+            "topic_completion": float(schedule_topics + legacy_topics),
+            "test_count": float(len(completed_test_ids) + custom_test_count),
+        }
+
     def create_goal(self, parent_id: str, request: GoalRequest) -> Goal:
-        """Create a new goal for a child."""
+        """Create a new goal for a child with live initial progress."""
         logger.info(f"Creating goal for child: {request.child_id}")
         
         try:
             goal_id = f"goal_{request.child_id}_{int(datetime.utcnow().timestamp())}"
+            metrics = self._compute_goal_metrics(request.child_id)
+            initial_value = float(metrics.get(request.goal_type, 0.0))
+            is_done = request.target_value > 0 and initial_value >= request.target_value
+            now = datetime.utcnow()
             
             goal = Goal(
                 goal_id=goal_id,
                 child_id=request.child_id,
                 goal_type=request.goal_type,
                 target_value=request.target_value,
-                current_value=0.0,
+                current_value=initial_value,
                 deadline=request.deadline,
-                status="active",
-                created_at=datetime.utcnow()
+                status="completed" if is_done else "active",
+                created_at=now,
+                completed_at=now if is_done else None,
             )
             
             self.db.collection("goals").document(goal_id).set(
@@ -451,7 +605,7 @@ class ParentDashboardService:
             raise
     
     def get_goals(self, child_id: str) -> List[Goal]:
-        """Get all goals for a child."""
+        """Get all goals for a child, syncing live progress for active goals."""
         logger.info(f"Getting goals for child: {child_id}")
         
         try:
@@ -465,9 +619,39 @@ class ParentDashboardService:
                 reverse=True,
             )
             
+            metrics = self._compute_goal_metrics(child_id)
+            today_iso = date.today().isoformat()
             goals = []
             for doc in query:
-                data = doc.to_dict()
+                data = dict(doc.to_dict() or {})
+                if data.get("status") == "active":
+                    gtype = data.get("goal_type")
+                    live_val = float(metrics.get(gtype, data.get("current_value") or 0.0))
+                    stored_val = float(data.get("current_value") or 0.0)
+                    new_val = live_val if gtype == "daily_hours" else max(stored_val, live_val)
+                    target_val = float(data.get("target_value") or 0.0)
+                    deadline_str = str(data.get("deadline") or "")[:10]
+
+                    patch: Dict[str, Any] = {}
+                    if abs(new_val - stored_val) > 1e-6:
+                        data["current_value"] = new_val
+                        patch["current_value"] = new_val
+                    if target_val > 0 and new_val >= target_val:
+                        now_iso = datetime.utcnow().isoformat()
+                        data["status"] = "completed"
+                        data["completed_at"] = now_iso
+                        patch["status"] = "completed"
+                        patch["completed_at"] = now_iso
+                    elif deadline_str and deadline_str < today_iso:
+                        data["status"] = "failed"
+                        patch["status"] = "failed"
+
+                    if patch:
+                        try:
+                            self.db.collection("goals").document(doc.id).update(patch)
+                        except Exception:
+                            pass
+
                 goals.append(Goal(**data))
             
             logger.info(f"Found {len(goals)} goals for child: {child_id}")
@@ -510,3 +694,86 @@ class ParentDashboardService:
         except Exception as e:
             logger.error(f"Error updating goal: {e}")
             raise
+
+    def _collect_study_hours_by_date(
+        self,
+        child_id: str,
+        progress_entries: List[Dict[str, Any]],
+    ) -> Dict[str, float]:
+        """Aggregate study hours per YYYY-MM-DD date from all student activity collections."""
+        by_date: Dict[str, float] = {}
+
+        def _add(date_val: Any, hours: float) -> None:
+            if not date_val or hours <= 0:
+                return
+            d_str = str(date_val)[:10]
+            if len(d_str) == 10:
+                by_date[d_str] = by_date.get(d_str, 0.0) + hours
+
+        for entry in progress_entries:
+            _add(entry.get("date"), float(entry.get("hours_studied") or 0))
+
+        try:
+            for doc in self.db.collection("schedule_progress").where("student_id", "==", child_id).stream():
+                d = doc.to_dict() or {}
+                mins = float(d.get("time_spent_minutes") or 0)
+                hrs = float(d.get("actual_hours") or 0) or (mins / 60.0)
+                _add(d.get("date") or d.get("completed_at") or d.get("updated_at"), hrs)
+        except Exception:
+            pass
+
+        try:
+            for doc in self.db.collection("diagnostic_tests").where("student_id", "==", child_id).stream():
+                d = doc.to_dict() or {}
+                if str(d.get("status") or "").lower() != "completed":
+                    continue
+                res = d.get("results") if isinstance(d.get("results"), dict) else {}
+                sec = float(res.get("time_taken") or d.get("time_taken") or 0)
+                if sec > 0:
+                    _add(d.get("submission_time") or d.get("updated_at"), sec / 3600.0)
+        except Exception:
+            pass
+
+        try:
+            for doc in self.db.collection("custom_attempts").where("studentId", "==", child_id).stream():
+                d = doc.to_dict() or {}
+                sec = float(d.get("timeTakenSeconds") or 0)
+                if sec > 0:
+                    _add(d.get("submittedAt") or d.get("createdAt"), sec / 3600.0)
+        except Exception:
+            pass
+
+        try:
+            for doc in self.db.collection("hermes_usage").where("child_id", "==", child_id).stream():
+                d = doc.to_dict() or {}
+                hrs = (float(d.get("chat_turns") or 0) * 0.05) + (float(d.get("quiz_attempts") or 0) * 0.15)
+                if hrs > 0:
+                    _add(d.get("date"), hrs)
+        except Exception:
+            pass
+
+        return by_date
+
+    def _resolve_streak(
+        self,
+        child_id: str,
+        progress_entries: List[Dict[str, Any]],
+        hours_by_date: Dict[str, float],
+    ) -> int:
+        legacy_streak = self._calculate_streak(progress_entries)
+        hermes_streak = 0
+        try:
+            doc = self.db.collection("hermes_gamification").document(child_id).get()
+            if doc.exists:
+                hermes_streak = int((doc.to_dict() or {}).get("streak_days") or 0)
+        except Exception:
+            pass
+
+        calc_streak = 0
+        today = date.today()
+        cursor = today if hours_by_date.get(today.isoformat(), 0) > 0 else (today - timedelta(days=1))
+        while hours_by_date.get(cursor.isoformat(), 0) > 0:
+            calc_streak += 1
+            cursor = cursor - timedelta(days=1)
+
+        return max(legacy_streak, hermes_streak, calc_streak)

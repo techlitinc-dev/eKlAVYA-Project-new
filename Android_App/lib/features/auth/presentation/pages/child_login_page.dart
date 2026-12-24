@@ -238,6 +238,16 @@ class _ChildLoginPageState extends ConsumerState<ChildLoginPage> {
                           color: EklavyaColors.textSecondary,
                         ),
                       ),
+                      const SizedBox(height: EklavyaSpacing.space2),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          key: const Key('child_login_forgot_password_link'),
+                          onPressed: () =>
+                              context.push(AppRoutes.childForgotPassword),
+                          child: const Text('Forgot Password?'),
+                        ),
+                      ),
                     ],
                   ),
                 ),

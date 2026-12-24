@@ -507,6 +507,150 @@ def reset_password_with_code(email: str, code: str, new_password: str) -> Dict[s
         raise Exception(f"Failed to reset password: {str(e)}")
 
 
+def _find_child_by_identifier(db, identifier: str) -> Optional[tuple[str, Dict[str, Any]]]:
+    """Locate a child document by username or email (case-insensitive fallback)."""
+    raw = (identifier or "").strip()
+    if not raw:
+        return None
+    lower = raw.lower()
+    col = db.collection("children")
+    for field, val in (("username", raw), ("username", lower), ("email", lower)):
+        matches = list(col.where(field, "==", val).limit(1).stream())
+        if matches:
+            return matches[0].id, (matches[0].to_dict() or {})
+    return None
+
+
+def send_child_password_reset_code(identifier: str) -> Dict[str, Any]:
+    """
+    Send a student password-reset code to the linked parent's verified email.
+    Enumeration-safe: returns the same message if the student account is not found.
+    """
+    try:
+        normalized = (identifier or "").strip().lower()
+        if not normalized:
+            raise ValueError("Student username or email is required.")
+
+        db = get_firestore_client()
+        found = _find_child_by_identifier(db, identifier)
+        generic_msg = "If the student account exists, a password reset code has been sent to the linked parent's email"
+        if not found:
+            return {"message": generic_msg}
+
+        child_id, child_data = found
+        parent_id = child_data.get("parent_id")
+        if not parent_id:
+            return {"message": generic_msg}
+
+        parent_doc = db.collection("parents").document(parent_id).get()
+        parent_email = ((parent_doc.to_dict() or {}).get("email") or "").strip().lower() if parent_doc.exists else ""
+        if not parent_email:
+            try:
+                user = get_auth_client().get_user(parent_id)
+                parent_email = (user.email or "").strip().lower()
+            except Exception:
+                parent_email = ""
+        if not parent_email:
+            return {"message": generic_msg}
+
+        code = generate_verification_code()
+        _invalidate_previous_codes(db, "child_id", child_id, "child_password_reset")
+        now = datetime.now(timezone.utc)
+        doc = db.collection("verification_codes").add({
+            "child_id": child_id,
+            "identifier": normalized,
+            "email": parent_email,
+            "code_hash": _code_hash(code),
+            "type": "child_password_reset",
+            "created_at": now.isoformat(),
+            "expires_at": (now + timedelta(minutes=VERIFICATION_CODE_EXPIRY_MINUTES)).isoformat(),
+            "used": False,
+            "delivery_status": "pending",
+        })
+        from services import delivery_service
+
+        provider = delivery_service.build_email_provider()
+        if provider is not None:
+            try:
+                student_label = child_data.get("username") or child_data.get("name") or normalized
+                provider_ref = provider.send(
+                    to=parent_email,
+                    subject="Your eKlAVYA student password reset code",
+                    body=(
+                        f"Your password reset code for student account '{student_label}' is {code}. "
+                        f"It expires in {VERIFICATION_CODE_EXPIRY_MINUTES} minutes. "
+                        "If you did not request it, ignore this email."
+                    ),
+                )
+                doc[1].update({"delivery_status": "sent", "delivery_provider": provider_ref})
+            except delivery_service.DeliveryError as delivery_err:
+                doc[1].update({"used": True, "superseded": True, "delivery_status": "failed"})
+                logger.error(f"Child password reset delivery failed for {child_id}: {delivery_err}")
+                raise Exception("Reset email could not be delivered. Please try again later.")
+        elif not _is_dev_environment():
+            doc[1].update({"used": True, "superseded": True, "delivery_status": "not_configured"})
+            logger.error("Email delivery provider is not configured in production.")
+            raise Exception("Password reset is temporarily unavailable. Please try again later.")
+
+        result: Dict[str, Any] = {"message": generic_msg}
+        if _is_dev_environment():
+            result["code"] = code
+        return result
+    except ValueError:
+        raise
+    except Exception as e:
+        logger.error(f"Error sending child password reset code: {e}")
+        raise Exception(f"Failed to send password reset code: {str(e)}")
+
+
+def reset_child_password_with_code(identifier: str, code: str, new_password: str) -> Dict[str, Any]:
+    """Reset a student's password after validating the reset code."""
+    try:
+        normalized = (identifier or "").strip().lower()
+        code = _normalize_code(code)
+        if not normalized:
+            raise ValueError("Student username or email is required.")
+        if not new_password or len(new_password) < 8:
+            raise ValueError("New password must be at least 8 characters long.")
+
+        db = get_firestore_client()
+        docs = list(
+            db.collection("verification_codes")
+            .where("identifier", "==", normalized)
+            .where("code_hash", "==", _code_hash(code))
+            .where("type", "==", "child_password_reset")
+            .limit(1)
+            .stream()
+        )
+        if not docs:
+            raise ValueError("Invalid reset code. Check the code and student username, or request a new one.")
+        doc = docs[0]
+        data = doc.to_dict() or {}
+        if data.get("used"):
+            if data.get("superseded"):
+                raise ValueError("This reset code was replaced by a newer one. Use the most recent code.")
+            raise ValueError("Reset code has already been used")
+        if _is_verification_expired(data):
+            raise ValueError("Reset code has expired. Please request a new one.")
+
+        child_id = data.get("child_id")
+        if not child_id:
+            raise ValueError("Student account not found.")
+
+        from utils.password_utils import hash_password
+        db.collection("children").document(child_id).update({
+            "password_hash": hash_password(new_password),
+        })
+        doc.reference.update({"used": True, "used_at": datetime.now(timezone.utc).isoformat()})
+        logger.info(f"Password reset completed for student: {child_id}")
+        return {"message": "Student password updated successfully. Please sign in with your new password."}
+    except ValueError:
+        raise
+    except Exception as e:
+        logger.error(f"Error resetting student password: {e}")
+        raise Exception(f"Failed to reset password: {str(e)}")
+
+
 def send_phone_otp(phone: str) -> Dict[str, Any]:
     """
     Send OTP to parent's phone number.

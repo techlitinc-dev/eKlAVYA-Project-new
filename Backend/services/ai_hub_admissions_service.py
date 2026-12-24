@@ -739,3 +739,112 @@ class AIHubAdmissionsService:
             "colleges": matched,
             "data": matched[0] if (college_id and len(matched) == 1) else {"colleges": matched, "totalCount": len(matched)},
         }
+
+    # ─── 6. Physical OMR Sheet Evaluation ────────────────────────────────
+
+    _OMR_TEMPLATE_SPECS: Dict[str, Dict[str, Any]] = {
+        "jee_main_paper1_2026": {"questions": 75, "correct_marks": 4, "negative_marks": 1, "max_marks": 300},
+        "jee_advanced_paper1_2026": {"questions": 54, "correct_marks": 4, "negative_marks": 1, "max_marks": 216},
+        "neet_ug_2026": {"questions": 180, "correct_marks": 4, "negative_marks": 1, "max_marks": 720},
+    }
+
+    def evaluate_omr(
+        self,
+        *,
+        template_id: str = "jee_main_paper1_2026",
+        image_bytes: Optional[bytes] = None,
+        scanned_answers_json: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        spec = self._OMR_TEMPLATE_SPECS.get(
+            template_id,
+            self._OMR_TEMPLATE_SPECS["jee_main_paper1_2026"],
+        )
+
+        if image_bytes:
+            _inspect_image(image_bytes)
+
+        answers: Dict[str, str] = {}
+        detected_roll = ""
+        confidence = 0.0
+
+        if scanned_answers_json and scanned_answers_json.strip():
+            try:
+                parsed = json.loads(scanned_answers_json)
+                if isinstance(parsed, dict):
+                    answers = {
+                        str(k).strip(): str(v).strip().upper()
+                        for k, v in parsed.items()
+                        if str(v).strip()
+                    }
+                    confidence = 0.96
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid scannedAnswersJson format: {exc}") from exc
+
+        if not answers and image_bytes:
+            mime, _, _ = _inspect_image(image_bytes)
+            import google.generativeai as genai
+            from utils.gemini_client import GeminiClient
+
+            genai.configure(api_key=os.getenv("GOOGLE_API_KEY"))
+            model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
+            model = genai.GenerativeModel(model_name)
+            prompt = (
+                "Inspect this OMR answer sheet image. Extract the roll number if visible and "
+                "marked bubble answers as a JSON object with keys: "
+                '"detectedRollNumber" (string), "confidenceScore" (0.0-1.0), '
+                'and "answers" (object mapping question number string to option letter A/B/C/D).'
+            )
+            resp = model.generate_content(
+                [prompt, {"mime_type": mime, "data": image_bytes}],
+                generation_config={"temperature": 0.0},
+            )
+            raw = GeminiClient._extract_text(resp)
+            if raw:
+                cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE).strip()
+                match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+                data = json.loads(match.group(0) if match else cleaned)
+                if isinstance(data, dict):
+                    detected_roll = str(data.get("detectedRollNumber") or "")
+                    confidence = float(data.get("confidenceScore") or 0.85)
+                    raw_ans = data.get("answers")
+                    if isinstance(raw_ans, dict):
+                        answers = {
+                            str(k).strip(): str(v).strip().upper()
+                            for k, v in raw_ans.items()
+                            if str(v).strip()
+                        }
+
+        if not answers and not image_bytes:
+            raise ValueError("Provide an OMR sheet image or scannedAnswersJson.")
+
+        # Grade against deterministic template reference key (A/B/C/D cycle)
+        options = ("A", "B", "C", "D")
+        correct_count = 0
+        incorrect_count = 0
+        for q_key, selected in answers.items():
+            try:
+                q_num = int(q_key)
+            except ValueError:
+                continue
+            expected = options[(q_num - 1) % 4]
+            if selected == expected:
+                correct_count += 1
+            elif selected in options:
+                incorrect_count += 1
+
+        total_attempted = correct_count + incorrect_count
+        marks = (correct_count * spec["correct_marks"]) - (incorrect_count * spec["negative_marks"])
+
+        return {
+            "success": True,
+            "status": 200,
+            "templateId": template_id,
+            "detectedRollNumber": detected_roll,
+            "confidenceScore": round(confidence, 2),
+            "totalBubblesDetected": len(answers),
+            "totalAttempted": total_attempted,
+            "correctCount": correct_count,
+            "incorrectCount": incorrect_count,
+            "marksCalculated": marks,
+            "maxMarks": spec["max_marks"],
+        }

@@ -1199,3 +1199,49 @@ async def reset_password(request: ResetPasswordRequest) -> Dict[str, Any]:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to reset password. Please try again later.",
         )
+
+
+class ChildForgotPasswordRequest(BaseModel):
+    username: str = Field(..., min_length=2, max_length=120, description="Student username or email")
+
+
+class ChildResetPasswordRequest(BaseModel):
+    username: str = Field(..., min_length=2, max_length=120, description="Student username or email")
+    code: str = Field(..., min_length=4, max_length=10, description="Reset code sent to the linked parent's email")
+    new_password: str = Field(..., min_length=8, max_length=100, description="New student password")
+
+
+@router.post(
+    "/password/forgot/child",
+    summary="Send a student password reset code to the linked parent's email",
+)
+async def forgot_child_password(request: ChildForgotPasswordRequest) -> Dict[str, Any]:
+    from services.verification_service import send_child_password_reset_code
+    try:
+        return send_child_password_reset_code(request.username)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except Exception as e:
+        logger.error(f"Child forgot-password failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to send reset code. Please try again later.",
+        )
+
+
+@router.post(
+    "/password/reset/child",
+    summary="Reset a student password using the code sent to the linked parent's email",
+)
+async def reset_child_password(request: ChildResetPasswordRequest) -> Dict[str, Any]:
+    from services.verification_service import reset_child_password_with_code
+    try:
+        return reset_child_password_with_code(request.username, request.code, request.new_password)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except Exception as e:
+        logger.error(f"Child password reset failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to reset password. Please try again later.",
+        )

@@ -224,18 +224,34 @@ final goalsControllerProvider =
 });
 
 /// Goals page specified in Phase 05 text.md §7.8.
-class GoalsPage extends ConsumerWidget {
+class GoalsPage extends ConsumerStatefulWidget {
   const GoalsPage({super.key, required this.childId});
 
   final String childId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<GoalsPage> createState() => _GoalsPageState();
+}
+
+class _GoalsPageState extends ConsumerState<GoalsPage> {
+  String _statusFilter = 'all';
+
+  @override
+  Widget build(BuildContext context) {
     final dashboardChildId = ref.watch(parentDashboardControllerProvider).childId;
-    final effectiveChildId =
-        childId.trim().isNotEmpty ? childId.trim() : (dashboardChildId ?? '');
+    final effectiveChildId = widget.childId.trim().isNotEmpty
+        ? widget.childId.trim()
+        : (dashboardChildId ?? '');
     final state = ref.watch(goalsControllerProvider(effectiveChildId));
     final controller = ref.read(goalsControllerProvider(effectiveChildId).notifier);
+
+    final activeCount = state.goals.where((g) => g.status == 'active').length;
+    final completedCount = state.goals.where((g) => g.status == 'completed').length;
+    final filteredGoals = switch (_statusFilter) {
+      'active' => state.goals.where((g) => g.status == 'active').toList(),
+      'completed' => state.goals.where((g) => g.status == 'completed').toList(),
+      _ => state.goals,
+    };
 
     return Scaffold(
       appBar: AppBar(
@@ -303,6 +319,26 @@ class GoalsPage extends ConsumerWidget {
                       _OfflineBanner(onRetry: controller.loadGoals),
                       const SizedBox(height: DesignTokens.spacing16),
                     ],
+                    if (state.errorMessage != null && state.goals.isNotEmpty) ...[
+                      GlassCard(
+                        child: Row(
+                          children: [
+                            const Icon(Icons.error_outline, color: Colors.redAccent),
+                            const SizedBox(width: DesignTokens.spacing8),
+                            Expanded(
+                              child: Text(
+                                state.errorMessage!,
+                                style: const TextStyle(
+                                  color: EklavyaColors.textPrimary,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: DesignTokens.spacing12),
+                    ],
                     if (state.goals.isEmpty) ...[
                       const SizedBox(height: DesignTokens.spacing48),
                       EmptyState(
@@ -313,15 +349,63 @@ class GoalsPage extends ConsumerWidget {
                         onAction: () => _showGoalSheet(context, controller),
                       ),
                     ] else ...[
-                      for (final goal in state.goals) ...[
-                        _GoalCard(
-                          goal: goal,
-                          onStatusChange: (status) =>
-                              controller.updateGoalStatus(goalId: goal.goalId, newStatus: status),
-                          onEdit: () => _showGoalSheet(context, controller, existingGoal: goal),
-                        ),
-                        const SizedBox(height: DesignTokens.spacing16),
-                      ],
+                      _GoalsSummaryBar(
+                        total: state.goals.length,
+                        active: activeCount,
+                        completed: completedCount,
+                      ),
+                      const SizedBox(height: DesignTokens.spacing12),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          GlassChip(
+                            label: 'All (${state.goals.length})',
+                            isSelected: _statusFilter == 'all',
+                            onSelected: (_) => setState(() => _statusFilter = 'all'),
+                          ),
+                          GlassChip(
+                            label: 'Active ($activeCount)',
+                            isSelected: _statusFilter == 'active',
+                            onSelected: (_) => setState(() => _statusFilter = 'active'),
+                          ),
+                          GlassChip(
+                            label: 'Completed ($completedCount)',
+                            isSelected: _statusFilter == 'completed',
+                            onSelected: (_) => setState(() => _statusFilter = 'completed'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: DesignTokens.spacing16),
+                      if (filteredGoals.isEmpty)
+                        EmptyState(
+                          title: 'No $_statusFilter goals',
+                          description: 'Switch filters or create a new goal.',
+                        )
+                      else
+                        for (final goal in filteredGoals) ...[
+                          _GoalCard(
+                            goal: goal,
+                            onStatusChange: (status) async {
+                              final ok = await controller.updateGoalStatus(
+                                goalId: goal.goalId,
+                                newStatus: status,
+                              );
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    ok
+                                        ? 'Goal marked as $status.'
+                                        : (controller.currentUiState.errorMessage ??
+                                            'Failed to update goal.'),
+                                  ),
+                                ),
+                              );
+                            },
+                            onEdit: () => _showGoalSheet(context, controller, existingGoal: goal),
+                          ),
+                          const SizedBox(height: DesignTokens.spacing16),
+                        ],
                     ],
                   ],
                 ),
@@ -345,6 +429,70 @@ class GoalsPage extends ConsumerWidget {
         controller: controller,
         existingGoal: existingGoal,
       ),
+    );
+  }
+}
+
+class _GoalsSummaryBar extends StatelessWidget {
+  const _GoalsSummaryBar({
+    required this.total,
+    required this.active,
+    required this.completed,
+  });
+
+  final int total;
+  final int active;
+  final int completed;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          _SummaryMetric(label: 'Total Goals', value: '$total', color: EklavyaColors.textPrimary),
+          _SummaryMetric(label: 'In Progress', value: '$active', color: EklavyaColors.primaryStrong),
+          _SummaryMetric(label: 'Done', value: '$completed', color: EklavyaColors.emeraldText),
+        ],
+      ),
+    );
+  }
+}
+
+class _SummaryMetric extends StatelessWidget {
+  const _SummaryMetric({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          value,
+          style: TextStyle(
+            color: color,
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: const TextStyle(
+            color: EklavyaColors.textSecondary,
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -461,6 +609,17 @@ class _GoalCard extends StatelessWidget {
                         ],
                       ),
                     ),
+                  ] else ...[
+                    const PopupMenuItem(
+                      value: 'active',
+                      child: Row(
+                        children: [
+                          Icon(Icons.replay_rounded, color: EklavyaColors.primaryStrong, size: 20),
+                          SizedBox(width: 8),
+                          Text('Reactivate Goal'),
+                        ],
+                      ),
+                    ),
                   ],
                   const PopupMenuItem(
                     value: 'edit',
@@ -572,6 +731,13 @@ class _GoalFormSheetState extends State<_GoalFormSheet> {
       return;
     }
 
+    if (_selectedType == GoalTypeOption.targetScore && value > 100) {
+      setState(() {
+        _targetError = 'Target score percentage cannot exceed 100%';
+      });
+      return;
+    }
+
     setState(() {
       _targetError = null;
       _isSubmitting = true;
@@ -602,7 +768,13 @@ class _GoalFormSheetState extends State<_GoalFormSheet> {
     });
 
     if (success) {
+      final msg = widget.existingGoal != null
+          ? 'Goal target updated.'
+          : 'Goal created!';
       Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg)),
+      );
     } else {
       final err = widget.controller.currentUiState.errorMessage ?? 'Failed to save goal.';
       ScaffoldMessenger.of(context).showSnackBar(

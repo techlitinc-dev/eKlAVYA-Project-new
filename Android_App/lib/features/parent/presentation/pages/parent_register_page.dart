@@ -282,6 +282,7 @@ class ParentRegisterController extends StateNotifier<ParentRegisterState> {
   }
 
   Future<bool> submit() async {
+    if (state.isSubmitting) return false;
     onNameChanged(state.name);
     onEmailChanged(state.email);
     onPhoneChanged(state.phone);
@@ -307,6 +308,7 @@ class ParentRegisterController extends StateNotifier<ParentRegisterState> {
     );
 
     final result = await _repository.registerSimple(req);
+    if (!mounted) return false;
 
     if (result is ApiSuccess<AuthResponse>) {
       state = state.copyWith(isSubmitting: false);
@@ -398,34 +400,41 @@ class ParentRegisterPage extends ConsumerStatefulWidget {
 class _ParentRegisterPageState extends ConsumerState<ParentRegisterPage> {
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
+  bool _isFinishing = false;
 
   Future<void> _finishRegistration(
     ParentRegisterState state,
     ParentRegisterController controller,
   ) async {
-    final success = await controller.submit();
-    if (!success || !mounted) return;
-
-    // Best-effort silent login so verification send routes carry a Bearer token.
+    if (_isFinishing) return;
+    _isFinishing = true;
     try {
-      await ref
-          .read(sessionRepositoryProvider)
-          .loginWithEmail(state.email, state.password);
-    } catch (_) {
-      // Proceed to verification step cleanly; user can confirm/login afterwards.
-    }
-    if (!mounted) return;
+      final success = await controller.submit();
+      if (!success || !mounted) return;
 
-    final phone = ParentRegisterController.normalizeIndianMobile(state.phone);
-    context.go(
-      Uri(
-        path: AppRoutes.parentVerifyEmail,
-        queryParameters: {
-          'email': state.email,
-          if (phone.isNotEmpty) 'phone': phone,
-        },
-      ).toString(),
-    );
+      // Best-effort silent login so verification send routes carry a Bearer token.
+      try {
+        await ref
+            .read(sessionRepositoryProvider)
+            .loginWithEmail(state.email, state.password);
+      } catch (_) {
+        // Proceed to verification step cleanly; user can confirm/login afterwards.
+      }
+      if (!mounted) return;
+
+      final phone = ParentRegisterController.normalizeIndianMobile(state.phone);
+      context.go(
+        Uri(
+          path: AppRoutes.parentVerifyEmail,
+          queryParameters: {
+            'email': state.email,
+            if (phone.isNotEmpty) 'phone': phone,
+          },
+        ).toString(),
+      );
+    } finally {
+      _isFinishing = false;
+    }
   }
 
   @override

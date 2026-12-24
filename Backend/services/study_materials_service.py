@@ -168,9 +168,27 @@ class StudyMaterialsService:
     # ── matching ──────────────────────────────────────────────────────────
 
     @staticmethod
-    def _exam_ok(material: StudyMaterial, exam_type: str) -> bool:
+    def _normalize_exam(exam_type: str) -> str:
+        raw = (exam_type or "").strip().upper().replace("-", "_").replace(" ", "_")
+        if raw in ("ALL", ""):
+            return "ALL"
+        if "NEET" in raw:
+            return "NEET"
+        if "MHT" in raw or "CET" in raw:
+            return "MHT_CET"
+        if "ADVANCED" in raw:
+            return "JEE_ADVANCED"
+        if "JEE" in raw:
+            return "JEE_MAIN"
+        return raw
+
+    @classmethod
+    def _exam_ok(cls, material: StudyMaterial, exam_type: str) -> bool:
         exams = material.exam_types or []
-        return "ALL" in exams or exam_type in exams
+        norm_exam = cls._normalize_exam(exam_type)
+        if norm_exam == "ALL" or "ALL" in exams:
+            return True
+        return norm_exam in exams
 
     @staticmethod
     def _subject_ok(material: StudyMaterial, subject: str) -> bool:
@@ -211,9 +229,12 @@ class StudyMaterialsService:
         """Resolve the material collection for one scheduled topic."""
         phrases = _split_topic_phrases(topic, subtopics or [])
         matched: List[Tuple[int, StudyMaterial]] = []
+        subject_fallbacks: List[StudyMaterial] = []
         for m in self._materials:
             if not self._exam_ok(m, exam_type) or not self._subject_ok(m, subject):
                 continue
+            if m.subject != "General":
+                subject_fallbacks.append(m)
             s = self._score(m, phrases)
             if m.subject == "General":
                 # universal references (e.g. the NCERT Exemplar portal) are
@@ -221,6 +242,14 @@ class StudyMaterialsService:
                 s = max(s, 2)
             if s >= 2:
                 matched.append((s, m))
+
+        # If no subject-specific material matched the exact topic phrasing (e.g.,
+        # broad topic titles like 'Genetics'), include curated subject-level
+        # materials for that exam + subject so students still get real resources.
+        has_subject_match = any(m.subject != "General" for _, m in matched)
+        if not has_subject_match and subject_fallbacks:
+            for m in subject_fallbacks[:6]:
+                matched.append((1, m))
 
         # rank: score desc, prefer richer matches
         matched.sort(key=lambda t: -t[0])

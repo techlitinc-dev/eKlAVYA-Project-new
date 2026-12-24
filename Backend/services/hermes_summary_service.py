@@ -79,16 +79,84 @@ class HermesSummaryService:
             return None
         return self._to_response(doc.to_dict() or {}, audience)
 
-    async def generate(self, child_id: str, date_str: str) -> SummaryResponse:
-        """Idempotent: returns the existing summary if already generated."""
+    def _tests_today_count(self, child_id: str, date_str: str) -> int:
+        count = 0
+        try:
+            for doc in (
+                self.db.collection("diagnostic_tests")
+                .where("student_id", "==", child_id)
+                .stream()
+            ):
+                d = doc.to_dict() or {}
+                if str(d.get("status") or "").lower() != "completed":
+                    continue
+                sub = str(d.get("submission_time") or d.get("updated_at") or "")[:10]
+                if sub == date_str:
+                    count += 1
+        except Exception:
+            pass
+        return count
+
+    def _recent_context(self, child_id: str) -> Dict[str, Any]:
+        ctx: Dict[str, Any] = {}
+        try:
+            tests = []
+            for doc in (
+                self.db.collection("diagnostic_tests")
+                .where("student_id", "==", child_id)
+                .stream()
+            ):
+                d = doc.to_dict() or {}
+                if str(d.get("status") or "").lower() == "completed":
+                    res = d.get("results") if isinstance(d.get("results"), dict) else {}
+                    tests.append({
+                        "exam_type": d.get("exam_type"),
+                        "percentage": res.get("percentage"),
+                        "submission_time": d.get("submission_time") or d.get("updated_at"),
+                    })
+            if tests:
+                tests.sort(key=lambda x: str(x.get("submission_time") or ""), reverse=True)
+                ctx["latest_completed_test"] = tests[0]
+                ctx["total_completed_tests"] = len(tests)
+        except Exception:
+            pass
+        try:
+            scheds = list(
+                self.db.collection("schedules")
+                .where("student_id", "==", child_id)
+                .where("status", "==", "active")
+                .limit(1)
+                .stream()
+            )
+            if scheds:
+                sd = scheds[0].to_dict() or {}
+                ctx["active_study_plan_days"] = len(sd.get("days") or [])
+                ctx["exam_type"] = sd.get("exam_type")
+        except Exception:
+            pass
+        return ctx
+
+    async def generate(self, child_id: str, date_str: str, force: bool = False) -> SummaryResponse:
+        """Generate (or return cached) daily summary for `child_id`."""
+        usage = self._get_usage(child_id, date_str)
+        tests_today = self._tests_today_count(child_id, date_str)
+        recent_ctx = self._recent_context(child_id)
+        quiet_day = (
+            usage.get("chat_turns", 0) == 0
+            and usage.get("quiz_attempts", 0) == 0
+            and tests_today == 0
+            and not recent_ctx
+        )
+
         existing = (
             self.db.collection(SUMMARIES_COLLECTION)
             .document(self._doc_id(child_id, date_str))
             .get()
         )
-        if existing.exists:
+        if existing.exists and not force:
             data = existing.to_dict() or {}
-            return self._to_response(data, "parent")
+            if not (data.get("quiet_day") and not quiet_day):
+                return self._to_response(data, "parent")
 
         child = self.db.collection("children").document(child_id).get()
         if not child.exists:
@@ -96,9 +164,11 @@ class HermesSummaryService:
         child_name = (child.to_dict() or {}).get("name", "Student")
 
         language = self._resolve_parent_language(child_id)
-        usage = self._get_usage(child_id, date_str)
-        quiet_day = usage.get("chat_turns", 0) == 0 and usage.get("quiz_attempts", 0) == 0
         progress = self.micro_topics.get_progress(child_id)
+        if tests_today > 0:
+            usage = {**usage, "diagnostic_tests_completed_today": tests_today}
+        if recent_ctx:
+            usage = {**usage, **recent_ctx}
 
         if quiet_day:
             text = QUIET_DAY_TEMPLATES.get(language, QUIET_DAY_TEMPLATES["en"])

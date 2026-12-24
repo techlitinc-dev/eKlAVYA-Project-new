@@ -218,15 +218,56 @@ class HermesInsightsService:
             })
         return out
 
+    def _has_recent_platform_activity(self, child_id: str, hours: int = 48) -> bool:
+        """Check if student logged in, registered, or submitted tests/practice within `hours`."""
+        from datetime import timezone as _tz
+        cutoff = datetime.now(_tz.utc) - timedelta(hours=hours)
+
+        def _is_recent(ts: object) -> bool:
+            if ts is None:
+                return False
+            if isinstance(ts, datetime):
+                dt = ts if ts.tzinfo else ts.replace(tzinfo=_tz.utc)
+                return dt >= cutoff
+            try:
+                raw = str(ts).strip().replace("Z", "+00:00")
+                dt = datetime.fromisoformat(raw)
+                dt = dt if dt.tzinfo else dt.replace(tzinfo=_tz.utc)
+                return dt >= cutoff
+            except Exception:
+                return False
+
+        try:
+            cdoc = self.db.collection("children").document(child_id).get()
+            if cdoc.exists:
+                cdata = cdoc.to_dict() or {}
+                if _is_recent(cdata.get("last_login")) or _is_recent(cdata.get("created_at")):
+                    return True
+        except Exception:
+            pass
+
+        for col, field in (("diagnostic_tests", "student_id"), ("test_submissions", "student_id")):
+            try:
+                for doc in self.db.collection(col).where(field, "==", child_id).stream():
+                    d = doc.to_dict() or {}
+                    if any(_is_recent(d.get(k)) for k in ("submission_time", "submitted_at", "updated_at", "start_date")):
+                        return True
+            except Exception:
+                pass
+        return False
+
     def _flags(self, child_id: str, streak_days: int, locked_topics: List[str]) -> List[str]:
         today_str = datetime.now().strftime("%Y-%m-%d")
         yesterday = (datetime.now().date() - timedelta(days=1)).strftime("%Y-%m-%d")
-        return build_attention_flags(
+        flags = build_attention_flags(
             self._usage(child_id, today_str),
             self._usage(child_id, yesterday),
             streak_days,
             locked_topics,
         )
+        if "inactive_48h" in flags and self._has_recent_platform_activity(child_id, hours=48):
+            flags = [f for f in flags if f != "inactive_48h"]
+        return flags
 
     def parent_overview(self, child_id: str) -> dict:
         progress = self.topics.get_progress(child_id)

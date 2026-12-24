@@ -52,10 +52,11 @@ class ForgotPasswordState {
   }
 }
 
-/// Manages 2-step parent password recovery (request reset code -> confirm reset).
+/// Manages 2-step parent or student password recovery (request reset code -> confirm reset).
 class ForgotPasswordController extends StateNotifier<ForgotPasswordState> {
   ForgotPasswordController({
     required AuthRepository repository,
+    this.isStudent = false,
     this.cooldownSeconds = 60,
     Duration tickInterval = const Duration(seconds: 1),
   })  : _repository = repository,
@@ -64,6 +65,7 @@ class ForgotPasswordController extends StateNotifier<ForgotPasswordState> {
 
   final AuthRepository _repository;
   final CooldownTicker _ticker;
+  final bool isStudent;
   final int cooldownSeconds;
 
   Future<bool> requestResetCode(String email) async {
@@ -76,7 +78,10 @@ class ForgotPasswordController extends StateNotifier<ForgotPasswordState> {
       error: () => null,
     );
 
-    final result = await _repository.forgotPassword(normalizedEmail);
+    final result = isStudent
+        ? await _repository.forgotChildPassword(normalizedEmail)
+        : await _repository.forgotPassword(normalizedEmail);
+    if (!mounted) return false;
     return switch (result) {
       ApiSuccess<VerificationResult>(:final data) => () {
           state = state.copyWith(
@@ -117,11 +122,18 @@ class ForgotPasswordController extends StateNotifier<ForgotPasswordState> {
     if (state.isSubmitting) return false;
 
     state = state.copyWith(isSubmitting: true, error: () => null);
-    final result = await _repository.resetPassword(
-      email: state.email,
-      code: code,
-      newPassword: newPassword,
-    );
+    final result = isStudent
+        ? await _repository.resetChildPassword(
+            username: state.email,
+            code: code,
+            newPassword: newPassword,
+          )
+        : await _repository.resetPassword(
+            email: state.email,
+            code: code,
+            newPassword: newPassword,
+          );
+    if (!mounted) return false;
 
     return switch (result) {
       ApiSuccess<String>(:final data) => () {

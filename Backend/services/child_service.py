@@ -600,9 +600,20 @@ class ChildService:
                 if not isinstance(u_at, datetime) or getattr(u_at, "__class__", None).__name__ == "Sentinel":
                     u_at = now
 
+                cid = data.get("child_id", doc.id)
+                target_exam = data.get("target_exam", "JEE")
+                try:
+                    sel_doc = db.collection("exam_selections").document(cid).get()
+                    if sel_doc.exists:
+                        sel_exam = (sel_doc.to_dict() or {}).get("exam_type")
+                        if sel_exam:
+                            target_exam = sel_exam
+                except Exception:
+                    pass
+
                 children.append(
                     ChildProfileResponse(
-                        child_id=data.get("child_id", doc.id),
+                        child_id=cid,
                         parent_id=data.get("parent_id"),
                         name=data.get("name", "Student"),
                         age=data.get("age", 16),
@@ -610,7 +621,7 @@ class ChildService:
                         current_level=data.get("current_level", "intermediate"),
                         username=data.get("username", data.get("email", "")),
                         email=data.get("email"),
-                        target_exam=data.get("target_exam", "JEE"),
+                        target_exam=target_exam,
                         created_at=c_at,
                         updated_at=u_at
                     )

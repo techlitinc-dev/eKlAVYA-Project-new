@@ -82,6 +82,7 @@ abstract final class AppRoutes {
   static const String registerParent = '/auth/register-parent';
   static const String loginChild = '/auth/login-child';
   static const String childLogin = '/auth/login-child';
+  static const String childForgotPassword = '/auth/child-forgot-password';
 
   // Path constants — Parent Portal
   static const String parentDashboard = '/parent/dashboard';
@@ -160,6 +161,7 @@ abstract final class AppRoutes {
     loginParent,
     registerParent,
     childLogin,
+    childForgotPassword,
     devDesignSystem,
     designSystem,
   };

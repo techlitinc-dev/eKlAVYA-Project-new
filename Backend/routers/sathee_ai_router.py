@@ -205,3 +205,32 @@ async def get_college_cutoffs(
         student_air=studentAir,
         student_percentile=studentPercentile,
     )
+
+
+@router.post(
+    "/omr/evaluate",
+    summary="Evaluate Physical OMR Sheet or Detected Bubble Answers",
+)
+async def evaluate_omr(
+    omrImage: Optional[UploadFile] = File(default=None),
+    templateId: str = Form(default="jee_main_paper1_2026"),
+    scannedAnswersJson: Optional[str] = Form(default=None),
+    principal=Depends(get_verified_principal),
+    service: AIHubAdmissionsService = Depends(get_ai_hub_service),
+) -> Dict[str, Any]:
+    image_bytes = await omrImage.read() if omrImage is not None else None
+    try:
+        return await run_in_threadpool(
+            service.evaluate_omr,
+            template_id=templateId,
+            image_bytes=image_bytes,
+            scanned_answers_json=scannedAnswersJson,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+    except Exception as exc:
+        logger.error(f"OMR evaluation failed: {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="OMR evaluation failed. Please check the uploaded sheet and try again.",
+        )

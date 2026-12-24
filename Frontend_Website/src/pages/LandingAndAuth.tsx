@@ -695,7 +695,13 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
   const [resetDone, setResetDone] = useState(false);
 
   const handleSendResetCode = async () => {
-    if (!isValidEmail(email)) {
+    const isStudent = mode === 'student_login';
+    if (isStudent) {
+      if (!username.trim()) {
+        setResetErr('Enter your student username or email first.');
+        return;
+      }
+    } else if (!isValidEmail(email)) {
       setResetErr(EMAIL_ERROR_MESSAGE);
       return;
     }
@@ -703,8 +709,10 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
     setResetErr(null);
     setResetMsg(null);
     try {
-      const res = await api.post('/api/auth/password/forgot', { email: normalizeEmail(email) });
-      setResetMsg(res.data?.message || 'Reset code sent to your email.');
+      const res = isStudent
+        ? await api.post('/api/auth/password/forgot/child', { username: username.trim() })
+        : await api.post('/api/auth/password/forgot', { email: normalizeEmail(email) });
+      setResetMsg(res.data?.message || 'Reset code sent.');
       if (res.data?.code) setResetDevCode(res.data.code);
     } catch (err: any) {
       setResetErr(extractApiError(err, 'Failed to send reset code'));
@@ -714,14 +722,21 @@ export const AuthAndOnboardingPage: React.FC<{ initialTab?: 'login' | 'register'
   };
 
   const handleResetPassword = async () => {
+    const isStudent = mode === 'student_login';
     setResetBusy(true);
     setResetErr(null);
     try {
-      const res = await api.post('/api/auth/password/reset', {
-        email: normalizeEmail(email),
-        code: resetCode.trim().toUpperCase(),
-        new_password: resetNewPassword,
-      });
+      const res = isStudent
+        ? await api.post('/api/auth/password/reset/child', {
+            username: username.trim(),
+            code: resetCode.trim().toUpperCase(),
+            new_password: resetNewPassword,
+          })
+        : await api.post('/api/auth/password/reset', {
+            email: normalizeEmail(email),
+            code: resetCode.trim().toUpperCase(),
+            new_password: resetNewPassword,
+          });
       setResetMsg(res.data?.message || 'Password updated. Please log in with your new password.');
       setResetDone(true);
       setPassword('');

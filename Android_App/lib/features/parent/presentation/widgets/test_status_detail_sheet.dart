@@ -224,7 +224,10 @@ class _TestStatusDetailSheetState extends State<TestStatusDetailSheet> {
                   onPressed: () {
                     Navigator.of(context).pop();
                     if (GoRouter.maybeOf(context) != null) {
-                      context.go(AppRoutes.parentResultsPath(test.testId));
+                      final target = test.studentId.isNotEmpty
+                          ? AppRoutes.parentResultsChildPath(test.studentId)
+                          : AppRoutes.parentResults;
+                      context.go(target);
                     }
                   },
                 ),

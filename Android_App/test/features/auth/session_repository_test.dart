@@ -132,6 +132,20 @@ class FakeAuthRemoteDataSource implements AuthRemoteDataSource {
   }
 
   @override
+  Future<ForgotPasswordResponse> forgotChildPassword(String username) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<ResetPasswordResponse> resetChildPassword({
+    required String username,
+    required String code,
+    required String newPassword,
+  }) async {
+    throw UnimplementedError();
+  }
+
+  @override
   Future<ResetPasswordResponse> resetPassword(
     ResetPasswordRequest request,
   ) async {

@@ -522,3 +522,68 @@ async def unlink_child_endpoint(
     """Unlink student from parent account."""
     effective_parent_id = _enforce_parent_ownership(parent_id, current_user)
     return ChildService.unlink_child(effective_parent_id, child_id)
+
+
+@router.post(
+    "/children/{child_id}/reset-credentials",
+    summary="Reset student password from parent account",
+    description="Allows an authenticated owning parent to reset their child's login password.",
+)
+async def reset_child_credentials_endpoint(
+    child_id: str,
+    parent_id: Optional[str] = Query(None),
+    current_user: Any = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Verify parent ownership, generate a new temporary student password, and update Firestore."""
+    import secrets
+    import string
+    from utils.firebase_config import get_firestore_client
+    from utils.password_utils import hash_password
+
+    effective_parent_id = _enforce_parent_ownership(parent_id, current_user)
+    db = get_firestore_client()
+    child_ref = db.collection("children").document(child_id)
+    child_doc = child_ref.get()
+    if not child_doc.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Child profile not found: {child_id}",
+        )
+    child_data = child_doc.to_dict() or {}
+    if child_data.get("parent_id") != effective_parent_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to reset this student's credentials.",
+        )
+
+    alphabet = string.ascii_letters + string.digits
+    temp_password = "".join(secrets.choice(alphabet) for _ in range(10))
+    child_ref.update({"password_hash": hash_password(temp_password)})
+
+    # Best-effort email notification to parent if configured
+    try:
+        parent_doc = db.collection("parents").document(effective_parent_id).get()
+        parent_email = ((parent_doc.to_dict() or {}).get("email") or "").strip() if parent_doc.exists else ""
+        if parent_email:
+            from services import delivery_service
+            provider = delivery_service.build_email_provider()
+            if provider is not None:
+                username = child_data.get("username") or child_id
+                provider.send(
+                    to=parent_email,
+                    subject="eKlAVYA Student Credentials Reset",
+                    body=(
+                        f"Password reset for student '{username}'. "
+                        f"New temporary password: {temp_password}"
+                    ),
+                )
+    except Exception as exc:
+        logger.warning(f"Optional credential reset email failed for {child_id}: {exc}")
+
+    return {
+        "status": True,
+        "message": "Student credentials reset successfully.",
+        "child_id": child_id,
+        "username": child_data.get("username") or "",
+        "temporary_password": temp_password,
+    }

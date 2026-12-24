@@ -236,7 +236,7 @@ class PriorityCalculator:
         self.exam_type = exam_type.upper()
         
         # Validate exam type
-        valid_exam_types = ["JEE_MAIN", "JEE_ADVANCED", "NEET"]
+        valid_exam_types = ["JEE_MAIN", "JEE_ADVANCED", "JEE_COMBO", "NEET", "MHT_CET"]
         if self.exam_type not in valid_exam_types:
             raise ValueError(
                 f"Invalid exam type: {exam_type}. "
@@ -273,13 +273,18 @@ class PriorityCalculator:
         weightages = {}
         
         # Subjects to load based on exam type
-        if self.exam_type in ["JEE_MAIN", "JEE_ADVANCED"]:
-            subjects = ["Physics", "Chemistry", "Mathematics"]
-        else:  # NEET
+        if self.exam_type == "NEET":
             subjects = ["Physics", "Chemistry", "Biology"]
+        else:  # JEE_MAIN, JEE_ADVANCED, JEE_COMBO, MHT_CET
+            subjects = ["Physics", "Chemistry", "Mathematics"]
         
         for subject in subjects:
             file_path = self.data_dir / f"{self.exam_type}_{subject}.json"
+            if not file_path.exists() and (
+                (self.exam_type == "NEET" and subject in ("Physics", "Chemistry"))
+                or self.exam_type in ("MHT_CET", "JEE_COMBO")
+            ):
+                file_path = self.data_dir / f"JEE_MAIN_{subject}.json"
             
             if not file_path.exists():
                 logger.warning(f"Syllabus file not found: {file_path}")

@@ -40,5 +40,13 @@ abstract interface class AuthRepository {
     required String newPassword,
   });
 
+  Future<ApiResult<VerificationResult>> forgotChildPassword(String username);
+
+  Future<ApiResult<String>> resetChildPassword({
+    required String username,
+    required String code,
+    required String newPassword,
+  });
+
   Future<ApiResult<void>> logoutParent();
 }
