@@ -190,6 +190,14 @@ class MicroTopicService:
         return [str(e).upper() for e in exams]
 
     def get_in_scope_topics(self, child_id: str) -> List[dict]:
+        import time as _time
+        if not hasattr(self, "_scope_cache"):
+            self._scope_cache: Dict[str, tuple] = {}
+        now_ts = _time.time()
+        cached = self._scope_cache.get(child_id)
+        if cached and (now_ts - cached[0]) < 30.0:
+            return cached[1]
+
         exams = self.get_exam_scope(child_id)
         seen: Dict[str, dict] = {}
         for exam in exams[:10]:  # Firestore array-contains-any limit
@@ -213,7 +221,25 @@ class MicroTopicService:
                 if allowed_subjects and topic.get("subject") not in allowed_subjects:
                     continue
                 seen[doc.id] = topic
-        return list(seen.values())
+        result = list(seen.values())
+        self._scope_cache[child_id] = (now_ts, result)
+        return result
+
+    def get_all_student_states(self, child_id: str) -> Dict[str, dict]:
+        """Fetch all topic states for a student in a single Firestore stream."""
+        out: Dict[str, dict] = {}
+        try:
+            docs = (
+                self.db.collection(STATES_COLLECTION)
+                .document(child_id)
+                .collection("topics")
+                .stream()
+            )
+            for doc in docs:
+                out[doc.id] = doc.to_dict() or {}
+        except Exception as exc:
+            logger.debug(f"Failed streaming student states for {child_id}: {exc}")
+        return out
 
     def get_student_state(self, child_id: str, micro_topic_id: str) -> dict:
         ref = (
@@ -234,9 +260,10 @@ class MicroTopicService:
 
     def list_topics(self, child_id: str) -> List[MicroTopicItem]:
         topics = self.get_in_scope_topics(child_id)
+        state_map = self.get_all_student_states(child_id)
         items = []
         for t in topics:
-            state = self.get_student_state(child_id, t["micro_topic_id"])
+            state = state_map.get(t["micro_topic_id"], {})
             items.append(MicroTopicItem(
                 micro_topic_id=t["micro_topic_id"],
                 name=t.get("name", ""),
@@ -252,10 +279,11 @@ class MicroTopicService:
 
     def get_progress(self, child_id: str) -> HermesProgress:
         topics = self.get_in_scope_topics(child_id)
+        state_map = self.get_all_student_states(child_id)
         counts = {"UNTOUCHED": 0, "LEARNING": 0, "MASTERED": 0}
         locked: List[str] = []
         for t in topics:
-            state = self.get_student_state(child_id, t["micro_topic_id"])
+            state = state_map.get(t["micro_topic_id"], {})
             current = state.get("state", "UNTOUCHED")
             counts[current] = counts.get(current, 0) + 1
             if state.get("wall_locked"):

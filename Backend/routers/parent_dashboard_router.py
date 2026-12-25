@@ -94,7 +94,7 @@ def _enforce_child_ownership(child_id: str, current_user: Any) -> None:
     summary="Get child dashboard",
     description="Get comprehensive dashboard overview for a child's progress"
 )
-async def get_child_dashboard(
+def get_child_dashboard(
     child_id: str,
     service: ParentDashboardService = Depends(get_parent_service),
     current_user: str = Depends(get_current_user)
@@ -122,7 +122,7 @@ async def get_child_dashboard(
     summary="Get weekly progress report",
     description="Get detailed weekly progress report for a child"
 )
-async def get_weekly_report(
+def get_weekly_report(
     child_id: str,
     week_start: date = Query(None, description="Week start date (defaults to current week)"),
     service: ParentDashboardService = Depends(get_parent_service),
@@ -264,7 +264,7 @@ async def schedule_email_reports(
     summary="Get notification settings",
     description="Get notification preferences for parent"
 )
-async def get_notification_settings(
+def get_notification_settings(
     parent_id: str = Query(..., description="Parent identifier"),
     service: ParentDashboardService = Depends(get_parent_service),
     current_user: str = Depends(get_current_user)
@@ -288,7 +288,7 @@ async def get_notification_settings(
     summary="Update notification settings",
     description="Update notification preferences for parent"
 )
-async def update_notification_settings(
+def update_notification_settings(
     settings: NotificationSettings,
     service: ParentDashboardService = Depends(get_parent_service),
     current_user: str = Depends(get_current_user)
@@ -329,7 +329,7 @@ async def update_notification_settings(
     summary="Create goal",
     description="Create a new goal for a child"
 )
-async def create_goal(
+def create_goal(
     child_id: str,
     request: GoalRequest,
     service: ParentDashboardService = Depends(get_parent_service),
@@ -358,7 +358,7 @@ async def create_goal(
     summary="Get goals",
     description="Get all goals for a child"
 )
-async def get_goals(
+def get_goals(
     child_id: str,
     service: ParentDashboardService = Depends(get_parent_service),
     current_user: str = Depends(get_current_user)
@@ -384,7 +384,7 @@ async def get_goals(
     summary="Update goal",
     description="Update an existing goal"
 )
-async def update_goal(
+def update_goal(
     child_id: str,
     goal_id: str,
     updates: GoalUpdateRequest,
@@ -416,7 +416,7 @@ async def update_goal(
         "Accessible only to the student themself or the owning parent."
     ),
 )
-async def get_parent_of_child(
+def get_parent_of_child(
     child_id: str,
     current_user: Any = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -451,7 +451,7 @@ async def get_parent_of_child(
     summary="List all linked children for parent",
     description="Retrieve all children profiles linked to the current parent account."
 )
-async def list_parent_children(
+def list_parent_children(
     parent_id: Optional[str] = Query(None),
     current_user: Any = Depends(get_current_user)
 ) -> List[ChildProfileResponse]:

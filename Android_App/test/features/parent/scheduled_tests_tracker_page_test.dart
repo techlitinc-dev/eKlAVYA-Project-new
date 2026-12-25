@@ -225,7 +225,7 @@ void main() {
         ),
       ]);
 
-      String? navigatedAnalyticsId;
+      String? navigatedChildId;
       final router = GoRouter(
         initialLocation: AppRoutes.parentScheduledTracker,
         routes: [
@@ -237,8 +237,8 @@ void main() {
           GoRoute(
             path: AppRoutes.parentResults,
             builder: (context, state) {
-              navigatedAnalyticsId = state.uri.queryParameters['analyticsId'];
-              return Scaffold(body: Text('Results target: $navigatedAnalyticsId'));
+              navigatedChildId = state.uri.queryParameters['child_id'];
+              return Scaffold(body: Text('Results target: $navigatedChildId'));
             },
           ),
         ],
@@ -271,14 +271,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(mockRepo.queriedStudentIds, containsAll(['child_123', 'child_456']));
 
-      // Open completed test -> tap View results -> navigates to /parent/results?analyticsId=t_completed
+      // Open completed test -> tap View results -> navigates to /parent/results?child_id=child_123
       await tester.tap(find.text('NEET Diagnostic Test'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('View results'));
       await tester.pumpAndSettle();
 
-      expect(navigatedAnalyticsId, 't_completed');
-      expect(find.text('Results target: t_completed'), findsOneWidget);
+      expect(navigatedChildId, 'child_123');
+      expect(find.text('Results target: child_123'), findsOneWidget);
     });
   });
 }

@@ -45,67 +45,62 @@ class ParentDashboardService:
         logger.info(f"Getting dashboard for child: {child_id}")
         
         try:
-            # Get child profile
-            child_doc = self.db.collection("children").document(child_id).get()
-            if not child_doc.exists:
-                raise ValueError(f"Child not found: {child_id}")
-            
-            child_data = child_doc.to_dict()
-            
-            # Get active schedule. Single-equality query only: multi-field
-            # where requires composite indexes in real Firestore, so the
-            # status filter is applied while scanning (per-student sets are tiny).
-            schedule_query = self.db.collection("schedules")\
-                .where("student_id", "==", child_id)\
-                .stream()
+            from concurrent.futures import ThreadPoolExecutor
 
-            schedule_data = None
-            for doc in schedule_query:
-                doc_data = doc.to_dict()
-                if doc_data and doc_data.get("status") == "active":
-                    schedule_data = doc_data
-                    break
-            
-            # Get recent analytics. Single-equality query only (equality +
-            # order_by on different fields needs composite indexes in real
-            # Firestore); recency sorting happens client-side.
-            analytics_query = sorted(
-                self.db.collection("analytics_reports")
-                .where("student_id", "==", child_id)
-                .stream(),
-                key=lambda d: str((d.to_dict() or {}).get("created_at") or ""),
-                reverse=True,
-            )[:1]
-            
-            analytics_data = None
-            for doc in analytics_query:
-                analytics_data = doc.to_dict()
-                break
-            
-            if not analytics_data:
-                fallback_query = sorted(
-                    self.db.collection("analytics")
-                    .where("student_id", "==", child_id)
-                    .stream(),
+            def _fetch_child():
+                return self.db.collection("children").document(child_id).get()
+
+            def _fetch_schedules():
+                return list(self.db.collection("schedules").where("student_id", "==", child_id).stream())
+
+            def _fetch_analytics():
+                return list(self.db.collection("analytics_reports").where("student_id", "==", child_id).stream())
+
+            def _fetch_progress():
+                return list(self.db.collection("progress").where("student_id", "==", child_id).stream())
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                f_child = pool.submit(_fetch_child)
+                f_sched = pool.submit(_fetch_schedules)
+                f_anal = pool.submit(_fetch_analytics)
+                f_prog = pool.submit(_fetch_progress)
+
+                child_doc = f_child.result()
+                if not child_doc.exists:
+                    raise ValueError(f"Child not found: {child_id}")
+                child_data = child_doc.to_dict()
+
+                schedule_data = None
+                for doc in f_sched.result():
+                    doc_data = doc.to_dict()
+                    if doc_data and doc_data.get("status") == "active":
+                        schedule_data = doc_data
+                        break
+
+                analytics_query = sorted(
+                    f_anal.result(),
                     key=lambda d: str((d.to_dict() or {}).get("created_at") or ""),
                     reverse=True,
                 )[:1]
-                for doc in fallback_query:
-                    analytics_data = doc.to_dict()
-                    break
-            
-            # Get progress data
-            # Get progress data. Single-equality query only; recency sorting
-            # happens client-side (no composite index needed).
-            progress_query = sorted(
-                self.db.collection("progress")
-                .where("student_id", "==", child_id)
-                .stream(),
-                key=lambda d: str((d.to_dict() or {}).get("date") or ""),
-                reverse=True,
-            )[:7]
-            
-            progress_entries = [doc.to_dict() for doc in progress_query]
+                analytics_data = analytics_query[0].to_dict() if analytics_query else None
+
+                if not analytics_data:
+                    fallback_query = sorted(
+                        self.db.collection("analytics")
+                        .where("student_id", "==", child_id)
+                        .stream(),
+                        key=lambda d: str((d.to_dict() or {}).get("created_at") or ""),
+                        reverse=True,
+                    )[:1]
+                    if fallback_query:
+                        analytics_data = fallback_query[0].to_dict()
+
+                progress_query = sorted(
+                    f_prog.result(),
+                    key=lambda d: str((d.to_dict() or {}).get("date") or ""),
+                    reverse=True,
+                )[:7]
+                progress_entries = [doc.to_dict() for doc in progress_query]
             
             # Aggregate real study hours across progress, schedule_progress,
             # diagnostic_tests, custom_attempts, and hermes_usage.
@@ -713,44 +708,42 @@ class ParentDashboardService:
         for entry in progress_entries:
             _add(entry.get("date"), float(entry.get("hours_studied") or 0))
 
-        try:
-            for doc in self.db.collection("schedule_progress").where("student_id", "==", child_id).stream():
-                d = doc.to_dict() or {}
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _stream(col: str, field: str):
+            try:
+                return [doc.to_dict() or {} for doc in self.db.collection(col).where(field, "==", child_id).stream()]
+            except Exception:
+                return []
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            f_sp = pool.submit(_stream, "schedule_progress", "student_id")
+            f_dt = pool.submit(_stream, "diagnostic_tests", "student_id")
+            f_ca = pool.submit(_stream, "custom_attempts", "studentId")
+            f_hu = pool.submit(_stream, "hermes_usage", "child_id")
+
+            for d in f_sp.result():
                 mins = float(d.get("time_spent_minutes") or 0)
                 hrs = float(d.get("actual_hours") or 0) or (mins / 60.0)
                 _add(d.get("date") or d.get("completed_at") or d.get("updated_at"), hrs)
-        except Exception:
-            pass
 
-        try:
-            for doc in self.db.collection("diagnostic_tests").where("student_id", "==", child_id).stream():
-                d = doc.to_dict() or {}
+            for d in f_dt.result():
                 if str(d.get("status") or "").lower() != "completed":
                     continue
                 res = d.get("results") if isinstance(d.get("results"), dict) else {}
                 sec = float(res.get("time_taken") or d.get("time_taken") or 0)
                 if sec > 0:
                     _add(d.get("submission_time") or d.get("updated_at"), sec / 3600.0)
-        except Exception:
-            pass
 
-        try:
-            for doc in self.db.collection("custom_attempts").where("studentId", "==", child_id).stream():
-                d = doc.to_dict() or {}
+            for d in f_ca.result():
                 sec = float(d.get("timeTakenSeconds") or 0)
                 if sec > 0:
                     _add(d.get("submittedAt") or d.get("createdAt"), sec / 3600.0)
-        except Exception:
-            pass
 
-        try:
-            for doc in self.db.collection("hermes_usage").where("child_id", "==", child_id).stream():
-                d = doc.to_dict() or {}
+            for d in f_hu.result():
                 hrs = (float(d.get("chat_turns") or 0) * 0.05) + (float(d.get("quiz_attempts") or 0) * 0.15)
                 if hrs > 0:
                     _add(d.get("date"), hrs)
-        except Exception:
-            pass
 
         return by_date
 

@@ -249,19 +249,24 @@ class TestSessionController extends StateNotifier<TestSessionState> {
       return;
     }
 
-    // C: Not yet available: opens at generationDate + 1 day (UTC)
-    if (metadata.generationDate != null) {
+    // C: Not yet available: honor scheduledDate when present; otherwise fallback to generationDate + 1 day (UTC)
+    DateTime? opensAt;
+    if (metadata.scheduledDate != null && metadata.scheduledDate!.isNotEmpty) {
+      opensAt = DateTime.tryParse(metadata.scheduledDate!)?.toUtc();
+    } else if (metadata.generationDate != null) {
       final genDate = DateTime.tryParse(metadata.generationDate!);
       if (genDate != null) {
-        final opensAt = genDate.toUtc().add(const Duration(days: 1));
-        final nowUtc = DateTime.now().toUtc();
-        if (nowUtc.isBefore(opensAt)) {
-          state = state.copyWith(
-            status: TestSessionStatus.ineligibleNotYetAvailable,
-            opensAt: () => opensAt,
-          );
-          return;
-        }
+        opensAt = genDate.toUtc().add(const Duration(days: 1));
+      }
+    }
+    if (opensAt != null) {
+      final nowUtc = DateTime.now().toUtc();
+      if (nowUtc.isBefore(opensAt)) {
+        state = state.copyWith(
+          status: TestSessionStatus.ineligibleNotYetAvailable,
+          opensAt: () => opensAt,
+        );
+        return;
       }
     }
 

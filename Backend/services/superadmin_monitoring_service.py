@@ -706,7 +706,17 @@ def read_diagnostic_tests(
     wanted_status = status_filter.strip().lower() if status_filter else None
     wanted_exam = exam_type.strip().lower() if exam_type else None
 
-    for doc in db.collection("diagnostic_tests").stream():
+    try:
+        _diag_docs = db.collection("diagnostic_tests").select([
+            "test_id", "student_id", "child_id", "parent_id", "student_name",
+            "exam_type", "status", "scheduled_date", "created_at", "updated_at",
+            "submission_time", "analytics_id", "total_questions", "score",
+            "max_score", "percentage", "results",
+        ]).stream()
+    except Exception:
+        _diag_docs = db.collection("diagnostic_tests").stream()
+
+    for doc in _diag_docs:
         data = _doc_dict(doc, "test_id")
         formatted = _format_diagnostic_test_item(data)
         norm_st = _normalize_test_status(data)
@@ -831,7 +841,16 @@ def read_test_submissions(
         submissions.append(formatted)
 
     # Fallback: include completed `diagnostic_tests` that haven't been mirrored to `test_submissions`
-    for doc in db.collection("diagnostic_tests").stream():
+    try:
+        _sub_diag_docs = db.collection("diagnostic_tests").select([
+            "test_id", "student_id", "child_id", "parent_id", "student_name",
+            "exam_type", "status", "scheduled_date", "created_at", "updated_at",
+            "submission_time", "analytics_id", "total_questions", "score",
+            "max_score", "percentage", "results",
+        ]).stream()
+    except Exception:
+        _sub_diag_docs = db.collection("diagnostic_tests").stream()
+    for doc in _sub_diag_docs:
         dt = _doc_dict(doc, "test_id")
         tid = str(dt.get("test_id") or doc.id)
         if tid in seen_diag_test_ids:
@@ -1138,7 +1157,13 @@ def read_workflow_stats(db: Any) -> Dict[str, Any]:
 
     # 2. Diagnostic tests
     try:
-        for doc in db.collection("diagnostic_tests").stream():
+        try:
+            _wf_diag_docs = db.collection("diagnostic_tests").select([
+                "test_id", "student_id", "child_id", "status", "analytics_id",
+            ]).stream()
+        except Exception:
+            _wf_diag_docs = db.collection("diagnostic_tests").stream()
+        for doc in _wf_diag_docs:
             data = doc.to_dict() or {}
             tid = str(data.get("test_id") or doc.id)
             sid = str(data.get("student_id") or data.get("child_id") or "")

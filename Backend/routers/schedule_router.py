@@ -333,7 +333,7 @@ async def generate_schedule(
         404: {"description": "Schedule not found"}
     }
 )
-async def get_schedule(
+def get_schedule(
     schedule_id: str,
     service: ScheduleService = Depends(get_schedule_service),
     current_user: str = Depends(get_current_user)
@@ -397,7 +397,7 @@ async def get_schedule(
         200: {"description": "Schedule retrieved (or null if none active)"}
     }
 )
-async def get_student_schedule(
+def get_student_schedule(
     student_id: str,
     status_filter: Optional[str] = Query(
         default="active",
@@ -461,7 +461,7 @@ async def get_student_schedule(
         200: {"description": "Schedule history retrieved"}
     }
 )
-async def get_schedule_history(
+def get_schedule_history(
     student_id: str,
     limit: int = Query(default=10, ge=1, le=100, description="Maximum number of schedules"),
     service: ScheduleService = Depends(get_schedule_service),
@@ -866,7 +866,7 @@ async def update_daily_progress(
         200: {"description": "Today's tasks retrieved"}
     }
 )
-async def get_today_tasks(
+def get_today_tasks(
     schedule_id: str = Query(..., description="Schedule identifier"),
     tracker: ProgressTracker = Depends(get_progress_tracker),
     current_user: str = Depends(get_current_user)
@@ -936,7 +936,7 @@ async def get_today_tasks(
         200: {"description": "Progress summary retrieved"}
     }
 )
-async def get_progress_summary(
+def get_progress_summary(
     schedule_id: str,
     tracker: ProgressTracker = Depends(get_progress_tracker),
     current_user: str = Depends(get_current_user)

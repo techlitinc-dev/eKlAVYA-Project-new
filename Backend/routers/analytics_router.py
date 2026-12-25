@@ -369,7 +369,7 @@ async def get_analytics(
         500: {"description": "Internal server error"}
     }
 )
-async def get_student_analytics(
+def get_student_analytics(
     student_id: str,
     limit: int = Query(10, ge=1, le=50, description="Number of reports to return"),
     offset: int = Query(0, ge=0, description="Number of reports to skip"),

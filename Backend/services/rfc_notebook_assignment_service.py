@@ -656,34 +656,58 @@ class MarksEcosystemService:
 
     def _ensure_student_seeded(self, student_id: str) -> None:
         """Hydrate durable student state, then populate first-read local fixtures only when no remote state exists."""
+        import threading as _threading
+        from concurrent.futures import ThreadPoolExecutor
+
         hydrated = _ECOSYSTEM_STATE.setdefault("hydrated_students", set())
+        if student_id in hydrated:
+            return
+        locks = _ECOSYSTEM_STATE.setdefault("_hydrate_locks", {})
+        stu_lock = locks.setdefault(student_id, _threading.Lock())
         remote_found = False
-        if student_id not in hydrated:
+        with stu_lock:
+            if student_id in hydrated:
+                return
             db = _notebook_firestore_db()
             if db is not None:
                 try:
+                    def _q_mastery():
+                        return list(db.collection("rfc_mastery").where("student_id", "==", student_id).stream())
+                    def _q_err():
+                        return list(db.collection("error_notebook").where("student_id", "==", student_id).stream())
+                    def _q_goal():
+                        return db.collection("daily_goals").document(student_id).get()
+                    def _q_act():
+                        return list(db.collection("daily_activity").where("student_id", "==", student_id).stream())
+
+                    with ThreadPoolExecutor(max_workers=4) as pool:
+                        f_m = pool.submit(_q_mastery)
+                        f_e = pool.submit(_q_err)
+                        f_g = pool.submit(_q_goal)
+                        f_a = pool.submit(_q_act)
+                        m_docs, e_docs, goal_doc, a_docs = f_m.result(), f_e.result(), f_g.result(), f_a.result()
+
                     mastery_map = _ECOSYSTEM_STATE["rfc_mastery"].setdefault(student_id, {})
-                    for doc in db.collection("rfc_mastery").where("student_id", "==", student_id).stream():
+                    for doc in m_docs:
                         data = doc.to_dict() or {}
                         if data.get("card_id"):
                             mastery_map[data["card_id"]] = data.get("mastery_level", "unseen")
                             remote_found = True
 
                     err_bucket = _ECOSYSTEM_STATE["error_notebook"].setdefault(student_id, {})
-                    for doc in db.collection("error_notebook").where("student_id", "==", student_id).stream():
+                    for doc in e_docs:
                         data = doc.to_dict() or {}
                         if data.get("errorId"):
                             err_bucket[data["errorId"]] = data
                             remote_found = True
 
-                    goal_doc = db.collection("daily_goals").document(student_id).get()
                     if goal_doc.exists:
                         _ECOSYSTEM_STATE["daily_goals"][student_id] = int((goal_doc.to_dict() or {}).get("daily_target", 30))
                         remote_found = True
 
                     solved_map = {}
                     weekly_points = 0
-                    for doc in db.collection("daily_activity").where("student_id", "==", student_id).stream():
+                    for doc in a_docs:
                         data = doc.to_dict() or {}
                         if data.get("date"):
                             solved_map[data["date"]] = int(data.get("solved_count", 0))

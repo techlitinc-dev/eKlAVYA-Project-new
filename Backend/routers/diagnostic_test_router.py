@@ -508,7 +508,7 @@ async def get_generation_status(
     summary="Get Assigned Diagnostic Tests for Student",
     description="Returns assigned diagnostic tests scheduled for the student by the parent.",
 )
-async def get_assigned_diagnostic_tests(
+def get_assigned_diagnostic_tests(
     student_id: Optional[str] = Query(default=None),
     current_user: dict = Depends(get_current_user),
     authorization: Optional[str] = Header(None),
@@ -563,11 +563,13 @@ async def get_assigned_diagnostic_tests(
     now = datetime.now(timezone.utc)
     tests = []
 
-    for doc in diag_col.stream():
+    docs = list(diag_col.where("student_id", "==", target_sid).stream())
+    if not docs:
+        docs = list(diag_col.where("child_id", "==", target_sid).stream())
+
+    for doc in docs:
         data = doc.to_dict() or {}
         doc_sid = data.get("student_id") or data.get("child_id")
-        if doc_sid != target_sid:
-            continue
 
         sched_date_raw = data.get("scheduled_date")
         sched_dt = None
@@ -742,7 +744,7 @@ async def get_test(
     response_model=TestMetadata,
     summary="Get Test Metadata"
 )
-async def get_test_metadata(
+def get_test_metadata(
     test_id: str,
     current_user: dict = Depends(get_current_user)
 ):
@@ -831,6 +833,14 @@ async def get_test_metadata(
         except Exception:
             pass
 
+    scheduled_date = None
+    raw_sched = test_data.get("scheduled_date") or test_data.get("exam_date")
+    if raw_sched:
+        try:
+            scheduled_date = parse_datetime_flexible(raw_sched)
+        except Exception:
+            pass
+
     return TestMetadata(
         test_id=test_id,
         exam_type=exam_enum,
@@ -838,6 +848,9 @@ async def get_test_metadata(
         generation_date=gen_date,
         start_date=start_date,
         submission_date=submission_date,
+        scheduled_date=scheduled_date,
+        duration_minutes=test_data.get("duration_minutes", 180),
+        total_questions=_derived_total_questions(test_data) or test_data.get("total_questions", 0),
         status=status_enum
     )
 
@@ -870,7 +883,7 @@ async def get_test_metadata(
         }
     }
 )
-async def get_student_tests(
+def get_student_tests(
     student_id: str,
     current_user: dict = Depends(get_current_user),
     status_filter: Optional[TestStatus] = Query(None, alias="status", description="Filter by test status"),
@@ -939,11 +952,13 @@ async def get_student_tests(
         diag_col = db.collection("diagnostic_tests")
         
         matching = []
-        for doc in diag_col.stream():
+        docs = list(diag_col.where("student_id", "==", student_id).stream())
+        if not docs:
+            docs = list(diag_col.where("child_id", "==", student_id).stream())
+
+        for doc in docs:
             data = doc.to_dict() or {}
             doc_sid = data.get("student_id") or data.get("child_id")
-            if doc_sid != student_id:
-                continue
             
             doc_status = data.get("status", "scheduled")
             if status_filter and doc_status != status_filter:
@@ -969,7 +984,12 @@ async def get_student_tests(
                 exam_val = "JEE_MAIN"
             
             raw_sched = data.get("scheduled_date") or data.get("exam_date")
-            sched_dt = parse_datetime_flexible(raw_sched) if raw_sched else None
+            sched_dt = None
+            if raw_sched:
+                try:
+                    sched_dt = parse_datetime_flexible(raw_sched)
+                except Exception:
+                    sched_dt = None
 
             meta = {
                 "test_id": data.get("test_id") or doc.id,
@@ -1346,8 +1366,8 @@ async def reschedule_diagnostic_test(
             detail="Invalid scheduled_date format. Use YYYY-MM-DD or ISO-8601.",
         )
 
-    today_utc = datetime.now(timezone.utc).date()
-    if parsed_dt.date() < today_utc:
+    min_allowed_date = (datetime.now(timezone.utc) - timedelta(hours=12)).date()
+    if parsed_dt.date() < min_allowed_date:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Scheduled date cannot be in the past.",

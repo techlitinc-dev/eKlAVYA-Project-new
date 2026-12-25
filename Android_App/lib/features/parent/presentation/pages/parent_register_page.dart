@@ -412,15 +412,46 @@ class _ParentRegisterPageState extends ConsumerState<ParentRegisterPage> {
       final success = await controller.submit();
       if (!success || !mounted) return;
 
-      // Best-effort silent login so verification send routes carry a Bearer token.
+      // Best-effort silent login so verification & child creation routes carry a Bearer token.
+      String? parentId;
       try {
-        await ref
+        final loginResult = await ref
             .read(sessionRepositoryProvider)
             .loginWithEmail(state.email, state.password);
+        parentId = loginResult.dataOrNull?.actorId;
       } catch (_) {
         // Proceed to verification step cleanly; user can confirm/login afterwards.
       }
       if (!mounted) return;
+
+      if (state.includeChild && parentId != null && parentId.isNotEmpty) {
+        final rawIdent = state.childUsername.trim();
+        final childEmail = rawIdent.contains('@')
+            ? rawIdent.toLowerCase()
+            : '${rawIdent.toLowerCase()}@student.eklavya.app';
+        final childRes =
+            await ref.read(parentRepositoryProvider).createStudentAccount(
+          parentId,
+          {
+            'name': state.childName.trim(),
+            'email': childEmail,
+            'password': state.childPassword,
+            'grade': state.childGrade,
+            'target_exam': state.childExam,
+          },
+        );
+        if (!mounted) return;
+        if (childRes is ApiFailure<Map<String, dynamic>>) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Account created, but linking child failed: ${childRes.error.message}',
+              ),
+              backgroundColor: EklavyaColors.error,
+            ),
+          );
+        }
+      }
 
       final phone = ParentRegisterController.normalizeIndianMobile(state.phone);
       context.go(

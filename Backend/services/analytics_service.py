@@ -914,9 +914,16 @@ class AnalyticsService:
             if not self.db:
                 return []
 
-            # Ensure completed diagnostics have an analytics report, including
-            # legacy submissions that predate automatic generation.
-            self._backfill_reports_from_results(student_id)
+            # Ensure completed diagnostics have an analytics report, throttled to
+            # once every 60s per student so dashboard loads stay fast.
+            import time as _time
+            if not hasattr(self, "_backfill_checked_at"):
+                self._backfill_checked_at = {}
+            now_ts = _time.time()
+            last_checked = self._backfill_checked_at.get(student_id, 0.0)
+            if now_ts - last_checked > 60.0:
+                self._backfill_reports_from_results(student_id)
+                self._backfill_checked_at[student_id] = now_ts
 
             # Query analytics for student
             try:

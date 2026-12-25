@@ -653,7 +653,7 @@ async def update_daily_target(
     response_model=MonthlyHeatmapResponse,
     summary="Fetch GitHub-Style Monthly Question Solving Heatmap",
 )
-async def get_targets_heatmap(
+def get_targets_heatmap(
     month: Optional[str] = Query(default=None, description="Month in YYYY-MM format"),
     user_id: str = Depends(resolve_acting_user),
     service: MarksEcosystemService = Depends(get_ecosystem_service),
@@ -665,7 +665,7 @@ async def get_targets_heatmap(
     "/targets/daily-dose",
     summary="Fetch Daily Dose 5-Question Sprint Challenge",
 )
-async def get_daily_dose(
+def get_daily_dose(
     examId: str = Query(default="jee_main"),
     user_id: str = Depends(resolve_acting_user),
     service: MarksEcosystemService = Depends(get_ecosystem_service),
@@ -690,7 +690,7 @@ async def submit_daily_dose(
     response_model=LeaderboardLeaguesResponse,
     summary="Fetch Weekly League Standings (Bronze to Master)",
 )
-async def get_leaderboard_leagues(
+def get_leaderboard_leagues(
     user_id: str = Depends(resolve_acting_user),
     service: MarksEcosystemService = Depends(get_ecosystem_service),
 ) -> LeaderboardLeaguesResponse:

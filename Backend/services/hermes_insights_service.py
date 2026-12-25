@@ -121,20 +121,7 @@ class HermesInsightsService:
         return (exam - datetime.now().date()).days
 
     def _topics_with_state(self, child_id: str) -> List[MicroTopicItem]:
-        items = []
-        for t in self.topics.get_in_scope_topics(child_id):
-            state = self.topics.get_student_state(child_id, t["micro_topic_id"])
-            items.append(MicroTopicItem(
-                micro_topic_id=t["micro_topic_id"],
-                name=t.get("name", ""),
-                subject=t.get("subject", ""),
-                chapter=t.get("chapter", ""),
-                topic=t.get("topic", ""),
-                exam_codes=t.get("exam_codes", []),
-                state=state.get("state", "UNTOUCHED"),
-                concept_wall_locked=state.get("wall_locked", False),
-            ))
-        return items
+        return self.topics.list_topics(child_id)
 
     def _pick_targets(self, items: List[MicroTopicItem]) -> List[MicroTopicItem]:
         locked = [i for i in items if i.concept_wall_locked]
@@ -189,13 +176,14 @@ class HermesInsightsService:
 
     def score_prediction(self, child_id: str) -> dict:
         items = self.topics.get_in_scope_topics(child_id)
+        state_map = self.topics.get_all_student_states(child_id)
         stats: Dict[str, dict] = {}
         for t in items:
             subject = t.get("subject", "General")
             bucket = stats.setdefault(subject, {"mastered_weight": 0, "total_weight": 0})
             weight = t.get("weightage", 0) or 1
             bucket["total_weight"] += weight
-            state = self.topics.get_student_state(child_id, t["micro_topic_id"])
+            state = state_map.get(t["micro_topic_id"], {})
             if state.get("state") == "MASTERED":
                 bucket["mastered_weight"] += weight
         prediction = predict_score_from_mastery(stats)
