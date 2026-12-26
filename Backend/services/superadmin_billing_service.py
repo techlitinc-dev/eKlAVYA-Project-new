@@ -7,7 +7,11 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, status
 
-from services.payment_service import PaymentService
+from services.payment_service import (
+    TRANSACTIONS_COLLECTION,
+    PaymentService,
+    RazorpayConfigurationError,
+)
 from services.subscription_service import PLAN_OVERRIDES_COLLECTION, SubscriptionService
 from services.superadmin_user_service import _canonical_hash
 
@@ -263,6 +267,17 @@ def list_subscriptions(
     }
 
 
+def _list_stored_transactions(db: Any) -> List[Dict[str, Any]]:
+    """Read all stored transaction documents ordered by created_at descending."""
+    rows: List[Dict[str, Any]] = []
+    for doc in db.collection(TRANSACTIONS_COLLECTION).stream():
+        data = dict(doc.to_dict() or {})
+        data.setdefault("transaction_id", doc.id)
+        rows.append(data)
+    rows.sort(key=lambda t: str(t.get("created_at") or ""), reverse=True)
+    return rows
+
+
 def get_payments_report(
     db: Any,
     *,
@@ -271,8 +286,16 @@ def get_payments_report(
     payment_service: Optional[PaymentService] = None,
 ) -> Dict[str, Any]:
     """Aggregate payment totals in INR and recent transactions via PaymentService readers."""
-    svc = payment_service or PaymentService()
-    txns = svc.list_all_transactions(db=db)
+    svc = payment_service
+    if svc is None:
+        try:
+            svc = PaymentService()
+        except RazorpayConfigurationError:
+            # The report only reads stored transactions and never calls the
+            # Razorpay gateway, so unconfigured gateway credentials must not
+            # break the read-only report.
+            svc = None
+    txns = svc.list_all_transactions(db=db) if svc is not None else _list_stored_transactions(db)
 
     counts: Dict[str, int] = {
         "completed": 0,
